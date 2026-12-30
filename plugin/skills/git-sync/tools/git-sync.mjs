@@ -41,7 +41,7 @@ export const SUBCOMMANDS = [
   'report',
 ]
 
-export const USAGE = `Usage: git-sync <command> [--cwd <dir>] [--answers <file>|-] [--unattended] [--plan <file>] [--auto-merged] [--auto-clean]\n\nCommands:\n  ${SUBCOMMANDS.join('\n  ')}\n`
+export const USAGE = `Usage: git-sync <command> [--cwd <dir>] [--answers <file>|-] [--unattended] [--plan <file>] [--auto-merged] [--auto-clean] [--source github]\n\nCommands:\n  ${SUBCOMMANDS.join('\n  ')}\n`
 
 // spawnSync kills a child whose captured stdout or stderr passes `maxBuffer` (1 MB by default) and reports ENOBUFS, so a staged diff, a staged name
 // list or a check's log over 1 MB failed the run (#464). Every spawn that captures output passes this ceiling instead.
@@ -1421,27 +1421,29 @@ function ghTimeoutMs(env) {
 // in the same test process — or two repos in one run — never see each other's status.
 const ghStatusCache = new Map()
 
-// R47: how many `gh` calls about pull requests in a row have timed out, per root. At the limit a stalled connection is taken to stay stalled, and `prList` asks
-// no more in this run: without that, 30 branches cost 10 minutes. Any call that ends by itself, a failed one included, starts the count again.
+// R47: how many `gh` calls about pull requests or issues in a row have timed out, per root. At the limit a stalled connection is taken to stay stalled, and
+// neither lookup asks any more in this run: without that, 30 branches cost 10 minutes. Any call that ends by itself, a failed one included, starts the count
+// again.
 const GH_TIMEOUTS_IN_A_ROW = 3
 const ghTimeouts = new Map()
 
-// Runs one `gh` query about pull requests, classifying every way it can end up unusable onto the one axis its callers share: `'ok'` (ran, and `read` made
-// `prs` of its parsed output), `'absent'` (`gh` isn't on PATH at all — spawnSync's `ENOENT`), or `'unavailable'` (found but unusable some other way:
-// non-zero exit, killed for running past the timeout, or exit 0 with output that is not JSON or that `read` answers null for).
-function runGhQuery(repo, args, read) {
+// Runs one `gh` query about pull requests or issues, classifying every way it can end up unusable onto the one axis its callers share: `'ok'` (ran, and `read`
+// made `answer` of its parsed output), `'absent'` (`gh` isn't on PATH at all — spawnSync's `ENOENT`), or `'unavailable'` (found but unusable some other way:
+// non-zero exit, killed for running past the timeout, or output that is not JSON or that `read` answers null for). With `anyExit` the exit code decides
+// nothing and `read` judges whatever was printed.
+function runGhQuery(repo, args, read, { anyExit = false } = {}) {
   const env = { ...process.env, ...repo.env }
   const result = spawnSync('gh', args, { cwd: repo.root, env, encoding: 'utf8', timeout: ghTimeoutMs(repo.env), maxBuffer: SPAWN_MAX_BUFFER })
   ghTimeouts.set(repo.root, result.error?.code === 'ETIMEDOUT' ? (ghTimeouts.get(repo.root) ?? 0) + 1 : 0)
   // `.error` is spawnSync's own signal that the child never ran at all (ENOENT) or was killed (a timeout sets `ETIMEDOUT`) — either way there is
   // no exit status to read, so this is checked before `.status`.
-  if (result.error) return { status: result.error.code === 'ENOENT' ? 'absent' : 'unavailable', prs: null }
-  if (result.status !== 0) return { status: 'unavailable', prs: null }
+  if (result.error) return { status: result.error.code === 'ENOENT' ? 'absent' : 'unavailable', answer: null }
+  if (result.status !== 0 && !anyExit) return { status: 'unavailable', answer: null }
   try {
-    const prs = read(JSON.parse(result.stdout))
-    return { status: prs === null ? 'unavailable' : 'ok', prs }
+    const answer = read(JSON.parse(result.stdout))
+    return { status: answer === null ? 'unavailable' : 'ok', answer }
   } catch {
-    return { status: 'unavailable', prs: null }
+    return { status: 'unavailable', answer: null }
   }
 }
 
@@ -1528,9 +1530,9 @@ function prList(repo, branch) {
   if (repo.remoteKind !== 'github') return NO_PRS
   if (!ghAnswers(repo)) return { ...NO_PRS, state: 'unavailable' }
 
-  const { status, prs } = runGhPrList(repo, ['--head', branch])
+  const { status, answer } = runGhPrList(repo, ['--head', branch])
   noteGhStatus(repo, status)
-  return status === 'ok' ? prAnswer(repo, prs) : { ...NO_PRS, state: 'unavailable' }
+  return status === 'ok' ? prAnswer(repo, answer) : { ...NO_PRS, state: 'unavailable' }
 }
 
 const NO_PRS = { state: 'none', number: null, merged: [] }
@@ -1557,9 +1559,61 @@ function prLists(repo, branches) {
   if (repo.remoteKind !== 'github') return answers
   for (let i = 0; i < branches.length && ghAnswers(repo); i += PR_GROUP) {
     const group = branches.slice(i, i + PR_GROUP)
-    const { status, prs } = runGhPrGroup(repo, group)
+    const { status, answer } = runGhPrGroup(repo, group)
     noteGhStatus(repo, status)
-    if (status === 'ok') group.forEach((branch, n) => answers.set(branch, prAnswer(repo, prs[n])))
+    if (status === 'ok') group.forEach((branch, n) => answers.set(branch, prAnswer(repo, answer[n])))
+  }
+  return answers
+}
+
+// R66: the GitHub issue a branch is named after, or null: the number that starts the last `/` segment of the name, alone or followed by `-`. No leading zero
+// and at most nine digits, so a timestamp names no issue, and neither does a segment that starts with a date.
+export function issueNumberOf(name) {
+  const segment = name.slice(name.lastIndexOf('/') + 1)
+  if (/^\d{4}-\d{2}-\d{2}/.test(segment)) return null
+  const found = /^([1-9]\d{0,8})(?:-|$)/.exec(segment)
+  return found === null ? null : Number(found[1])
+}
+
+// R66: up to ISSUE_GROUP issues in one call, one aliased field each. A number may be a PR's or nobody's, which `issueOrPullRequest` answers instead of failing
+// on. `gh` exits 1 when one number is unknown and still prints the rest, hence `anyExit`. The numbers come from `issueNumberOf`, so digits are all that `-F`,
+// which an `Int!` variable needs, can meet. `answer` holds per number what `issueAnswer` makes of its field.
+const ISSUE_GROUP = 50
+function runGhIssueGroup(repo, numbers) {
+  const variables = numbers.map((_, i) => `, $n${i}: Int!`).join('')
+  const fields = numbers.map((_, i) => `i${i}: issueOrPullRequest(number: $n${i}) { __typename ... on Issue { state stateReason createdAt closedAt } }`)
+  const query = `query($owner: String!, $name: String!${variables}) { repository(owner: $owner, name: $name) { ${fields.join(' ')} } }`
+  const values = numbers.flatMap((number, i) => ['-F', `n${i}=${number}`])
+  const args = ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', ...values, '-f', `query=${query}`]
+  const read = ({ data, errors }) => (data?.repository ? numbers.map((_, i) => issueAnswer(data.repository[`i${i}`], errors, `i${i}`)) : null)
+  return runGhQuery(repo, args, read, { anyExit: true })
+}
+
+// One field of `runGhIssueGroup`: the times of an issue closed as completed, in epoch seconds like git's dates; null for anything else that is an answer, an
+// unknown number included; undefined for no answer, which is every other gap, and times that cannot be read.
+function issueAnswer(node, errors, field) {
+  if (!node) {
+    const unknown = Array.isArray(errors) && errors.some((err) => err?.type === 'NOT_FOUND' && err.path?.join('/') === `repository/${field}`)
+    return unknown ? null : undefined
+  }
+  if (node.__typename !== 'Issue' || node.state !== 'CLOSED' || node.stateReason !== 'COMPLETED') return null
+  const [createdAt, closedAt] = [node.createdAt, node.closedAt].map((iso) => Math.floor(Date.parse(iso) / 1000))
+  return Number.isFinite(createdAt) && Number.isFinite(closedAt) ? { createdAt, closedAt } : undefined
+}
+
+// R66: what GitHub says about each issue of `numbers`: `{ createdAt, closedAt }` for one closed as completed, null for a number that is anything else. A number
+// with no answer has no key, and is not asked again. The limits are those of the PR lookup (R47), counted together with it.
+export function issueLookup(repo, numbers) {
+  const answers = new Map()
+  if (repo.remoteKind !== 'github') return answers
+  for (let i = 0; i < numbers.length && ghAnswers(repo); i += ISSUE_GROUP) {
+    const group = numbers.slice(i, i + ISSUE_GROUP)
+    const { status, answer } = runGhIssueGroup(repo, group)
+    noteGhStatus(repo, status)
+    if (status !== 'ok') continue
+    group.forEach((number, n) => {
+      if (answer[n] !== undefined) answers.set(number, answer[n])
+    })
   }
   return answers
 }
@@ -1846,7 +1900,9 @@ function branchReflog(repo, name) {
 // `ahead` says what a push would send; `offTrunk` says what a deletion would lose (#935): the commits on the tips a tick deletes (never the remote one in a
 // downgraded repo) that `origin/<trunk>` does not hold. An unpushed trunk commit the branch was cut from counts too, so it can overstate the loss but never
 // hides one. Only a record from `UNPROVEN_DELETABLE` has it. It is null on any other, and when it cannot be counted.
-export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly = false) {
+//
+// `prUnread` collects the names whose PR lookup gave no answer, for `issueCheck`: an `active` record says so only in the words of its reason.
+export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly = false, prUnread = new Set()) {
   const opts = { env: repo.env }
   const locals = refsUnder(repo, 'refs/heads/')
   const remotes = refsUnder(repo, 'refs/remotes/origin/')
@@ -1963,6 +2019,7 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     const unproven = [...new Set(tips.filter((sha) => proofOf(sha) === null))]
 
     const pr = prs.get(name) ?? prList(repo, name)
+    if (pr.state === 'unavailable') prUnread.add(name)
     // R43: the PR lookup judges each tip M1–M3 left unproven on its own — a local tip behind the PR's head (M5) while the remote tip is that head (M4)
     // is the common shape — and the record is merged only when every one of them is proven. The record's proof is the local tip's (the remote's when
     // there is no local).
@@ -2050,6 +2107,46 @@ function carryOf(r, trunkAhead) {
   return { branch, tip: gitOk(r.root, ['rev-parse', trunkRef], { env: r.env }), ahead: trunkAhead, commits, title }
 }
 
+// How long an issue must have been closed before its branch may go: a session that has just closed it may still be finishing up in the worktree (R66).
+const ISSUE_REST_SECS = 86_400
+
+// R66: what keeps a branch although its issue is closed as completed, or null: the closing is too recent, or a tip is not work on that issue: made after the
+// closing, or before the issue existed, when the number matches by accident. `tipDates` are committer dates, since an amend and a rebase keep the author's.
+// All times are epoch seconds. A closing in the future is a clock behind GitHub's, and too recent as well.
+export function issueHold(number, { createdAt, closedAt }, tipDates, now) {
+  if (now - closedAt < ISSUE_REST_SECS) return `issue #${number} closed less than 24 hours ago`
+  if (tipDates.some((date) => date > closedAt)) return `issue #${number} closed, but the branch has a later commit`
+  if (tipDates.some((date) => date < createdAt)) return `issue #${number} closed, but the branch is older than the issue`
+  return null
+}
+
+// R66, `survey --source github`: which branches are finished because the issue they are named after is. It is no merge proof, so a branch keeps its bucket, and
+// the done ones are listed in `issueDoneSet` as the merged ones are in `mergedSet`. A merged branch is never done: it has its own question, and a user who
+// keeps it there keeps it. Neither is a remote-only one, presumed to be the other machine's, nor one whose open PR could not be ruled out (`prUnread`). Every
+// worktree on a done branch is clean, ignored files counted. Returns the records with their `issue`, and what `report` says about the lookup itself.
+function issueCheck(repo, records, worktrees, prUnread) {
+  const off = repo.remoteKind !== 'github' ? 'origin is not on GitHub' : ghStatus(repo) === 'absent' ? 'gh absent' : null
+  const asks = (rec) => rec.local !== null && rec.bucket !== 'merged' && issueNumberOf(rec.name) !== null
+  const numbers = off === null ? [...new Set(records.filter(asks).map((rec) => issueNumberOf(rec.name)))] : []
+  const answers = issueLookup(repo, numbers)
+  const now = Math.floor(Date.now() / 1000)
+  const branches = records.map((rec) => {
+    const number = issueNumberOf(rec.name)
+    if (number === null) return rec
+    const closed = asks(rec) && rec.bucket !== 'protected' ? answers.get(number) : null
+    if (!closed) return { ...rec, issue: { number, done: false, why: null } }
+    const dirty = worktrees.some((wt) => wt.branch === rec.name && wt.dirty !== 0)
+    const why =
+      issueHold(number, closed, [rec.local, rec.remote].filter(Boolean).map((tip) => tip.date), now) ??
+      (dirty ? `issue #${number} closed, but its worktree has uncommitted or ignored files` : null)
+    const reason = why === null ? rec.reason : `${rec.reason}; ${why}`
+    return { ...rec, reason, issue: { number, done: why === null && !prUnread.has(rec.name), why } }
+  })
+  const unanswered = numbers.filter((number) => !answers.has(number)).length
+  const issueWarnings = off !== null ? [`issue check was off: ${off}`] : unanswered > 0 ? [`issue check gave no answer for ${unanswered} issue(s)`] : []
+  return { branches, issueDoneSet: branches.filter((rec) => rec.issue?.done).map((rec) => rec.name), issueWarnings }
+}
+
 // Phase 3 (§4): the read-only picture the decision round is built from. Writes nothing itself — `main` mirrors the envelope into survey.json, the
 // only state this phase leaves (T7.10). `gh` is read after the branch loop so its cached answer is the loop's own (R13); a remote that isn't GitHub
 // never had a PR lookup to run, so it reports `unavailable` without spawning `gh` just to learn that. A merged branch joins `mergedSet` only when
@@ -2060,7 +2157,11 @@ function survey(ctx, modes = {}) {
   const r = repo(ctx.root, { env: ctx.env })
   const worktrees = listWorktrees(r)
   const rules = trunkRules(r)
-  const branches = branchRecords(r, worktrees, rules.prOnly)
+  const prUnread = new Set()
+  const records = branchRecords(r, worktrees, rules.prOnly, prUnread)
+  // Spread into the payload, so that without the flag none of its keys is there.
+  const issues = modes.source === 'github' ? issueCheck(r, records, worktrees, prUnread) : { branches: records }
+  const { branches } = issues
   const stashes = listStashes(r)
   const trunkAhead =
     refExists(r, `refs/heads/${r.trunk}`) && refExists(r, `refs/remotes/origin/${r.trunk}`)
@@ -2088,6 +2189,7 @@ function survey(ctx, modes = {}) {
     worktrees,
     stashes,
     mergedSet,
+    ...issues,
   }
   return { ...payload, ...rounds(payload, modes) }
 }
@@ -2110,19 +2212,23 @@ function chunks(xs, n) {
 // offered for deletion (§5). Push: only
 // records the survey flagged `unpushed`, and none at all when downgraded (§6). Worktrees: one that is dirty, detached, or on a branch outside the
 // merged set — a clean one on a merged-set branch goes with its branch instead. Locked and mid-rebase/bisect ones are never touched (§5, R18), and a
-// prunable one only needs the metadata prune apply runs anyway.
+// prunable one only needs the metadata prune apply runs anyway. A branch whose issue is done (R66) is a pool of its own that no question offers, whatever its
+// bucket: it and its worktrees leave every other pool here, so no answer, standing or given, can name them a second time.
 function offered(survey) {
   const byName = new Map(survey.branches.map((b) => [b.name, b]))
   const inSet = new Set(survey.mergedSet)
+  const done = new Set(survey.issueDoneSet)
+  const open = survey.branches.filter((b) => !done.has(b.name))
   return {
     byName,
     merged: survey.mergedSet.map((n) => byName.get(n)).filter(Boolean),
-    superseded: survey.branches.filter((b) => b.bucket === 'superseded'),
-    asked: survey.branches.filter((b) => b.bucket === 'abandoned' || b.bucket === 'gone-unproven'),
-    push: survey.downgraded ? [] : survey.branches.filter((b) => b.unpushed && b.local),
+    issueDone: survey.branches.filter((b) => done.has(b.name)),
+    superseded: open.filter((b) => b.bucket === 'superseded'),
+    asked: open.filter((b) => b.bucket === 'abandoned' || b.bucket === 'gone-unproven'),
+    push: survey.downgraded ? [] : open.filter((b) => b.unpushed && b.local),
     stashes: survey.stashes,
     worktrees: survey.worktrees.filter(
-      (wt) => !wt.locked && !wt.prunable && !wt.inProgress && (wt.dirty > 0 || wt.branch === null || !inSet.has(wt.branch)),
+      (wt) => !wt.locked && !wt.prunable && !wt.inProgress && !done.has(wt.branch) && (wt.dirty > 0 || wt.branch === null || !inSet.has(wt.branch)),
     ),
   }
 }
@@ -2256,20 +2362,23 @@ export function rounds(survey, modes = {}) {
   questions.push(...o.stashes.map((s) => stashQuestion(survey, s)))
   questions.push(...o.worktrees.map((wt) => worktreeQuestion(survey, wt)))
   const picks = branchChunks(survey, o.merged, 'merged-pick', 'Merged', 'Delete which merged branches? Ticked ones are deleted, with their clean worktrees.')
-  return { rounds: chunks(questions, PER_CALL), followups: { merged: chunks(picks, PER_CALL) }, unattended: unattended(survey, full), auto, autoModes: { merged: modes.merged === true, clean: modes.clean === true } }
+  const autoModes = { merged: modes.merged === true, clean: modes.clean === true, ...(modes.source ? { source: modes.source } : {}) }
+  return { rounds: chunks(questions, PER_CALL), followups: { merged: chunks(picks, PER_CALL) }, unattended: unattended(survey, full), auto, autoModes }
 }
 
-// The opt-in standing answers (`survey --auto-merged --auto-clean`), for a user who wants the safe cleanup done without being asked even when a question
-// tool exists. Unlike `unattended` they never lose uncommitted work: a dirty worktree is always left as a question.
+// The opt-in standing answers (`survey --auto-merged --auto-clean --source github`), for a user who wants the safe cleanup done without being asked even when
+// a question tool exists. Unlike `unattended` they never lose uncommitted work: a dirty worktree is always left as a question.
 //   merged: every branch proven merged goes (its clean worktrees with it, as in "Delete all"), bar an unstarted one in a worktree (R50).
 //   clean: a clean worktree on a branch that is superseded, abandoned or gone-unproven is removed, branch kept — never an active or protected branch's
 //   (a live run may be using it), never a detached one (its HEAD may be the only ref to its commits). A superseded branch whose worktrees are ALL
 //   clean is deleted too, since its changes are already on origin/<trunk> (apply re-proves that, `supersededOnOrigin`); abandoned and gone-unproven
 //   branches are never auto-deleted, because nothing proves their content is elsewhere.
+//   issueDone: every branch of `issueDoneSet`, which only `--source github` fills. That flag is the user's approval, so there is no mode to look at (R66).
 // Built from `offered` like the questions, so `buildPlan` accepts them by construction. `plan` folds them into the user's answers.
 function autoAnswers(survey, o, modes) {
   const auto = {}
   if (modes.merged === true && o.merged.length > 0) auto.merged = 'all'
+  if (o.issueDone.length > 0) auto.issueDone = o.issueDone.map((b) => b.name)
   if (modes.clean === true) {
     const eligible = new Set(['superseded', 'abandoned', 'gone-unproven'])
     const wts = o.worktrees.filter((wt) => wt.dirty === 0 && wt.branch && eligible.has(o.byName.get(wt.branch)?.bucket))
@@ -2319,7 +2428,7 @@ function unattended(survey, o) {
   return answers
 }
 
-const ANSWER_KEYS = new Set(['carry', 'merged', 'superseded', 'asked', 'push', 'stashes', 'worktrees'])
+const ANSWER_KEYS = new Set(['carry', 'merged', 'issueDone', 'superseded', 'asked', 'push', 'stashes', 'worktrees'])
 const STASH_CHOICES = new Set(['branch-push', 'branch-local', 'drop', 'keep'])
 const WORKTREE_CHOICES = new Set(['keep', 'remove'])
 // §10.9: stash actions, worktree removals, branch pushes, remote deletions, local deletions. Stash first so a stash's branch exists before anything
@@ -2372,6 +2481,7 @@ export function buildPlan(survey, answers) {
   if (answers.merged === 'all') merged = o.merged
   else if (answers.merged === 'none') merged = []
   else merged = pick('merged', o.merged, SENTINELS['merged-pick'].label)
+  const issueDone = pick('issueDone', o.issueDone)
   const superseded = pick('superseded', o.superseded, SENTINELS.superseded.label)
   const asked = pick('asked', o.asked, SENTINELS.asked.label)
   if (survey.downgraded && Array.isArray(answers.push) && answers.push.length > 0) bad('a downgraded repo pushes no branches', answers.push)
@@ -2388,15 +2498,24 @@ export function buildPlan(survey, answers) {
     if (deleting.has(rec.name)) return
     deleting.add(rec.name)
     // #598: each deletion carries its own tip's proof; `?? rec.proof` keeps a survey.json written before per-tip proofs planning as it did.
-    const why = (tip) => (basis === 'merged' ? { basis, proof: tip.proof ?? rec.proof } : { basis })
-    if (rec.remote && !survey.downgraded) actions.push({ kind: 'delete-remote', target: rec.name, expectTip: rec.remote.sha, ...why(rec.remote) })
+    const why = (tip) => {
+      if (basis === 'merged') return { basis, proof: tip.proof ?? rec.proof }
+      return basis === 'issue-done' ? { basis, issue: rec.issue.number } : { basis }
+    }
+    if (rec.remote && !survey.downgraded) {
+      // R66: with no proof that the work landed, the copy on origin may go only while the local branch is where the survey saw it.
+      const local = basis === 'issue-done' ? { localTip: rec.local.sha } : {}
+      actions.push({ kind: 'delete-remote', target: rec.name, expectTip: rec.remote.sha, ...why(rec.remote), ...local })
+    }
     if (rec.local) actions.push({ kind: 'delete-local', target: rec.name, expectTip: rec.local.sha, ...why(rec.local) })
   }
   // R61: the one place a worktree's removal is written. On a merged branch it carries the `merged` basis, dirty or clean, picked or not, so `apply` proves the
-  // merge on origin before the files go. On any other branch, or detached, it is the user's pick and claims nothing.
+  // merge on origin before the files go. On a branch whose issue is done it names the issue and the branch, which `apply` checks again (R66). On any other
+  // branch, or detached, it is the user's pick and claims nothing.
   const worktreeRemoval = (wt) => {
     const action = { kind: 'remove-worktree', target: wt.path, expectTip: wt.head, force: wt.dirty > 0, expectDirty: wt.dirty }
     const rec = o.byName.get(wt.branch)
+    if (o.issueDone.includes(rec)) return { ...action, basis: 'issue-done', issue: rec.issue.number, branch: rec.name }
     if (rec?.bucket !== 'merged') return action
     return { ...action, basis: 'merged', proof: [rec.local, rec.remote].find((tip) => tip?.sha === wt.head)?.proof ?? rec.proof }
   }
@@ -2404,6 +2523,10 @@ export function buildPlan(survey, answers) {
   for (const rec of merged) {
     for (const wt of holdersOf(survey, rec.name)) actions.push(worktreeRemoval(wt))
     deleteBranch(rec, 'merged')
+  }
+  for (const rec of issueDone) {
+    for (const wt of holdersOf(survey, rec.name)) actions.push(worktreeRemoval(wt))
+    deleteBranch(rec, 'issue-done')
   }
   for (const rec of superseded) deleteBranch(rec, 'superseded')
   for (const rec of asked) deleteBranch(rec, 'picked')
@@ -2753,12 +2876,13 @@ function pushTrunk(ctx) {
 // would be resolved locally at push time — refused as a malformed plan instead.
 const FULL_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 const BRANCH_ACTIONS = new Set(['push-branch', 'delete-remote', 'delete-local', 'carry-trunk'])
-const DELETE_BASES = new Set(['merged', 'superseded', 'picked'])
+const DELETE_BASES = new Set(['merged', 'issue-done', 'superseded', 'picked'])
 
 // The plan to apply: `--plan <file>` when given (the SKILL layer's escape hatch, and the tests' hand-written plans), else the plan.json this run's
 // `plan` wrote. Validated in full before anything runs, as strictly as `buildPlan` validates answers: a malformed plan stops with `bad-plan`
 // rather than half-running. A branch target must be a valid branch name (`check-ref-format`), which also rules out the `:` that would split a
-// refspec; a deletion must say whether it rests on a proof (`merged`) or on the user's pick, since only the former is re-proved.
+// refspec; a deletion must say whether it rests on a proof (`merged`), a done issue or on the user's pick, since only the user's pick is not checked again.
+// On the basis `issue-done` an action must also name what that check needs (R66).
 function readPlan(ctx, planFile) {
   let planned
   if (planFile !== null) {
@@ -2779,9 +2903,14 @@ function readPlan(ctx, planFile) {
     if (!isPlainObject(a) || !Object.hasOwn(ACTION_RANK, a.kind)) bad('unknown action kind', a)
     if (typeof a.target !== 'string' || a.target === '') bad('an action needs a target', a)
     if (typeof a.expectTip !== 'string' || !FULL_SHA.test(a.expectTip)) bad('expectTip must be a full sha', a)
-    if (a.kind.startsWith('delete-') && !DELETE_BASES.has(a.basis)) bad('a deletion needs a basis of merged, superseded or picked', a)
+    if (a.kind.startsWith('delete-') && !DELETE_BASES.has(a.basis)) bad('a deletion needs a basis of merged, issue-done, superseded or picked', a)
     if (BRANCH_ACTIONS.has(a.kind) && git(ctx.root, ['check-ref-format', `refs/heads/${a.target}`], { env: ctx.env }).status !== 0) {
       bad('not a branch name', a)
+    }
+    if (a.basis === 'issue-done') {
+      if (!Number.isSafeInteger(a.issue) || a.issue <= 0) bad('issue must be the number of the issue', a)
+      if (a.kind === 'delete-remote' && (typeof a.localTip !== 'string' || !FULL_SHA.test(a.localTip))) bad('localTip must be a full sha', a)
+      if (a.kind === 'remove-worktree' && (typeof a.branch !== 'string' || a.branch === '')) bad('branch must name the branch the worktree is on', a)
     }
     if (a.kind === 'carry-trunk' && (typeof a.title !== 'string' || a.title === '')) bad('carry-trunk needs a title', a)
     // A stash is only ever named by its own SHA (§10.5); a `stash@{n}` or a short name would be resolved against whatever sits there now.
@@ -2829,6 +2958,28 @@ function supersededOnOrigin(r, sha) {
   }
 }
 
+// R66: what GitHub says now about the branch of an action on the basis `issue-done`: the times of its issue while that is closed as completed and the branch
+// has no open PR, else null, no answer included. Asked before the first action on a branch and kept in `ctx` for its other ones. Each step asks before its
+// live checks, not after them: the calls take seconds, in which somebody may commit to the branch or put a file into its worktree. Null on any other basis.
+function issueNow(ctx, r, a) {
+  if (a.basis !== 'issue-done') return null
+  const name = a.kind === 'remove-worktree' ? a.branch : a.target
+  const key = `${a.issue} ${name}`
+  if (!ctx.issuesNow.has(key)) {
+    const closed = issueLookup(r, [a.issue]).get(a.issue) ?? null
+    ctx.issuesNow.set(key, closed !== null && prList(r, name).state === 'none' ? closed : null)
+  }
+  return ctx.issuesNow.get(key)
+}
+
+// R66: may an action on the basis `issue-done` run, given what `issueNow` found? The commit it names is judged against those times again, since the issue may
+// have been reopened and closed a second time.
+function issueConfirmed(r, a, closed) {
+  if (closed === null) return false
+  const shown = git(r.root, ['-c', 'log.showSignature=false', 'log', '-1', '--format=%ct', a.expectTip], { env: r.env })
+  return shown.status === 0 && issueHold(a.issue, closed, [Number(shown.stdout.trim())], Math.floor(Date.now() / 1000)) === null
+}
+
 // Invariant 7: one line per deleted copy, `<ISO time>\t<hostname>\t<name>\t<local|remote>\t<sha>`, appended and never rewritten — it is the
 // recovery record (`git branch <name> <sha>`), kept across preflight's state reset and across runs, and the hostname says which box's objects
 // still hold the sha. Branch names cannot hold a tab or newline (`check-ref-format`), so the line always splits back into five fields.
@@ -2857,8 +3008,10 @@ function worktreeAt(r, target) {
 // itself refuses a dirty tree. A locked tree is never removed (the lock is someone's explicit "keep"), nor one mid-rebase/bisect (R18) — a new
 // reason, `in-progress`, the brief's list doesn't name. A prunable one the prune left behind is gone for this purpose. A removal on the `merged`
 // basis rests on its branch's proof, so it is re-proved like that branch's own deletion (R16): the worktree's HEAD must be merged on
-// `origin/<trunk>`, else `not-merged-on-origin`. The PR fallback needs the branch name, which a detached tree no longer carries.
-function removeWorktree(r, a) {
+// `origin/<trunk>`, else `not-merged-on-origin`. The PR fallback needs the branch name, which a detached tree no longer carries. On the basis `issue-done`
+// it is about one branch (R66), so a tree that somebody moved to another one, even at the same commit, stays.
+function removeWorktree(ctx, r, a) {
+  const closed = issueNow(ctx, r, a)
   const wt = worktreeAt(r, a.target)
   if (!wt) return ['skipped', 'worktree-gone']
   if (wt.locked) return ['skipped', 'locked']
@@ -2869,6 +3022,8 @@ function removeWorktree(r, a) {
   if (a.basis === 'merged' && !mergedOnOrigin(r, { target: wt.branch, proof: wt.branch ? a.proof : null }, wt.head)) {
     return ['skipped', 'not-merged-on-origin']
   }
+  if (a.basis === 'issue-done' && wt.branch !== a.branch) return ['skipped', 'head-moved']
+  if (a.basis === 'issue-done' && !issueConfirmed(r, a, closed)) return ['skipped', 'issue-not-confirmed']
   const force = a.force === true ? ['--force'] : []
   const res = git(r.root, [...SAFE_MUTATE_CONFIG, 'worktree', 'remove', ...force, '--', wt.path], { env: r.env })
   if (res.status !== 0) return ['failed', 'git-failed', res.stderr.trim()]
@@ -2905,11 +3060,20 @@ function pushWithUpstream(r, name) {
 // itself rather than against a tracking ref some later fetch may have moved. The other machine having pushed since (or deleted it already) makes
 // the remote disagree, and git answers `stale info` — a skip, since nothing is wrong except that this deletion no longer applies. Any other
 // failure (network, permissions) is `failed`.
+//
+// On the basis `issue-done` nothing proves that the work landed, so the copy on origin must not go while somebody still works on the local branch: that one is
+// held to the checks of its own deletion first, against the tip the survey saw (R66). A local branch that is already gone stops nothing.
 function deleteRemote(ctx, r, a) {
+  const closed = issueNow(ctx, r, a)
   if (a.target === r.trunk) return ['skipped', 'protected'] // R23: the trunk is never deleted, whatever the plan says
   if (r.downgraded) return ['skipped', 'downgraded']
   if (a.basis === 'merged' && !mergedOnOrigin(r, a, a.expectTip)) return ['skipped', 'not-merged-on-origin']
   if (a.basis === 'superseded' && !supersededOnOrigin(r, a.expectTip)) return ['skipped', 'not-superseded-on-origin']
+  if (a.basis === 'issue-done') {
+    const held = localHeld(r, a.target, a.localTip)
+    if (held !== null && held !== 'branch-gone') return ['skipped', held]
+    if (!issueConfirmed(r, a, closed)) return ['skipped', 'issue-not-confirmed']
+  }
   const ref = `refs/heads/${a.target}`
   const res = applyPush(r, [`--force-with-lease=${ref}:${a.expectTip}`, 'origin', `:${ref}`])
   if (res.status !== 0) return /stale info/.test(res.stderr) ? ['skipped', 'lease-failed'] : ['failed', 'rejected', res.stderr.trim()]
@@ -2919,18 +3083,27 @@ function deleteRemote(ctx, r, a) {
   return ['done', null, undefined, { sha: a.expectTip }]
 }
 
-// Invariants 1 and 2. The trunk and whatever this tree has checked out (or holds mid-rebase/bisect) are never deleted; nor is a branch any linked
-// worktree present at this moment still holds — which, by §10.9's order, means one whose removal earlier in this same run was skipped. The tip is
-// read live and must still be the one the survey saw, and a merged deletion re-proves that very tip (`mergedOnOrigin`).
-function deleteLocal(ctx, r, a) {
+// Invariants 1 and 2: why local branch `name` may not go right now, or null. The trunk and whatever this tree has checked out (or holds mid-rebase/bisect)
+// are never deleted; nor is a branch any linked worktree present at this moment still holds — which, by §10.9's order, means one whose removal earlier in this
+// same run was skipped. The tip is read live and must still be `expectTip`, the one the survey saw.
+function localHeld(r, name, expectTip) {
   const current = headBranch(r) ?? heldBranch(r, r.gitDir)?.branch
-  if (a.target === r.trunk || a.target === current) return ['skipped', 'protected']
-  if (listWorktrees(r, { dirty: false }).some((wt) => wt.branch === a.target)) return ['skipped', 'checked-out-in-worktree']
-  const tip = localTipNow(r, a.target)
-  if (tip === null) return ['skipped', 'branch-gone']
-  if (tip !== a.expectTip) return ['skipped', 'tip-moved']
+  if (name === r.trunk || name === current) return 'protected'
+  if (listWorktrees(r, { dirty: false }).some((wt) => wt.branch === name)) return 'checked-out-in-worktree'
+  const tip = localTipNow(r, name)
+  if (tip === null) return 'branch-gone'
+  return tip === expectTip ? null : 'tip-moved'
+}
+
+// A merged deletion also re-proves that very tip (`mergedOnOrigin`), and one for a done issue is confirmed on GitHub (R66).
+function deleteLocal(ctx, r, a) {
+  const closed = issueNow(ctx, r, a)
+  const held = localHeld(r, a.target, a.expectTip)
+  if (held !== null) return ['skipped', held]
+  const tip = a.expectTip
   if (a.basis === 'merged' && !mergedOnOrigin(r, a, tip)) return ['skipped', 'not-merged-on-origin']
   if (a.basis === 'superseded' && !supersededOnOrigin(r, tip)) return ['skipped', 'not-superseded-on-origin']
+  if (a.basis === 'issue-done' && !issueConfirmed(r, a, closed)) return ['skipped', 'issue-not-confirmed']
   const res = git(r.root, [...SAFE_MUTATE_CONFIG, 'branch', '-D', '--', a.target], { env: r.env })
   if (res.status !== 0) return ['failed', 'git-failed', res.stderr.trim()]
   logDeletion(ctx, a.target, 'local', tip)
@@ -3182,7 +3355,7 @@ function carryTrunk(r, a) {
 const APPLY_STEPS = {
   'stash-branch': (ctx, r, a) => stashBranch(r, a),
   'stash-drop': (ctx, r, a) => dropStash(r, a.target),
-  'remove-worktree': (ctx, r, a) => removeWorktree(r, a),
+  'remove-worktree': removeWorktree,
   'push-branch': (ctx, r, a) => pushBranch(r, a),
   'delete-remote': deleteRemote,
   'delete-local': deleteLocal,
@@ -3212,7 +3385,7 @@ function apply(ctx, planFile) {
   const actions = readPlan(ctx, planFile)
 
   const warnings = []
-  const actx = { ...ctx, warnings }
+  const actx = { ...ctx, warnings, issuesNow: new Map() }
   let pruned = []
   const results = []
   const savePartial = (why) => {
@@ -3263,6 +3436,7 @@ const REASON_TEXT = {
   'git-failed': 'the git command failed',
   'not-merged-on-origin': 'not provably merged into the trunk on origin',
   'not-superseded-on-origin': 'its changes are no longer all identical on the trunk on origin',
+  'issue-not-confirmed': 'GitHub did not confirm again that its issue is done and no PR is open',
   // R36: an error that is not git's own, caught per action so the rest of the plan still ran.
   internal: 'an unexpected engine error; see detail',
   // R25/R26/R45: these five reasons must say the stash itself was kept, except `stash-gone` —
@@ -3422,8 +3596,10 @@ function buildDeletedAndKept(surveyState, applyState) {
 
   const deleted = []
   for (const r of doneDeletes) {
-    let bucket = surveyState.branches.find((b) => b.name === r.target)?.bucket ?? 'unknown'
-    if (bucket === 'superseded') bucket = `superseded: its changes were already on ${surveyState.trunk}`
+    const rec = surveyState.branches.find((b) => b.name === r.target)
+    let bucket = rec?.bucket ?? 'unknown'
+    if (rec?.issue?.done) bucket = `issue #${rec.issue.number} closed`
+    else if (bucket === 'superseded') bucket = `superseded: its changes were already on ${surveyState.trunk}`
     const side = r.kind === 'delete-remote' ? 'remote' : 'local'
     const name = shQuote(r.target)
     const recovery = side === 'local' ? `git branch ${name} ${r.sha}` : `git push origin ${r.sha}:refs/heads/${name}`
@@ -3498,13 +3674,13 @@ function worktreeLines(applyState) {
   return lines
 }
 
-// §12 "Warnings": preflight's, verify's and apply's own warnings (R36), plus three the report adds itself from
+// §12 "Warnings": preflight's, verify's and apply's own warnings (R36), the survey's about its issue lookup (R66), plus three the report adds itself from
 // context those phases don't carry a dedicated warning for: a downgraded repo (R6, so a reader
 // isn't left wondering why nothing was pushed), an unverified run (no checks discovered at all,
 // distinct from a red one), and R17's open-PR blind spot when GitHub's own `gh` was unavailable —
 // every merged bucket this run trusted was proven by git alone, never by an open-PR check.
 function warningLines(preflightState, verifyState, surveyState, applyState) {
-  const lines = [...(preflightState?.warnings ?? []), ...(verifyState?.warnings ?? []), ...(applyState?.warnings ?? [])]
+  const lines = [preflightState?.warnings, surveyState?.issueWarnings, verifyState?.warnings, applyState?.warnings].flatMap((warnings) => warnings ?? [])
   const downgraded = preflightState?.downgraded ?? surveyState?.downgraded ?? false
   if (downgraded) lines.push('downgraded: trunk not pushed, remote branches untouched')
   if (verifyState?.status === 'unverified') lines.push('unverified: no checks found')
@@ -3650,6 +3826,14 @@ function parseArgv(argv) {
       modes.merged = true
     } else if (argv[i] === '--auto-clean') {
       modes.clean = true
+    } else if (argv[i] === '--source') {
+      const value = argv[i + 1]
+      const missing = !value || value.startsWith('--')
+      if (!missing) i++
+      modes.source = missing ? null : value
+    } else if (argv[i].startsWith('--source=')) {
+      // The one flag that takes a word people also type with an equals sign. Dropped as an unknown word, it would run with no issue check and no hint.
+      modes.source = argv[i].slice('--source='.length) || null
     } else if (cmd === null) {
       cmd = argv[i]
     }
@@ -3669,6 +3853,10 @@ export function main(argv) {
   }
   if ((modes.merged || modes.clean) && cmd !== 'survey') {
     process.stderr.write(`${USAGE}--auto-merged and --auto-clean belong to survey\n`)
+    return 1
+  }
+  if (modes.source !== undefined && (cmd !== 'survey' || modes.source !== 'github')) {
+    process.stderr.write(`${USAGE}--source belongs to survey and takes one value: github\n`)
     return 1
   }
   if (answers !== null && (cmd !== 'plan' || answers === undefined)) {
