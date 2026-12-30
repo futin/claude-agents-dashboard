@@ -83,5 +83,5 @@ The live session meter (status line, `/compact` nudge, tool and subagent pane) u
     - client/src/hooks/useSettings.tsx
     - plugin/skills/kaizen/
   kind: subsystem
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: ecc8715bd13f0d75051afa114f75b44204c16785
 -->
