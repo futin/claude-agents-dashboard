@@ -788,3 +788,20 @@ test('T13.27 survey --no-questions asks nothing, keeps the uncommitted file, and
     `- worktree kept: ${realWt(w, 'dirty')} (on dirty, 1 changed file)`,
   ].join('\n'))
 })
+
+test('T13.28 a run stopped at sync over a merge commit with changes of its own names the stop (R76)', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'b.txt', content: 'b\n', msg: 'from b' })
+  w.git(w.b, 'push', 'origin', 'main')
+  assert.equal(w.cli(w.a, ['preflight']).status, 0)
+  w.git(w.a, 'checkout', '-b', 'side')
+  w.commit(w.a, { file: 'side.txt', content: 'side\n', msg: 'side work' })
+  w.git(w.a, 'checkout', 'main')
+  w.git(w.a, 'merge', '--no-ff', '--no-commit', 'side')
+  w.commit(w.a, { file: 'fix.txt', content: 'fix\n', msg: 'merge side with a fix' })
+  assert.equal(w.cli(w.a, ['sync']).json.stop, 'merge-not-kept')
+
+  const { markdown } = reportOf(w)
+  assert.ok(markdown.includes('Stopped at sync: merge-not-kept'), markdown)
+  assert.ok(markdown.includes('merge side with a fix'), markdown)
+})

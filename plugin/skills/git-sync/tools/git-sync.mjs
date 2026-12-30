@@ -1004,7 +1004,8 @@ function runCommits(ctx, trunk) {
 // R54: the same commits as they are after the rebase. Only the trunk was rewritten, so on any other branch the shas still hold. On the trunk, commits with
 // one key are paired newest first: the run's own sit on top of any older unpushed one. One with no match was dropped as already applied. That alone does not
 // put its change on origin now: git matches patch ids over origin's history, and a later commit there may have reverted it. So `onOrigin` is asked of the
-// files. A merge commit with no match was flattened by the rebase, and the commits it brought in are in the list themselves.
+// files. A merge commit with no match was flattened by the rebase, and the commits it brought in are in the list themselves; one that held content of its
+// own never gets here, since `mergesKept` stops the sync first (R76).
 function committedAfterRebase(ctx, trunk, { startBranch, commits }) {
   const rewritten = new Map()
   if (startBranch === trunk && commits.length > 0) {
@@ -1024,6 +1025,21 @@ function committedAfterRebase(ctx, trunk, { startBranch, commits }) {
 function changeOnOrigin(ctx, sha, trunk) {
   try {
     return netDiffContained(ctx, `${sha}^`, sha, `refs/remotes/origin/${trunk}`)
+  } catch (err) {
+    if (err instanceof GitError) return false
+    throw err
+  }
+}
+
+// R76: whether the rebase of `before` onto `origin/<trunk>` kept what its merge commits hold. A plain rebase leaves those out, so a fix made in the merge
+// itself is lost, and work the merge threw away comes back. Both directions are asked of the files: the trunk's own change is in the result, and the result
+// adds nothing to origin that the trunk did not have. The trunk has moved by now, so a proof git cannot make is a "no" and the caller puts it back.
+function mergesKept(ctx, trunk, before) {
+  const origin = `refs/remotes/origin/${trunk}`
+  try {
+    if (gitOk(ctx.root, ['rev-list', '--merges', '--max-count=1', `${origin}..${before}`], { env: ctx.env }) === '') return true
+    const base = gitOk(ctx.root, ['merge-base', origin, before], { env: ctx.env })
+    return netDiffContained(ctx, base, before, 'HEAD') && netDiffContained(ctx, origin, 'HEAD', before)
   } catch (err) {
     if (err instanceof GitError) return false
     throw err
@@ -1066,6 +1082,9 @@ function repairOriginHead(ctx) {
 // the user's own `pull.rebase`/`pull.ff` config pick the strategy, where this phase needs exactly
 // one, always. A conflicting rebase is undone in full rather than left mid-flight, since this
 // script never asks a question — a conflict here can only be reported, not worked through.
+//
+// R76: a trunk that already holds `origin/<trunk>` is not rebased, because git rewrites a history with a merge in it even then. And a rebase that did not keep
+// what a merge commit holds is taken back and reported.
 //
 // R59: a tree that is still dirty is `held`: nothing is checked out or rebased, so the files, the index and every local branch stay as they are. The fetch
 // still runs, because the phases after this one judge branches and worktrees against `origin/<trunk>` and none of them needs a clean tree here.
@@ -1129,12 +1148,12 @@ function sync(ctx) {
   // moved the remote-tracking ref, so this names the exact tip to replay onto, unambiguously, and
   // without going through any of `pull`'s own strategy-picking config. `--no-verify` is redundant
   // with `SAFE_MUTATE_CONFIG`'s `core.hooksPath` here but kept for defense in depth.
-  const rebaseResult = git(
-    ctx.root,
-    [...SAFE_MUTATE_CONFIG, 'rebase', '--no-verify', `refs/remotes/origin/${trunk}`],
-    { env: ctx.env },
-  )
-  if (rebaseResult.status !== 0) {
+  // Any status but 0 goes on to the rebase, a missing `origin/<trunk>` included, whose stop is `rebase-refused`.
+  const upToDate = git(ctx.root, ['merge-base', '--is-ancestor', `refs/remotes/origin/${trunk}`, before], { env: ctx.env }).status === 0
+  const rebaseResult = upToDate
+    ? null
+    : git(ctx.root, [...SAFE_MUTATE_CONFIG, 'rebase', '--no-verify', `refs/remotes/origin/${trunk}`], { env: ctx.env })
+  if (rebaseResult !== null && rebaseResult.status !== 0) {
     // Git can also refuse before the rebase starts: a local edit hidden from `git status` (`--skip-worktree`, `--assume-unchanged`) is in the way, or
     // `origin/<trunk>` does not exist. Nothing is in progress then, so `--abort` would fail too, and its error would hide the real one.
     if (!REBASE_DIRS.some((dir) => fs.existsSync(path.join(ctx.gitDir, dir)))) {
@@ -1153,6 +1172,10 @@ function sync(ctx) {
     // R65: the limit of a partial clone ended it, so there is no conflict to resolve.
     if (rebaseResult.timedOut) throw new Stop('rebase-refused', { trunk, switchedFrom, stderr: rebaseResult.stderr.trim() })
     throw new Stop('rebase-conflict', { files, switchedFrom })
+  }
+  if (rebaseResult !== null && !mergesKept(ctx, trunk, before)) {
+    const reset = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'reset', '--keep', before], { env: ctx.env })
+    throw new Stop('merge-not-kept', { trunk, before, switchedFrom, ...(reset.status === 0 ? {} : { stderr: reset.stderr.trim() }) })
   }
 
   const after = gitOk(ctx.root, ['rev-parse', 'HEAD'], { env: ctx.env })
