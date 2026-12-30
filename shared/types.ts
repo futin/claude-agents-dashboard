@@ -1266,8 +1266,8 @@ export interface RemoteAnswerState {
 
 /**
  * How a client reached the dashboard (`server/lib/origin.ts`). `unknown` means
- * off-network — a public tunnel, or an address we can't place. Display-only:
- * nothing in the app makes an access decision from it.
+ * off-network — a public tunnel, or an address we can't place. The write gate
+ * decides on the same verdict (`refuseWrite` in `server/api.ts`), so it is not display-only.
  */
 export type ConnectionOrigin = 'local' | 'lan' | 'tailnet' | 'unknown';
 
@@ -1541,7 +1541,8 @@ export interface HealthResponse extends RemoteAnswerState {
    * True when a whisper model and CLI are both present. Engine availability
    * only — it deliberately does not fold in `remoteAnswer`, even though the
    * endpoint 404s on both, because a MessagePanel cannot be on screen with
-   * remote answers off. One flag, one meaning.
+   * remote answers off. One flag, one meaning. Published without a token on purpose: the browser reads health without one, so a gated flag would
+   * hide the mic from exactly the callers that need the token.
    */
   transcribe?: boolean;
   /**
@@ -2510,7 +2511,7 @@ export interface SpawnRequest {
 /**
  * 200 body of `POST /api/spawn`, one branch per surface.
  *
- * `dashboard`: the id is minted before the child is spawned (`--session-id <uuid>` is honored end to end, see docs/subsystems/spawn.md), so it is valid
+ * `dashboard`: the id is minted before the child is spawned (docs/subsystems/spawn-options.md §Verified against the CLI), so it is valid
  * the instant this response lands — the transcript it names does not exist yet, which is why the client can set its chat-drawer deep link from it but
  * the drawer itself still waits for the id to appear in a poll.
  *

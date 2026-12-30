@@ -7,6 +7,7 @@ import { READ_ONLY_TEXT } from '../lib/writeRefusal';
  * On, it only *allows* remote answers — the hook still hands a question straight
  * to the terminal while you're at the keyboard, so this reads "when I'm away"
  * rather than "instead of the terminal". Off releases anything already waiting.
+ * The label never names a device: any browser can answer, a tab on this machine included, and the switch covers plans, replies and launches too.
  *
  * A switch rather than the old dot pill: it is the one control in the plate you
  * flip rather than read, and the plate's other occupants (the origin badge, the

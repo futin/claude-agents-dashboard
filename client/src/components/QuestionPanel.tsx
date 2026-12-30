@@ -74,6 +74,9 @@ function OptionMark({ multiSelect, index }: { multiSelect: boolean; index: numbe
  *
  * Fed entirely by the pending store (structured options from the hook's stdin) —
  * never by re-parsing the transcript markdown the drawer already renders.
+ *
+ * A tap never sends: a phone would send by accident. The accepted answer never shows as a chat message, since the server drops `tool_result` blocks
+ * (`server/lib/chat.ts`), so the sent banner stands in until the model's next turn arrives.
  */
 export default function QuestionPanel({ state, onDraft }: {
   state: PendingQuestionState;
