@@ -53,10 +53,13 @@ only process that runs a job. In order:
    to the current step's process group, which has 10 s to exit before SIGKILL. A usage error is **64**. An error thrown mid-run exits 1 with no `end`
    record, so the run reads as lost.
 
-A step is `ok` when the shell exits 0 or the claude result has `is_error: false` and the step left no reason in
-[`ROUTINE_INCOMPLETE_FILE`](#a-claude-step-that-did-not-do-its-work); `skipped` when its pin is missing or unlisted, or its `when:` gate
+A step is `ok` when the shell exits 0, or when the claude CLI exits 0, its result has `is_error: false` and no `subtype` but `success`, and the step left no
+reason in [`ROUTINE_INCOMPLETE_FILE`](#a-claude-step-that-did-not-do-its-work); `skipped` when its pin is missing or unlisted, or its `when:` gate
 exits 10 (`exit: 10`, `why` the reason: the last non-blank stdout line's string `reason` when it is a JSON object, else that line, else `when: exit 10`); otherwise `failed`, which
-includes `timeout` and `stopped` — a gate's other exits read `when: exit <n>`, `when: signal <SIG>` or `when: timeout`. `end.failed` counts every non-ok, non-skipped step, and a run is failed when `failed > 0` or `error` is set.
+includes `timeout` and `stopped` — a gate's other exits read `when: exit <n>`, `when: signal <SIG>` or `when: timeout`.
+A claude result with `is_error: false` that fails for its subtype has the result's first line as `why`, else the subtype; one that fails for its exit has
+`exit <n>` or `signal <SIG>`, since its text is what a finished session said (#1008).
+`end.failed` counts every non-ok, non-skipped step, and a run is failed when `failed > 0` or `error` is set.
 
 The claude step is `claude -p --output-format json --session-id <uuid> --name '<job> · HH:MM'` plus the model, effort, permission mode, allowed tools and max turns from the
 file, the prompt on stdin. The mode is clamped to `SPAWN_MAX_PERMISSION` by `clampPermission` in `shared/routine-file.ts` (the lower rung wins, an unknown
@@ -66,10 +69,11 @@ project as a pill; every step of one run shares the name. See [spawn](spawn.md#r
 
 ### A claude step that did not do its work
 
-`is_error: false` says that the session ended normally, not that the job got done: a session that ends with "stopped, nothing was changed" reads the same. So
-the wrapper gives each claude step the path of a file, in a temp folder of its own that is gone after the step, as `ROUTINE_INCOMPLETE_FILE`. When the session
-ends and the file's first non-blank line says something, the step is `failed` with that line as `why`, its cost and tokens kept, and the failure push carries
-it. No file or an empty one changes nothing, and a result with `is_error: true`, a timeout or a Stop keeps its own reading.
+A clean exit and result say that the session ended normally, not that the job got done: a session that ends with "stopped, nothing was changed" reads the
+same. So the wrapper gives each claude step the path of a file, in a temp folder of its own that is gone after the step, as `ROUTINE_INCOMPLETE_FILE`. When
+the session ends and the file's first non-blank line says something, the step is `failed` with that line as `why`, its cost and tokens kept, and the failure push carries
+it. No file or an empty one changes nothing, and a result with `is_error: true`, a timeout or a Stop keeps its own
+reading; an error subtype or a non-zero exit gives way to the line.
 
 A tool the session runs should write it, not the model, so that the outcome does not hang on how the model words its last message. `git-sync` does: it writes
 `git-sync did not finish` when it starts, the stop when it stops, and empties the file only in the report of a complete run. A run that cleaned up but left

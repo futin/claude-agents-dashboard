@@ -653,6 +653,66 @@ export async function run(): Promise<number> {
     assert.strictEqual(ofKind(log(fx), 'end')[0].failed, 1);
   }));
 
+  // #1008: `is_error: false` alone read ok, so a session cut off at its turn limit, or a CLI that failed after it printed its result, counted as done.
+  for (const [subtype, result, exit, why] of [
+    ['success', 'done', 0, undefined],
+    [undefined, 'done', 0, undefined],
+    ['error_max_turns', undefined, 1, 'error_max_turns'],
+    ['error_max_turns', undefined, 0, 'error_max_turns'],
+    ['error_during_execution', 'ran out', 1, 'ran out'],
+    ['success', 'done', 3, 'exit 3'],
+  ] as Array<[string | undefined, string | undefined, number, string | undefined]>) {
+    const outcome = why === undefined ? 'ok' : 'failed';
+    tally(await test(`is_error: false, subtype ${subtype ?? 'absent'}, result ${result ?? 'absent'}, exit ${exit} → ${outcome}${why ? `, why "${why}"` : ''}`, () => {
+      const fx = setup();
+      claudeJob(fx, 'think');
+      // An undefined key is left out of the JSON.
+      const FAKE_RESULT = JSON.stringify({ ...JSON.parse(OK_RESULT), subtype, result });
+      assert.strictEqual(wrap(fx, ['think', '--trigger', 'manual'], { FAKE_RESULT, FAKE_EXIT: String(exit) }).code, why === undefined ? 0 : 1);
+      const recs = log(fx);
+      const se = ofKind(recs, 'step-end')[0];
+      assert.deepStrictEqual([se.outcome, se.why, se.exit], [outcome, why, exit]);
+      assert.deepStrictEqual([se.cost, se.tokensIn, se.tokensOut, se.turns, se.model], [0.25, 150, 50, 4, 'claude-opus-4-5']);
+      assert.strictEqual(ofKind(recs, 'end')[0].failed, why === undefined ? 0 : 1);
+    }));
+  }
+
+  tally(await test('a success result from a CLI that then failed: why is the line in ROUTINE_INCOMPLETE_FILE, else the signal that ended it (#1008)', () => {
+    for (const [line, exit, why] of [
+      ['echo "main not synced" > "$ROUTINE_INCOMPLETE_FILE"; exit 1', 1, 'main not synced'],
+      ['kill -KILL $$', null, 'signal SIGKILL'],
+    ] as Array<[string, number | null, string]>) {
+      const fx = setup();
+      claudeJob(fx, 'think');
+      fs.writeFileSync(fx.claude, `#!/bin/bash\ncat > /dev/null\nprintf "%s" "$FAKE_RESULT"\n${line}\n`, { mode: 0o755 });
+      assert.strictEqual(wrap(fx, ['think', '--trigger', 'manual']).code, 1, line);
+      const se = ofKind(log(fx), 'step-end')[0];
+      assert.deepStrictEqual([se.outcome, se.why, se.exit, se.cost], ['failed', why, exit, 0.25], line);
+    }
+  }));
+
+  // #1008: each pipe read was decoded alone, so a character whose bytes came in two reads was logged as U+FFFD. The sleep makes them two reads.
+  for (const [what, script, tail] of [
+    ['stdout', 'printf "\\342\\234"; sleep 0.3; printf "\\223 done\\n"', '✓ done'],
+    ['stderr', '{ printf "\\342\\234"; sleep 0.3; printf "\\223 done\\n"; } >&2', '✓ done'],
+    ['stdout with stderr between its halves', 'printf "\\342\\234"; sleep 0.3; printf "x" >&2; sleep 0.3; printf "\\223 done\\n"', 'x✓ done'],
+  ]) {
+    tally(await test(`a character split across two reads of ${what} is whole in a shell step's tail`, () => {
+      const fx = setup();
+      shellJob(fx, 'split', script);
+      assert.strictEqual(wrap(fx, ['split', '--trigger', 'manual']).code, 0);
+      assert.strictEqual(ofKind(log(fx), 'step-end')[0].tail, tail);
+    }));
+  }
+
+  tally(await test('a character split across two reads of stderr is whole in the why of a claude step that printed no JSON', () => {
+    const fx = setup();
+    claudeJob(fx, 'think');
+    fs.writeFileSync(fx.claude, '#!/bin/bash\ncat > /dev/null\n{ printf "\\303"; sleep 0.3; printf "\\251\\n"; } >&2\nexit 1\n', { mode: 0o755 });
+    assert.strictEqual(wrap(fx, ['think', '--trigger', 'manual']).code, 1);
+    assert.strictEqual(ofKind(log(fx), 'step-end')[0].why, 'é');
+  }));
+
   // The CLI says is_error: false for a session that ended in words like "stopped, nothing was done", so git-sync's blocked nights all read ok.
   tally(await test('a claude step that leaves a line in ROUTINE_INCOMPLETE_FILE failed, with the line as why; an empty or missing file is ok', () => {
     const say = (line: string) => `#!/bin/bash\ncat > /dev/null\nprintf "%s" "$ROUTINE_INCOMPLETE_FILE" > "$FAKE_REC/file"\n${line}\nprintf "%s" "$FAKE_RESULT"\n`;

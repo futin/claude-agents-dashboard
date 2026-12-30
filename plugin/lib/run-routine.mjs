@@ -427,9 +427,13 @@ class Wrapper {
       turns: num(res.num_turns),
       model: models[0]?.[0] ?? job.model ?? null,
     };
-    if (res.is_error === false && incomplete) return { exit: r.code, outcome: 'failed', why: short(incomplete), ...numbers };
-    if (res.is_error === false) return { exit: r.code, outcome: 'ok', ...numbers };
-    return { exit: r.code, outcome: 'failed', why: short(firstLine(res.result) || String(res.subtype ?? 'is_error')), ...numbers };
+    const failed = (why) => ({ exit: r.code, outcome: 'failed', why: short(why), ...numbers });
+    if (res.is_error !== false) return failed(firstLine(res.result) || String(res.subtype ?? 'is_error'));
+    if (incomplete) return failed(incomplete);
+    if ((res.subtype ?? 'success') !== 'success') return failed(firstLine(res.result) || String(res.subtype));
+    // Never the result's text here: it is what a finished session said, for example `done`.
+    if (r.code !== 0) return failed(r.code === null ? `signal ${r.signal}` : `exit ${r.code}`);
+    return { exit: 0, outcome: 'ok', ...numbers };
   }
 
   /** Start the run's step watcher. A run goes on without one that will not start: the watcher only matters if this process is then killed as well. */
@@ -470,8 +474,9 @@ class Wrapper {
       // Every stream is tail-trimmed, a claude step's too: its readers want only the JSON result and the last lines, and an hour of stderr is unbounded.
       // `combined` is built only for the steps that read it (shell and `when:`).
       const keep = (s, chunk) => { const t = s + chunk; return t.length > 1_000_000 ? t.slice(-500_000) : t; };
-      child.stdout.on('data', (c) => { const s = c.toString(); stdout = keep(stdout, s); if (combine) combined = keep(combined, s); });
-      child.stderr.on('data', (c) => { const s = c.toString(); stderr = keep(stderr, s); if (combine) combined = keep(combined, s); });
+      // Each stream decodes for itself: a read can end inside a character, and the other stream's text may come before its second half (#1008).
+      child.stdout.setEncoding('utf8').on('data', (s) => { stdout = keep(stdout, s); if (combine) combined = keep(combined, s); });
+      child.stderr.setEncoding('utf8').on('data', (s) => { stderr = keep(stderr, s); if (combine) combined = keep(combined, s); });
       child.stdin.on('error', () => { /* the child exited without reading its prompt */ });
       child.stdin.end(input ?? '');
       const groupAlive = () => child.pid !== undefined && alive(-child.pid);
