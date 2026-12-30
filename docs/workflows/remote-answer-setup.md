@@ -73,9 +73,9 @@ without waiting for a real question.
 
 - **Nothing happens at all** — `jq` missing: **without `jq` the hook exits silently**,
   which looks exactly like "not installed". Check `jq --version` first. A hook copied rather than linked exits the same way (see step 2).
-- **Remote answering never engages** — you're not on macOS: gate 3 reads keyboard idle
-  from `IOHIDSystem`; elsewhere that read fails, which counts as "at the desk" (only a session the dashboard started
-  [is offered anyway](../subsystems/remote-answer.md#sessions-with-no-dialog)). Set the
+- **Remote answering never engages in a session with a terminal or an app** — you're not on macOS: gate 3 reads keyboard idle
+  from `IOHIDSystem`; elsewhere that read fails, which counts as "at the desk". A session the dashboard started
+  [has its question held anyway](../subsystems/remote-answer.md#sessions-with-no-dialog), so if one of those does not arrive, this is not the reason. Set the
   threshold to `0` (Settings → Away after) to skip the check — every question then
   waits for the dashboard until answered or timed out, and the panel's **answer in the
   terminal** button is your way back.

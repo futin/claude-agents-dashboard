@@ -184,12 +184,16 @@ Three things the installer cannot do for you:
 ## Not macOS?
 
 The hooks install and run, but the **at-desk gate does not work**: it reads keyboard idle
-time via `ioreg`, which is macOS-only. Unreadable idle counts as "at the desk", so `ask-remote.sh` and `plan-remote.sh` exit 0 before the dashboard POST:
-questions and plans stay in the terminal and never reach your phone. `stop-notify.sh` falls back to a plain push for the same reason, so the turn-end reply
-window ([remote-message](../subsystems/remote-message.md)) never opens either. Sessions the dashboard started are the exception: they
-[have no dialog](../subsystems/remote-answer.md#sessions-with-no-dialog), so their questions and turn ends are offered whatever the idle reading says.
+time via `ioreg`, which is macOS-only. Unreadable idle counts as "at the desk". What that means depends on the session:
 
-The way out is a threshold of `0`: set Settings › Away after to `0` (or export
+- **A session with a terminal or an app:** `ask-remote.sh` and `plan-remote.sh` exit 0 before the dashboard POST, so its questions and plans stay there and
+  never reach your phone. `stop-notify.sh` falls back to a plain push, so the turn-end reply window ([remote-message](../subsystems/remote-message.md)) stays
+  shut.
+- **A session started from the dashboard** [has no dialog](../subsystems/remote-answer.md#sessions-with-no-dialog), so its questions and finished turns are
+  held for you whatever the idle reading says (a *Close when done* launch holds no finished turn). If that is all you want, leave the threshold alone. Plans
+  have no such exception.
+
+For the first kind, the way out is a threshold of `0`: set Settings › Away after to `0` (or export
 `CLAUDE_DASHBOARD_IDLE_SECS=0`) to skip the idle check, and every question and plan then waits for the dashboard — even while you are at the keyboard. It
 costs something: with the check skipped, every interactive turn end is also held in the reply window until you answer from the dashboard or the Answer window
 (600 s by default) runs out, and returning to the keyboard does not release it early. The gate itself is described in
