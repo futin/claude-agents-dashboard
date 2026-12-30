@@ -24,7 +24,7 @@ const defaultRun: OpenRunner = async (cmd, args) => { await runChildOk(cmd, args
 let run: OpenRunner = defaultRun;
 let platform: string | null = null;
 let appPath: string = DEFAULT_APP_PATH;
-let probed: boolean | null = null;
+let probed: true | null = null;
 
 /**
  * `claude://resume?session=<id>` reopens an existing session in the desktop app. A fresh desktop launch ends here too, after its headless first turn
@@ -35,12 +35,15 @@ export function resumeUrl(sessionId: string): string {
   return 'claude://resume?' + new URLSearchParams([['session', sessionId]]).toString();
 }
 
-/** True on macOS when the app bundle exists. A `stat`, not `open -Ra`: the probe must launch nothing. Memoised; `resetDesktopProbe` drops it. */
+/**
+ * True on macOS when the app bundle exists. A `stat`, not `open -Ra`: the probe must launch nothing. Only a yes is kept (`resetDesktopProbe` drops it), so an
+ * app installed while the server runs is found at the next call.
+ */
 export function desktopAvailable(): boolean {
   if (probed === null) {
-    probed = (platform ?? process.platform) === 'darwin' && (() => {
-      try { statSync(appPath); return true; } catch { return false; }
-    })();
+    if ((platform ?? process.platform) !== 'darwin') return false;
+    try { statSync(appPath); } catch { return false; }
+    probed = true;
   }
   return probed;
 }

@@ -10,8 +10,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  accountDataDir, folderAccountUuid, folderEnv, keychainService, listLoginFolders, sharesProjects
+  accountDataDir, folderAccountUuid, folderEnv, keychainService, listLoginFolders, scanLoginFolders, sharesProjects
 } from '../../server/lib/account-folders.js';
+import { enoent, failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -51,6 +52,22 @@ export function run(): number {
       { dir: a, main: true, accountUuid: A },
       { dir: b, main: false, accountUuid: B }
     ]);
+  })) p++; else f++;
+
+  if (test('an identity gone between its stat and its read is not kept as signed out: the same file is read again (#949)', () => {
+    const home = newHome();
+    plant(home, '.claude', A);
+    const b = plant(home, '.claude-b', B);
+    const gone = failReads(q => q === path.join(b, '.claude.json'), 0, 1, enoent);
+    try {
+      const first = scanLoginFolders(home, {});
+      assert.deepEqual([first.folders.map(x => x.accountUuid), first.complete, first.passing], [[A], false, [b]]);
+      const next = scanLoginFolders(home, {});
+      assert.deepEqual([next.folders.map(x => x.accountUuid), next.complete, next.passing], [[A, B], true, []]);
+    } finally {
+      gone.restore();
+    }
+    assert.equal(gone.failures(), 1);
   })) p++; else f++;
 
   if (test("the server's own CLAUDE_CONFIG_DIR does not make its folder the main one", () => {

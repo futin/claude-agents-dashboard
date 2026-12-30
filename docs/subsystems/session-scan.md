@@ -177,7 +177,8 @@ stats the file first and reuses the held tail scan when `size` and `mtimeMs` bot
 least-recently-used order and capped at `TRANSCRIPT_MEMO_MAX` (1024) — room for the pool, `management.ts`'s per-project-dir parse and the id lookups. Only
 the scan is held: the context window and percent are recomputed on every call, because `resolveWindow` reads the env overrides and `frozenCompactWindow`
 its own cache, and each call gets a new result object whose nested `activity` and `apiError` are frozen, so no caller can change what the next poll is
-served. A call with a non-default `tailBytes` bypasses the memo. The accepted blind spot is a rewrite to the same byte length that also restores the old
+served. A call with a non-default `tailBytes` bypasses the memo, and a scan whose read below the tail failed (`partial`) is not held: the next poll reads again
+(#949). The accepted blind spot is a rewrite to the same byte length that also restores the old
 mtime; transcripts are append-only, so it does not happen in practice. After, on the same machine (2026-11-27, macOS, 3,483 top-level transcripts): the
 same 100 reads 0.6 ms warm with nothing appended — every changed file still costs its full tail read.
 

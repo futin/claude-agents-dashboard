@@ -26,6 +26,11 @@
  * `persisted` flag, `reset*` test seam) — this is the same kind of store with a
  * different payload, and the second and last thing the app writes to disk.
  *
+ * A file that is there but cannot be read right now (`EMFILE`) is not the same as no file (#949). A read then answers the defaults for that one call, with
+ * `trustTailnet` off, since on would open what the file may have closed; a save throws {@link SettingsUnreadableError}, since it writes the whole file and
+ * would put the defaults over everything else in it. A file that was read and does not parse is another matter: it gives the plain defaults, tailnet trusted,
+ * also when its text still holds a `"trustTailnet": false`, and a save replaces it.
+ *
  * See `docs/subsystems/settings.md`.
  */
 
@@ -36,6 +41,7 @@ import path from 'node:path';
 import { signedInFolders } from './account-folders.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { claudeHome, dashboardStateDir } from './paths.js';
+import { readFault } from './read-fault.js';
 import type {
   EnvOverride, GitFetchSecs, LaunchSurface, NoneMissing, NotifyEvent, NotifyPatch, NotifyPolicy, ServerSettings, ServerSettingsPatch, SuggestionSource, Unvalidated, UsageRecording
 } from '../../shared/types.js';
@@ -116,6 +122,13 @@ interface Stored {
 
 let cached: Stored | null = null;
 let persisted = true;
+
+/** A save was refused because the file could not be read, so what it holds besides the saved keys is unknown. The routes answer it with a 503. */
+export class SettingsUnreadableError extends Error {
+  constructor() {
+    super('cannot read the settings file');
+  }
+}
 
 /** Where the settings file lives: {@link dashboardStateDir}, whatever directory the server was started from. */
 export function settingsPath(): string {
@@ -208,9 +221,8 @@ function renameLegacyEvents(notify: unknown): unknown {
   return { ...(notify as object), events: { 'routine-failed': old, ...rest } };
 }
 
-/** The stored values, each falling back independently to its default. */
-function readStored(): Stored {
-  const fallback: Stored = {
+function defaults(): Stored {
+  return {
     idleSecs: DEFAULT_IDLE_SECS,
     answerSecs: DEFAULT_ANSWER_SECS,
     notify: DEFAULT_NOTIFY,
@@ -221,6 +233,11 @@ function readStored(): Stored {
     trustTailnet: DEFAULT_TRUST_TAILNET,
     pinnedProjects: []
   };
+}
+
+/** The stored values, each falling back independently to its default; null when the file could not be read. */
+function readStored(): Stored | null {
+  const fallback = defaults();
   try {
     const raw = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
     if (!raw || typeof raw !== 'object') return fallback;
@@ -238,9 +255,27 @@ function readStored(): Stored {
       trustTailnet: typeof raw.trustTailnet === 'boolean' ? raw.trustTailnet : fallback.trustTailnet,
       pinnedProjects: clampPinned(raw.pinnedProjects)
     };
-  } catch {
-    return fallback; // absent / unreadable / malformed — fall back to the defaults
+  } catch (e) {
+    return readFault(e) === 'failed' ? null : fallback; // absent / malformed — fall back to the defaults
   }
+}
+
+/** The values, read from disk once; null while the file cannot be read, and the next call tries again. */
+function load(): Stored | null {
+  if (cached === null) cached = readStored();
+  return cached;
+}
+
+/** The values to show or act on. While the file cannot be read: the defaults, the tailnet not trusted. */
+function current(): Stored {
+  return load() ?? { ...defaults(), trustTailnet: false };
+}
+
+/** The values a save builds on. Throws {@link SettingsUnreadableError} while the file cannot be read. */
+function base(): Stored {
+  const stored = load();
+  if (stored === null) throw new SettingsUnreadableError();
+  return stored;
 }
 
 function homeAsTilde(file: string, home: string): string {
@@ -293,10 +328,9 @@ export function detectAnswerOverride(homeDir?: string): EnvOverride | null {
   return detectEnvOverride(ANSWER_ENV, homeDir);
 }
 
-/** Current settings. The values are resolved from disk once; overrides are live. */
+/** Current settings. The values are resolved from disk once ({@link load}); overrides are live. */
 export function getSettings(homeDir?: string): ServerSettings {
-  if (cached === null) cached = readStored();
-  const { pinnedProjects: _pins, ...values } = cached;
+  const { pinnedProjects: _pins, ...values } = current();
   return {
     ...values,
     persisted,
@@ -325,6 +359,7 @@ export function recordingState(showUsage: boolean): UsageRecording {
  * value would leave the UI showing a number the server never accepted. A key
  * that is *present but unusable* rejects the whole patch for the same reason —
  * a half-applied save is the one outcome the UI can't report honestly.
+ * Throws {@link SettingsUnreadableError}, as the two pin writes do, when the file cannot be read.
  */
 export function setSettings(patch: unknown): ServerSettings | null {
   const body = patch as Unvalidated<ServerSettingsPatch> | null;
@@ -342,8 +377,8 @@ export function setSettings(patch: unknown): ServerSettings | null {
     next.answerSecs = answerSecs;
   }
   if (body.notify !== undefined) {
-    if (cached === null) cached = readStored();
-    const notify = mergeNotify(cached.notify, body.notify);
+    // Judged before the file is read, so a bad patch is refused as one while the file cannot be; merged over the stored policy below.
+    const notify = mergeNotify(DEFAULT_NOTIFY, body.notify);
     if (notify === null) return null;
     next.notify = notify;
   }
@@ -372,16 +407,16 @@ export function setSettings(patch: unknown): ServerSettings | null {
   }
   if (Object.keys(next).length === 0) return null;
 
-  if (cached === null) cached = readStored();
-  cached = { ...cached, ...next };
+  const stored = base();
+  if (next.notify) next.notify = mergeNotify(stored.notify, body.notify) ?? stored.notify;
+  cached = { ...stored, ...next };
   persist(cached);
   return getSettings();
 }
 
 /** The fetch interval alone, for the timer: no env-override probes, which `getSettings` runs on every call. */
 export function getGitFetchSecs(): number {
-  if (cached === null) cached = readStored();
-  return cached.gitFetchSecs;
+  return current().gitFetchSecs;
 }
 
 function persist(values: Stored): void {
@@ -395,8 +430,13 @@ function persist(values: Stored): void {
 
 /** The pinned project dir names, in the user's order: pin order until {@link setPinOrder} rewrites it. */
 export function getPinnedProjects(): string[] {
-  if (cached === null) cached = readStored();
-  return [...cached.pinnedProjects];
+  return [...current().pinnedProjects];
+}
+
+/** {@link getPinnedProjects} for a caller that stores what it gets: null while the file cannot be read, when "no pins" would be a guess. */
+export function readPinnedProjects(): string[] | null {
+  const stored = load();
+  return stored && [...stored.pinnedProjects];
 }
 
 /**
@@ -406,13 +446,13 @@ export function getPinnedProjects(): string[] {
  * The caller decides *which* dir names may be pinned; this only stores them.
  */
 export function setPinned(dirName: string, pinned: boolean): string[] | null {
-  if (cached === null) cached = readStored();
-  const cur = cached.pinnedProjects;
+  const stored = base();
+  const cur = stored.pinnedProjects;
   const has = cur.includes(dirName);
   if (pinned === has) return [...cur];
   if (pinned && cur.length >= MAX_PINNED_PROJECTS) return null;
   const next = pinned ? clampPinned([...cur, dirName]) : cur.filter(d => d !== dirName);
-  cached = { ...cached, pinnedProjects: next };
+  cached = { ...stored, pinnedProjects: next };
   persist(cached);
   return [...next];
 }
@@ -422,8 +462,8 @@ export function setPinned(dirName: string, pinned: boolean): string[] | null {
  * missed a pin or an unpin elsewhere would otherwise drop or resurrect one by reordering; the route answers null with a 409. String equality only.
  */
 export function setPinOrder(order: unknown): string[] | null {
-  if (cached === null) cached = readStored();
-  const cur = cached.pinnedProjects;
+  const stored = base();
+  const cur = stored.pinnedProjects;
   if (!Array.isArray(order) || order.length !== cur.length) return null;
   const seen = new Set<string>();
   for (const d of order) {
@@ -431,7 +471,7 @@ export function setPinOrder(order: unknown): string[] | null {
     seen.add(d);
   }
   const next = [...order] as string[];
-  cached = { ...cached, pinnedProjects: next };
+  cached = { ...stored, pinnedProjects: next };
   persist(cached);
   return [...next];
 }

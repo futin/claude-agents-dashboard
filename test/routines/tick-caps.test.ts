@@ -16,6 +16,7 @@ import {
   decideTickCapped, foldTickCaps, readTickReadings, resetTickCapsMemory, setTickCapsFile, setTickCapsOwner, setTickHome, TICK_FRESH_MS
 } from '../../server/lib/tick-caps.js';
 import type { TickCapLedger, TickReading } from '../../server/lib/tick-caps.js';
+import { emfile, enoent, failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -276,6 +277,60 @@ export function run(): number {
     writeDecide(home, ROOT, decide(3, 3, new Date(NOW).toISOString())); // still capped, and a changed file, so the pass runs
     foldTickCaps(conf(), NOW + MIN);
     assert.strictEqual(sent.length, 0);
+  })) p++; else f++;
+
+  if (shell('shell: a project whose file cannot be read keeps its episode, so it is not pushed again (#949)', ({ sent, home, file }) => {
+    writeDecide(home, ROOT, decide(3));
+    foldTickCaps(conf(), NOW);
+    const other = '/Users/x/other';
+    writeDecide(home, other, decide(3)); // a changed home, so the next pass runs
+    const broken = failReads(q => q.startsWith(path.join(home, encodeURIComponent(ROOT))));
+    try { foldTickCaps(conf(), NOW + MIN); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0, 'no read failed');
+    assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).projects).sort(), [other, ROOT]);
+    assert.strictEqual(sent.length, 2, 'one for each project');
+    foldTickCaps(conf(), NOW + 2 * MIN);
+    assert.strictEqual(sent.length, 2);
+  })) p++; else f++;
+
+  if (shell('shell: a file gone between its stat and its read is read again, whether its cap is new or pushed already (#949)', ({ sent, home, file }) => {
+    const gone = (): ReturnType<typeof failReads> => failReads(q => q.startsWith(path.join(home, encodeURIComponent(ROOT))), 0, 1, enoent);
+    fs.mkdirSync(path.join(home, encodeURIComponent('/Users/x/never-decided')));
+    writeDecide(home, ROOT, decide(3));
+    let broken = gone();
+    try { foldTickCaps(conf(), NOW); } finally { broken.restore(); }
+    assert.deepStrictEqual([broken.failures(), sent.length], [1, 0]);
+    foldTickCaps(conf(), NOW + MIN);
+    assert.strictEqual(sent.length, 1, 'the same file, readable again: the cap is pushed');
+
+    writeDecide(home, ROOT, { ...decide(3), verdict: 'still capped' });
+    broken = gone();
+    try { foldTickCaps(conf(), NOW + 2 * MIN); } finally { broken.restore(); }
+    assert.strictEqual(broken.failures(), 1);
+    assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).projects), [ROOT], 'the episode is kept');
+    foldTickCaps(conf(), NOW + 3 * MIN);
+    assert.strictEqual(sent.length, 1, 'and not pushed again');
+  })) p++; else f++;
+
+  if (shell('shell: a project dir that never had a file is a plain skip: the next pass reads nothing', ({ sent, home }) => {
+    fs.mkdirSync(path.join(home, encodeURIComponent('/Users/x/never-decided')));
+    writeDecide(home, ROOT, decide(3));
+    foldTickCaps(conf(), NOW);
+    const watch = failReads(q => q.endsWith('last-decide.json'));
+    try { foldTickCaps(conf(), NOW + MIN); } finally { watch.restore(); }
+    assert.deepStrictEqual([watch.failures(), sent.length], [0, 1]);
+  })) p++; else f++;
+
+  if (shell('shell: a tick home that cannot be listed ends the pass and keeps every episode (#949)', ({ sent, home, file }) => {
+    writeDecide(home, ROOT, decide(3));
+    foldTickCaps(conf(), NOW);
+    const before = fs.readFileSync(file, 'utf8');
+    const orig = fs.readdirSync;
+    (fs as any).readdirSync = (q: any, ...rest: any[]) => { if (q === home) throw emfile(home); return (orig as any)(q, ...rest); };
+    try { foldTickCaps(conf(), NOW + MIN); } finally { (fs as any).readdirSync = orig; }
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
+    foldTickCaps(conf(), NOW + 2 * MIN);
+    assert.strictEqual(sent.length, 1);
   })) p++; else f++;
 
   console.log(`  ${p} passed, ${f} failed`);

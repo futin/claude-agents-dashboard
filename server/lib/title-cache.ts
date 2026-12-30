@@ -36,14 +36,16 @@ export function findTitle(lines: string[], first: number): string | null {
  * @param tailTitle title found in the tail window, or null
  * @param tailStart byte offset the tail window began at (0 ⇒ whole file read)
  * @param size      file size the tail was read from
+ * @param failed    see `RecordCache.resolve`
  */
 export function resolveSessionTitle(
   filePath: string,
   tailTitle: string | null,
   tailStart: number,
-  size: number
+  size: number,
+  failed?: () => void
 ): string | null {
-  return titles.resolve(filePath, tailTitle, tailStart, size);
+  return titles.resolve(filePath, tailTitle, tailStart, size, failed);
 }
 
 /** Forget the remembered title of a transcript that is gone (`readTranscript`, #721). */

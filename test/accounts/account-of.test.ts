@@ -14,7 +14,10 @@ import { takeOverUsageFiles } from '../../server/lib/account-state.js';
 import { knownAccounts, markRemoved } from '../../server/lib/account-store.js';
 import { resetArchivedCache } from '../../server/lib/archived.js';
 import { launchAccount } from '../../server/lib/launch-account.js';
+import { resetDirCache } from '../../server/lib/dir-cache.js';
+import { resetTranscriptMemo } from '../../server/lib/transcript.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
+import { failListings, failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -137,7 +140,20 @@ export function run(): number {
       assert.equal(two.desktopAccount('desk'), B);
       assert.equal(two.desktopAccount('nope'), null);
       assert.equal(two.ownerOf('owned'), B);
-      assert.equal(two.ownerOf('nope'), null);
+      assert.strictEqual(two.ownerOf('nope'), undefined, 'not found is not the same as naming nobody');
+      const unread = failReads(q => q.endsWith('owned.jsonl'));
+      resetTranscriptMemo();
+      try { assert.strictEqual(two.ownerOf('owned'), undefined, 'not read is not the same as naming nobody'); } finally { unread.restore(); }
+      assert.equal(two.ownerOf('owned'), B);
+      resetListingCache();
+      resetDirCache();
+      const unlisted = failListings(q => q.endsWith('-p'));
+      try { assert.strictEqual(two.ownerOf('owned'), undefined, 'a project folder that was not listed'); } finally { unlisted.restore(); }
+      assert.equal(unlisted.failures(), 1);
+      fs.writeFileSync(path.join(home, '.claude', 'projects', '-p', 'silent.jsonl'), `${JSON.stringify({ type: 'user' })}\n`);
+      resetListingCache();
+      assert.equal(two.ownerOf('owned'), B);
+      assert.strictEqual(two.ownerOf('silent'), null, 'read whole, and it names nobody');
       assert.deepEqual(two.launches('moved').map(l => l.accountUuid), [B]);
 
       fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: C } }));

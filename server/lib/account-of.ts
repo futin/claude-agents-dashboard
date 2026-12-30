@@ -16,8 +16,8 @@ export interface AccountContext {
   /** Dashboard launches of a session, oldest first. */
   launches(id: string): readonly LaunchRecord[];
   desktopAccount(id: string): string | null;
-  /** The account the transcript of `id` names itself; asked only for the original of a copy. */
-  ownerOf(id: string): string | null;
+  /** The account the transcript of `id` names itself, undefined when it was not found or not read; asked only for the original of a copy. */
+  ownerOf(id: string): string | null | undefined;
   /**
    * The first account that had a login here, not whoever is signed in to `~/.claude` now; null when there never was a main login to have run the rest. One
    * that came from the desktop app alone is passed over: a terminal session cannot have run on it.
@@ -53,7 +53,9 @@ export function accountContext(opts: { desktopAccounts?: ReadonlyMap<string, str
     ownerOf: id => {
       const root = projectsRoot();
       const ref = findTranscript(root, id, sharedListing(root));
-      return ref ? readTranscript(ref.file)?.owner ?? null : null;
+      if (!ref) return undefined; // gone, or its folder could not be listed: neither says that it names nobody
+      const read = readTranscript(ref.file);
+      return read?.owner ?? (read && !read.partial ? null : undefined);
     },
     firstUuid: known.mainUuid !== null || takenOverBy() !== null ? first?.accountUuid ?? null : null,
     secondAddedAtMs: byNumber[1]?.addedAtMs ?? null
@@ -72,7 +74,7 @@ export function accountAt(ctx: AccountContext, rec: RecordEvidence): string | nu
     // Older than the copy itself, so it came along from the original.
     if (copy?.copyOf && rec.atMs < copy.atMs) {
       sessionId = copy.copyOf;
-      owner = ctx.ownerOf(sessionId);
+      owner = ctx.ownerOf(sessionId) ?? null;
       continue;
     }
     // A session handed to the app runs on the app's login from there on, which neither the launch nor the first owner knows of.

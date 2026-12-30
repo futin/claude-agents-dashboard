@@ -20,7 +20,7 @@ the typed JSON in `shared/types.ts`, plus five zero-dep modules both sides run: 
   folder, and being a `*.test.ts` there is all it takes: `test/run-all.ts` finds every suite on disk (`listSuites`, `test/suites.ts`).
 - `plugin/` — the installable Claude Code plugin (the repo root's `.claude-plugin/marketplace.json` points at it): the skills the dashboard depends on, plain
   JS, never imported by server or client at runtime; `plugin/lib/` holds the Routines wrapper and the generated `.mjs` copies of the shared modules and of
-  kaizen's eight server modules and `account-folders`.
+  kaizen's eight server modules, `account-folders` and `read-fault`.
   `test/guards/plugin-manifest.test.ts` pins what may live in it.
 
 **`docs/overview.md` maps the domains and the docs; each module's header comment describes its file.** The overview is not auto-loaded —
@@ -48,7 +48,7 @@ read it (plus the relevant `docs/subsystems/*.md`) *before* changing an area. `d
   runs the edit reaches no session. Refuses an unpushed tree (`scripts/sync-plugin.ts`).
 - `pnpm plugin:gen` — regenerates `plugin/lib/*.mjs` from the sources `LIB_MODULES` lists in `scripts/gen-plugin-lib.ts`: `shared/{cron,frontmatter,
   markdown-fence,routine-file}.ts` and kaizen's `server/lib/{agents,subagent-usage,usage-line,spend-tally,transcript-record,paths,transcript-text,
-  transcript-head}.ts`, and the routine wrapper's `server/lib/account-folders.ts`. Run it after editing any of the thirteen, or
+  transcript-head}.ts`, and the routine wrapper's `server/lib/{read-fault,account-folders}.ts`. Run it after editing any of the fourteen, or
   `test/guards/plugin-manifest.test.ts` fails.
 - `pnpm typecheck` — `tsc --noEmit`.
 - CI (`.github/workflows/ci.yml`) runs `pnpm typecheck`, `pnpm build`, `pnpm test` on every PR into `main`, plus `pnpm test:skills` when the PR touches

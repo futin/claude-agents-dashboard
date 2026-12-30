@@ -39,14 +39,16 @@ export async function run(): Promise<number> {
     assert.equal(desktopAvailable(), true);
   }));
 
-  check(await test('probe is memoised until an override or reset drops it', () => {
+  check(await test('probe: a yes is kept without another stat, a no is asked again, so an app installed later is found (#949)', () => {
     const app = path.join(tmp, 'Memo.app');
     overrideDesktop({ platform: 'darwin', appPath: app });
     assert.equal(desktopAvailable(), false);
     fs.mkdirSync(app);
-    assert.equal(desktopAvailable(), false, 'cached');
-    resetDesktopProbe();
     assert.equal(desktopAvailable(), true);
+    fs.rmdirSync(app);
+    assert.equal(desktopAvailable(), true, 'kept');
+    resetDesktopProbe();
+    assert.equal(desktopAvailable(), false);
   }));
 
   check(await test('openDesktopUrl runs `open <url>` and nothing else', async () => {

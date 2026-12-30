@@ -76,11 +76,9 @@ Two things a container can't reach on its own:
   server on the host. See [spawn](../subsystems/spawn.md).
 - **Automatic OAuth token renewal is out for the same reason.** It renews by making the CLI
   do it — `claude auth status`, then one cheap `claude -p … --model haiku` turn
-  (`server/lib/token-refresh.ts`) — so in these images both steps hit ENOENT, the outcome
-  comes back `cliMissing`, and the auto-refresh gate disables itself for the rest of the
-  process's life; the usage bars fall back to the plain "token expired" hint.
-  `USAGE_AUTO_REFRESH=false` turns the attempt off explicitly, which in a container only
-  saves the one failed try.
+  (`server/lib/token-refresh.ts`) — so in these images both steps hit ENOENT, and the
+  usage bars fall back to the plain "token expired" hint. The failed try backs off like any other, to one an hour
+  while the token stays expired; `USAGE_AUTO_REFRESH=false` turns the attempts off.
 - **Push notifications need their three variables passed in explicitly.** `.env` is in
   `.dockerignore` and the runtime stage copies only `server/`, `shared/` and the built
   client, so `loadConfig()` finds no file in the production image. Both compose files

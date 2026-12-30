@@ -7,6 +7,7 @@ import { repoRoot } from '../../server/lib/paths.js';
 import { STATE_FILE, getState, remoteStatePath, resetState, setEnabled } from '../../server/lib/remoteState.js';
 import { dismissAll, register, resetStore } from '../../server/lib/pending.js';
 import type { Config } from '../../server/lib/config.js';
+import { failReads } from '../fs-bytes.js';
 import type { WaitResult } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -146,6 +147,17 @@ export function run(): number {
         assert.strictEqual(remoteStatePath(), path.join(repoRoot(), STATE_FILE));
         assert.ok(!remoteStatePath().startsWith(cwdB), 'the cwd must not decide where the file lives');
       });
+    });
+  })) p++; else f++;
+
+  if (test('a toggle stored as off is off again after one failed read (#949)', () => {
+    inTmpCwd(dir => {
+      const file = path.join(dir, STATE_FILE);
+      fs.writeFileSync(file, JSON.stringify({ enabled: false }));
+      const broken = failReads(q => q === file);
+      try { assert.strictEqual(getState(cfg(true)).enabled, true, 'the env default, for this call'); } finally { broken.restore(); }
+      assert.strictEqual(broken.failures(), 1);
+      assert.strictEqual(getState(cfg(true)).enabled, false);
     });
   })) p++; else f++;
 

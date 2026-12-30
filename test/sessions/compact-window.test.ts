@@ -6,6 +6,7 @@ import path from 'node:path';
 import { recordLaunch } from '../../server/lib/account-launches.js';
 import * as cw from '../../server/lib/compact-window.js';
 import { readTranscript } from '../../server/lib/transcript.js';
+import { failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -374,6 +375,130 @@ export function run(): number {
       assert.strictEqual(cw.compactWindowStats().lookups, 1, 'the new account is remembered');
       assert.strictEqual(cw.frozenCompactWindow(file, 40, s.project, null, SECOND), 200000);
       assert.strictEqual(cw.frozenCompactWindow(file, 50, s.project, null, MAIN), 300000, 'moved back: a new start, so the file as it is now');
+    });
+  })) p++; else f++;
+
+  if (test('one account signed in to two folders: while the first cannot be read, the second’s window is not pinned (#949)', () => {
+    const s = twoLogins();
+    write(path.join(s.second, '.claude.json'), { oauthAccount: { accountUuid: MAIN, emailAddress: 'x@example.com' } });
+    onHome(s.home, () => {
+      const file = s.transcript('s1', MAIN);
+      const broken = failReads(q => q === path.join(s.home, '.claude.json'));
+      try { assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, MAIN), 200000); } finally { broken.restore(); }
+      assert.ok(broken.failures() > 0);
+      assert.strictEqual(cw.compactWindowStats().frozen, 0);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, MAIN), 400000);
+      assert.strictEqual(cw.compactWindowStats().frozen, 1);
+    });
+  })) p++; else f++;
+
+  if (test('a login folder we may not enter stops the pin only for an account found nowhere else (#949)', () => {
+    const s = twoLogins();
+    const old = path.join(s.home, '.claude-old');
+    fs.mkdirSync(old);
+    fs.chmodSync(old, 0);
+    try {
+      onHome(s.home, () => {
+        cw.frozenCompactWindow(s.transcript('s1', 'cccccccc-0000-4000-8000-000000000003'), 10, s.project, null, 'cccccccc-0000-4000-8000-000000000003');
+        assert.strictEqual(cw.compactWindowStats().frozen, 0, 'the locked folder may be its own');
+        assert.strictEqual(cw.frozenCompactWindow(s.transcript('s2', SECOND), 10, s.project, null, SECOND), 200000);
+        assert.strictEqual(cw.compactWindowStats().frozen, 1);
+      });
+    } finally {
+      fs.chmodSync(old, 0o755);
+    }
+  })) p++; else f++;
+
+  if (test('a launch log we may not read does not stop the pin: it goes by the owner until the log can be read (#949)', () => {
+    const s = twoLogins();
+    recordLaunch({ sessionId: 's1', accountUuid: SECOND, atMs: 1000 }, s.home);
+    const log = path.join(s.home, '.claude', 'dashboard', 'account-launches.jsonl');
+    fs.chmodSync(log, 0);
+    onHome(s.home, () => {
+      const file = s.transcript('s1', MAIN);
+      try { assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, MAIN), 400000); } finally { fs.chmodSync(log, 0o644); }
+      assert.strictEqual(cw.compactWindowStats().frozen, 1);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, MAIN), 200000, 'the log names the second account');
+    });
+  })) p++; else f++;
+
+  if (test('a settings file we may not read counts as empty and does not stop the pin (#949)', () => {
+    for (const locked of ['settings.local.json', 'managed', 'the folder']) {
+      const s = sandbox();
+      write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 200000 });
+      const local = path.join(s.project, '.claude', 'settings.local.json');
+      const target = { 'settings.local.json': local, managed: s.managed, 'the folder': path.dirname(local) }[locked]!;
+      write(local, {});
+      write(s.managed, {});
+      write(locked === 'managed' ? s.managed : local, { autoCompactWindow: 300000 });
+      const { mode } = fs.statSync(target);
+      fs.chmodSync(target, 0);
+      const file = path.join(s.project, 's1.jsonl');
+      onHome(s.home, () => {
+        try {
+          assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project), 200000, locked);
+          assert.strictEqual(cw.compactWindowStats().frozen, 1, locked);
+        } finally {
+          fs.chmodSync(target, mode);
+        }
+        write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 250000, edited: true });
+        assert.strictEqual(cw.frozenCompactWindow(file, 20, s.project), 200000, `${locked}: a later edit moves no running session`);
+        assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 300000, `${locked}: the refusal was not kept`);
+      });
+    }
+  })) p++; else f++;
+
+  if (test('an identity caught half-written stops the pin of an account found nowhere else, until the file is whole (#949)', () => {
+    const s = twoLogins();
+    const identity = path.join(s.second, '.claude.json');
+    const whole = fs.readFileSync(identity, 'utf8');
+    write(identity, whole.slice(0, 20));
+    onHome(s.home, () => {
+      const file = s.transcript('s1', SECOND);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, SECOND), 400000);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, SECOND), 400000, 'the same from the identity held under its stat');
+      assert.strictEqual(cw.compactWindowStats().frozen, 0);
+      cw.frozenCompactWindow(s.transcript('s2', MAIN), 10, s.project, null, MAIN);
+      assert.strictEqual(cw.compactWindowStats().frozen, 1, 'the main account was found, so a damaged file elsewhere does not matter');
+      write(identity, whole);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, SECOND), 200000);
+      assert.strictEqual(cw.compactWindowStats().frozen, 2);
+      write(identity, '{}'); // signed out is an answer
+      cw.frozenCompactWindow(s.transcript('s3', GONE), 10, s.project, null, GONE);
+      assert.strictEqual(cw.compactWindowStats().frozen, 3);
+    });
+  })) p++; else f++;
+
+  if (test('a transcript that was not read whole makes no pin and moves none (#949)', () => {
+    const s = twoLogins();
+    write(path.join(s.project, '.claude', 'settings.json'), { autoCompactWindow: 250000 });
+    onHome(s.home, () => {
+      const file = s.transcript('s1', null);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, null, null, null, false), 400000, 'the launch folder is missing, so its file is');
+      assert.strictEqual(cw.compactWindowStats().frozen, 0);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, SECOND), 250000);
+      const { lookups } = cw.compactWindowStats();
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, null, null, null, false), 400000);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, SECOND), 250000);
+      assert.strictEqual(cw.compactWindowStats().lookups, lookups, 'still pinned to the second account');
+    });
+  })) p++; else f++;
+
+  if (test('while the launch log cannot be read a moved session keeps its pin, and one without a pin gets none (#949)', () => {
+    const s = twoLogins();
+    recordLaunch({ sessionId: 's1', accountUuid: SECOND, atMs: 1000 }, s.home);
+    recordLaunch({ sessionId: 's2', accountUuid: SECOND, atMs: 1000 }, s.home);
+    onHome(s.home, () => {
+      const [pinned, other] = [s.transcript('s1', MAIN), s.transcript('s2', MAIN)];
+      const read = (file: string) => cw.frozenCompactWindow(file, 10, s.project, null, MAIN);
+      assert.strictEqual(read(pinned), 200000);
+      write(path.join(s.second, 'settings.json'), { autoCompactWindow: 350000 });
+      recordLaunch({ sessionId: 'x', accountUuid: MAIN, atMs: 2000 }, s.home); // changed, so the held parse no longer answers
+      const broken = failReads(q => q.endsWith('account-launches.jsonl'));
+      try { assert.deepStrictEqual([read(pinned), read(other)], [200000, 400000]); } finally { broken.restore(); }
+      assert.ok(broken.failures() > 0);
+      assert.strictEqual(cw.compactWindowStats().frozen, 1);
+      assert.deepStrictEqual([read(pinned), read(other)], [200000, 350000]);
     });
   })) p++; else f++;
 

@@ -32,6 +32,7 @@ import {
 import type { UsageSample } from '../../server/lib/usage-history.js';
 import { HOURS_PER_WEEK } from '../../server/lib/usage-forecast.js';
 import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
+import { failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -705,6 +706,24 @@ export function run(): number {
     // log must not touch it. This is why the EWMA never needs the raw history.
     assert.strictEqual(loadProfileState(dir).buckets[33].weight, 0.6);
     assert.strictEqual(loadProfileState(dir).buckets[33].lifetimeObservedMin, 900);
+  })) p++; else f++;
+
+  if (test('a failed profile load is not saved over the learned weeks: the tick still logs its sample, the next one loads again (#949)', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'unread-'));
+    const weeks = ['2026-W33', '2026-W34'];
+    const file = path.join(dir, PROFILE_FILE);
+    saveProfileState({ ...emptyState(), observedWeeks: weeks }, dir);
+    const before = fs.readFileSync(file, 'utf8');
+    resetRecorder();
+    const broken = failReads(q => q === file);
+    try { recordTick(s(MON_09, 40), dir); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0, 'no read failed');
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), before, 'nothing saved without a loaded profile');
+    recordTick(s(MON_09 + MIN, 41), dir);
+    const saved = loadProfileState(dir);
+    assert.deepStrictEqual(saved.observedWeeks.filter(w => weeks.includes(w)), weeks);
+    assert.ok(saved.buckets.some(b => b.observedMin > 0), 'the minute between the two ticks is learned');
+    assert.deepStrictEqual(readRecentSamples(dir).map(x => x.utilization), [40, 41]);
   })) p++; else f++;
 
   // ── the classifier ring behind observedActiveMs ──

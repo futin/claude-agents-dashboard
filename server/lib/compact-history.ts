@@ -37,9 +37,10 @@ export function resolveCompactPreTokens(
   filePath: string,
   tailHit: number | null,
   tailStart: number,
-  size: number
+  size: number,
+  failed?: () => void
 ): number | null {
-  return boundaries.resolve(filePath, tailHit, tailStart, size);
+  return boundaries.resolve(filePath, tailHit, tailStart, size, failed);
 }
 
 /** Forget the remembered compaction of a transcript that is gone (`readTranscript`, #721). */

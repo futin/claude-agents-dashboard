@@ -32,6 +32,7 @@ export const LIB_MODULES: readonly LibModule[] = [
   { source: 'server/lib/paths.ts', out: 'paths.mjs' },
   { source: 'server/lib/transcript-text.ts', out: 'transcript-text.mjs' },
   { source: 'server/lib/transcript-head.ts', out: 'transcript-head.mjs' },
+  { source: 'server/lib/read-fault.ts', out: 'read-fault.mjs' },
   { source: 'server/lib/account-folders.ts', out: 'account-folders.mjs' }
 ];
 

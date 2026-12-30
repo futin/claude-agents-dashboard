@@ -28,6 +28,7 @@ import { parseFrontmatter } from '../../shared/frontmatter.js';
 import { identityFile } from './account-folders.js';
 import { archivedSessionIds, desktopStoreReady } from './archived.js';
 import { claudeHome, defaultClaudeRoots, isClaudeOwned, isUnder } from './paths.js';
+import { readFault } from './read-fault.js';
 import { cutOpenSecretQuote, redactArgs, redactSettings, redactUrl, scrubSecretText } from './redact.js';
 import { listTranscripts, projectsRoot } from './scan.js';
 import type { TranscriptRef } from './scan.js';
@@ -332,7 +333,8 @@ async function readClaudeJson(homeDir?: string): Promise<JsonObject> {
     try {
       const parsed = JSON.parse(await fsp.readFile(p, 'utf8'));
       if (isObject(parsed)) json = parsed;
-    } catch {
+    } catch (e) {
+      if (readFault(e) !== 'unusable') return {};
       /* malformed → {} */
     }
     claudeJsonMemo = { path: p, mtimeMs: stat.mtimeMs, size: stat.size, json };
@@ -708,8 +710,8 @@ function newestPerDir(transcripts: readonly TranscriptRef[], keep: (t: { id: str
   return out;
 }
 
-/** The two cwds {@link refsByCwd} reads off a transcript, or null when it could not be parsed. */
-type TranscriptCwds = { originCwd: string | null; cwd: string | null } | null;
+/** The two cwds {@link refsByCwd} reads off a transcript, or null when it could not be read. `partial` as in `ParsedTranscript`. */
+type TranscriptCwds = { originCwd: string | null; cwd: string | null; partial?: true } | null;
 
 /** Above this many files the cache is dropped whole: about one entry per project dir is the steady state, so this is only reached by churn. */
 const CWD_CACHE_MAX = 4096;
@@ -722,7 +724,9 @@ const CWD_CACHE_MAX = 4096;
  */
 const cwdCache = new Map<string, { mtimeMs: number; size: number; cwds: TranscriptCwds }>();
 
+/** Keep `cwds` for `t` and return them; those of a read that failed are only returned. */
 function rememberCwds(t: StampedFile, cwds: TranscriptCwds): TranscriptCwds {
+  if (!cwds || cwds.partial) return cwds;
   if (cwdCache.size >= CWD_CACHE_MAX) cwdCache.clear();
   cwdCache.set(t.file, { mtimeMs: t.mtimeMs, size: t.size, cwds });
   return cwds;
@@ -731,7 +735,7 @@ function rememberCwds(t: StampedFile, cwds: TranscriptCwds): TranscriptCwds {
 /** One transcript's two cwds through the full parse, whose tail memo the sessions poll shares. */
 function transcriptCwds(file: string): TranscriptCwds {
   const parsed = readTranscript(file);
-  return parsed && { originCwd: parsed.originCwd, cwd: parsed.cwd };
+  return parsed && { originCwd: parsed.originCwd, cwd: parsed.cwd, partial: parsed.partial };
 }
 
 /** Most transcripts of one folder {@link cwdWalk} asks for a cwd. */

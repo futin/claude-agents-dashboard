@@ -115,7 +115,8 @@ either key matches, so that cron has no launchd form. `1 * 1`, where cron fires 
 are expanded into a list of `StartCalendarInterval` dicts. The parser, the
 writer and the validator are `shared/routine-file.ts` and `shared/cron.ts`, which the server, the client and the wrapper all run; the wrapper's copies are
 generated (`pnpm plugin:gen` writes `plugin/lib/*.mjs` from the list in `scripts/gen-plugin-lib.ts`, which also carries `shared/markdown-fence.ts`,
-kaizen's eight server modules and the wrapper's `server/lib/account-folders.ts`, and `test/guards/plugin-manifest.test.ts` regenerates and compares, so an
+kaizen's eight server modules and the wrapper's `server/lib/account-folders.ts` with the `read-fault.ts` it imports, and
+`test/guards/plugin-manifest.test.ts` regenerates and compares, so an
 edit to the `.ts` without regenerating fails CI).
 Every reader of a job file's frontmatter — `parseJob`, the drawer's form (`client/src/lib/routineForm.ts`) and the Repos helper (`readForeach`, `setRepos`)
 — finds the fence and a key line through `frontmatterFence` and `frontmatterKeyIndex` in `shared/frontmatter.ts`, so a BOM, CRLF or `foreach : pinned`
@@ -153,7 +154,8 @@ A non-owner serves jobs, runs and stats, the client hides every write control, a
 on clean exit and on SIGINT, SIGTERM or SIGHUP (`stopRoutines`); a crash leaves a dead pid the next start takes over. `startRoutines` (`routine-boot.ts`) does,
 in order and each step failing on its own without taking `listen` down: job import, lock sweep, pins snapshot, log rotation (rotate, then prune archives), first reconcile, reconcile watchers, then
 the runs watcher that seeds and folds the log for pushes. The pins snapshot is started, not awaited: `writePinsSnapshotWhenReady` reads the pin rows only
-once the startup warms `server/index.ts` kicks first have settled (#662), so the steps after it do not wait on them. The wrapper never rotates, so on every write to `runs/` the watcher runs log rotation again before it
+once the startup warms `server/index.ts` kicks first have settled (#662), so the steps after it do not wait on them. While `.dashboard-settings.json` cannot be read it
+writes nothing, so the old `pins.json` stays, and it tries again every 10 s until it can: an empty list would outlive the failed read (#949). The wrapper never rotates, so on every write to `runs/` the watcher runs log rotation again before it
 folds: a server that stays up does not let the live file grow past 20 MB until its next restart.
 
 ## Reconcile: files in, OS jobs out

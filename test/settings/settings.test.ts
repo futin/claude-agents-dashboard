@@ -7,12 +7,13 @@ import {
   DEFAULT_ANSWER_SECS, DEFAULT_GIT_FETCH_SECS, DEFAULT_IDLE_SECS, DEFAULT_LAUNCH_SURFACE, DEFAULT_NOTIFY, DEFAULT_TRUST_TAILNET, GIT_FETCH_SECS, MAX_ANSWER_SECS, MAX_IDLE_SECS,
   MAX_PINNED_PROJECTS, MIN_ANSWER_SECS, NOTIFY_EVENTS, SETTINGS_FILE, settingsPath,
   clampAnswerSecs, clampIdleSecs, clampPinned, detectAnswerOverride, detectIdleOverride,
-  getGitFetchSecs, getPinnedProjects, getSettings, parseGitFetchSecs, recordingState, resetSettings, setPinned, setPinOrder, setSettings
+  getGitFetchSecs, getPinnedProjects, getSettings, parseGitFetchSecs, recordingState, resetSettings, setPinned, setPinOrder, setSettings, SettingsUnreadableError
 } from '../../server/lib/settings.js';
 import { accountParam, projectParams, scanOverrides } from '../../server/api.js';
 import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
 import { repoRoot } from '../../server/lib/paths.js';
 import type { Config } from '../../server/lib/config.js';
+import { failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -792,6 +793,59 @@ export function run(): number {
       assert.deepStrictEqual(JSON.parse(before).pinnedProjects, ['-a']);
       assert.strictEqual(getSettings().persisted, false, 'the failed write is reported');
       assert.deepStrictEqual(fs.readdirSync(dir).filter(n => n.endsWith('.tmp')), []);
+    });
+  })) p++; else f++;
+
+  const STORED = { idleSecs: 300, recordUsageHistory: true, pinnedProjects: ['-home-x-repo'], trustTailnet: false };
+  /** A stored settings file, and `fn` run while it cannot be read. */
+  const whileUnreadable = (dir: string, fn: () => void): string => {
+    const file = path.join(dir, SETTINGS_FILE);
+    fs.writeFileSync(file, JSON.stringify(STORED));
+    const broken = failReads(p => p === file);
+    try { fn(); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0, 'no read failed');
+    return file;
+  };
+
+  if (test('a file that cannot be read answers the defaults for that call only, with the tailnet not trusted (#949)', () => {
+    inTmpCwd(dir => {
+      whileUnreadable(dir, () => {
+        const s = getSettings();
+        assert.deepStrictEqual([s.idleSecs, s.recordUsageHistory, s.trustTailnet], [DEFAULT_IDLE_SECS, false, false]);
+        assert.deepStrictEqual(getPinnedProjects(), []);
+        assert.strictEqual(getGitFetchSecs(), DEFAULT_GIT_FETCH_SECS);
+      });
+      const s = getSettings();
+      assert.deepStrictEqual([s.idleSecs, s.recordUsageHistory, s.trustTailnet], [300, true, false]);
+      assert.deepStrictEqual(getPinnedProjects(), STORED.pinnedProjects);
+    });
+  })) p++; else f++;
+
+  if (test('a save is refused while the file cannot be read, and changes nothing; the same save afterwards keeps the rest of the file (#949)', () => {
+    inTmpCwd(dir => {
+      const file = whileUnreadable(dir, () => {
+        for (const save of [
+          () => setSettings({ answerSecs: 120 }), () => setSettings({ notify: { enabled: true } }),
+          () => setPinned('-b', true), () => setPinned('-home-x-repo', false), () => setPinOrder([])
+        ]) assert.throws(save, SettingsUnreadableError);
+        for (const bad of [{}, { idleSecs: 'soon' }, { notify: 5 }, { notify: { enabled: true }, trustTailnet: 'yes' }]) {
+          assert.strictEqual(setSettings(bad), null, `a bad patch is still a bad patch: ${JSON.stringify(bad)}`);
+        }
+      });
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), JSON.stringify(STORED));
+      assert.strictEqual(setSettings({ answerSecs: 120 })?.idleSecs, 300);
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      assert.deepStrictEqual([saved.answerSecs, saved.idleSecs, saved.pinnedProjects, saved.trustTailnet], [120, 300, STORED.pinnedProjects, false]);
+    });
+  })) p++; else f++;
+
+  for (const text of ['{"idleSecs": 3', '{"trustTailnet": false,}']) if (test(`a malformed file still gives the defaults, tailnet trusted, and can be saved over: ${text}`, () => {
+    inTmpCwd(dir => {
+      const file = path.join(dir, SETTINGS_FILE);
+      fs.writeFileSync(file, text);
+      assert.deepStrictEqual([getSettings().idleSecs, getSettings().trustTailnet], [DEFAULT_IDLE_SECS, DEFAULT_TRUST_TAILNET]);
+      assert.strictEqual(setSettings({ answerSecs: 120 })?.answerSecs, 120);
+      assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).answerSecs, 120);
     });
   })) p++; else f++;
 

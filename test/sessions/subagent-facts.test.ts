@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { _resetSubagentFactsMemo, FACTS_SESSIONS_MAX, readSubagentFacts, readSubagentFactsAsync } from '../../server/lib/subagent-facts.js';
 import { setWarmSliceMs } from '../../server/lib/transcript.js';
-import { bytesReadAsync, filesReadAsync } from '../fs-bytes.js';
+import { bytesReadAsync, failReads, filesReadAsync } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   _resetSubagentFactsMemo();
@@ -270,6 +270,20 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(await facts(), { background: false, model: 'm2' }, 'meta file changed');
     })) p++; else f++;
   }
+
+  if (await testAsync('21: a malformed meta file is read once for two calls; one that cannot be opened is read again at the next call (#949)', async () => {
+    const { main, dir } = session();
+    fs.writeFileSync(path.join(dir, 'agent-a1.jsonl'), jsonl([assistantText('hi')]));
+    const meta = path.join(dir, 'agent-a1.meta.json');
+    fs.writeFileSync(meta, '{not json');
+    const twice = await reads(async () => [readSubagentFacts(main, 'a1', true).background, readSubagentFacts(main, 'a1', true).background]);
+    assert.deepStrictEqual([twice.result, twice.metas], [[null, null], 1]);
+
+    fs.writeFileSync(meta, JSON.stringify({ requestShape: 'background', model: 'm1' }));
+    const broken = failReads(q => q === meta);
+    try { assert.strictEqual(readSubagentFacts(main, 'a1', true).model, null); } finally { broken.restore(); }
+    assert.strictEqual(readSubagentFacts(main, 'a1', true).model, 'm1');
+  })) p++; else f++;
 
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;

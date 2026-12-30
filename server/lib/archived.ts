@@ -37,6 +37,7 @@ import path from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 
 import { desktopDataDirs } from './paths.js';
+import { readFault } from './read-fault.js';
 
 export interface ArchivedOptions {
   /** One store root instead of every data dir's (tests). Wins over homeDir. */
@@ -57,7 +58,7 @@ function storeRoots(options: ArchivedOptions): string[] {
 
 /**
  * Verdict cache, keyed by absolute path, one entry per record holding both verdicts from one classification pass: `archivedId` is the record's
- * `cliSessionId` when it is archived, `liveId` its `cliSessionId` when it is not — each null in every other case (no CLI run, unreadable). One map, so a
+ * `cliSessionId` when it is archived, `liveId` its `cliSessionId` when it is not — each null in every other case (no CLI run, malformed). One map, so a
  * poll that asks both readers opens each record at most once. Keyed on mtime because a full parse of the store is not affordable against a 3 s poll —
  * measured 2026-09-01 on a 669-record store, stat-sweeping all of them costs 3 ms while parsing all of them costs 4.0 s; the store has since grown to
  * 1,646 records, 227 MB (2026-11-25), and a cold pass of both readers cost ~5.6 s. Archiving rewrites the record, so its mtime moves and the next sweep
@@ -161,16 +162,16 @@ function subdirs(dir: string): string[] {
  * - `liveId` trusts it only to confirm a live record whose id it shows exactly once, so it can add an id but never drop one; anything it cannot settle — an
  *   archive flag in view, no id, two ids — takes the full parse.
  *
- * A verdict that needed the parse is null when the file is unreadable or malformed.
+ * Both are null for a malformed record. The verdict as a whole is null when the record could not be read: that is none, and neither caller keeps it.
  */
-function classifyRecord(file: string): Verdict {
+function classifyRecord(file: string): Verdict | null {
   classified++;
   const prefix = readPrefix(file);
   return prefixVerdict(prefix) ?? parsedVerdict(prefix, () => fs.readFileSync(file, 'utf8'));
 }
 
 /** {@link classifyRecord} for the warm: the same verdict, from one asynchronous open instead of up to two that hold the event loop. */
-async function classifyRecordAsync(file: string): Promise<Verdict> {
+async function classifyRecordAsync(file: string): Promise<Verdict | null> {
   classified++;
   let handle: fsp.FileHandle | undefined;
   try {
@@ -183,7 +184,7 @@ async function classifyRecordAsync(file: string): Promise<Verdict> {
     const text = await handle.readFile('utf8');
     return parsedVerdict(prefix, () => text);
   } catch {
-    return { archivedId: null, liveId: null };
+    return null;
   } finally {
     await handle?.close().catch(() => {});
   }
@@ -203,13 +204,13 @@ function prefixVerdict(prefix: string | null): Verdict | null {
   return ids.length === 1 && !/"cliSessionId"\s*:\s*(?!")/.test(prefix) ? { archivedId: null, liveId: ids[0]![1]! } : null;
 }
 
-/** The verdict of a record that needs the full parse; `read` may throw. */
-function parsedVerdict(prefix: string | null, read: () => string): Verdict {
+/** The verdict of a record that needs the full parse; null when `read` throws because the file could not be read. */
+function parsedVerdict(prefix: string | null, read: () => string): Verdict | null {
   let record: { isArchived?: unknown; cliSessionId?: unknown };
   try {
     record = JSON.parse(read());
-  } catch {
-    return { archivedId: null, liveId: null };
+  } catch (e) {
+    return readFault(e) === 'unusable' ? { archivedId: null, liveId: null } : null;
   }
   const id = typeof record?.cliSessionId === 'string' && record.cliSessionId ? record.cliSessionId : null;
   const archived = record?.isArchived === true;
@@ -249,7 +250,9 @@ function sweep(roots: readonly string[]): void {
     seen.add(rec.file);
     const cached = cache.get(rec.file);
     if (cached && cached.mtimeMs === rec.mtimeMs) continue;
-    cache.set(rec.file, { mtimeMs: rec.mtimeMs, ...classifyRecord(rec.file) });
+    const verdict = classifyRecord(rec.file);
+    if (verdict) cache.set(rec.file, { mtimeMs: rec.mtimeMs, ...verdict });
+    else cache.delete(rec.file);
   }
   for (const file of cache.keys()) {
     if (!seen.has(file) && rootOf(roots, file)) cache.delete(file);
@@ -373,7 +376,8 @@ async function classifyStore(options: ArchivedOptions): Promise<void> {
     for (const rec of storeRoots(options).flatMap(listRecords)) {
       const cached = cache.get(rec.file);
       if (!cached || cached.mtimeMs < rec.mtimeMs) {
-        cache.set(rec.file, { mtimeMs: rec.mtimeMs, ...await classifyRecordAsync(rec.file) });
+        const verdict = await classifyRecordAsync(rec.file);
+        if (verdict) cache.set(rec.file, { mtimeMs: rec.mtimeMs, ...verdict });
       }
       await yieldToLoop();
     }
