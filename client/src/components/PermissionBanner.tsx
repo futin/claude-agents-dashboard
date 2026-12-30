@@ -5,8 +5,8 @@ import type { Session } from '../../../shared/types';
  * terminal, naming the tool call it's asking about (from `Session.activity` —
  * the tool_use record is written before the dialog appears).
  *
- * Deliberately controls-free, unlike `QuestionPanel`: nothing outside the TUI
- * can answer a permission dialog, so offering a button here would be a lie. It
+ * Deliberately controls-free, unlike `QuestionPanel`: a hook `allow` sent over HTTP
+ * would bypass the permission system (`docs/subsystems/permission-notify.md`). It
  * exists to answer "which session, and what is it asking?" from the phone.
  */
 export function PermissionBanner({ session }: { session: Session }) {

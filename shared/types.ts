@@ -416,7 +416,7 @@ export type ModelFitVerdict = 'fitted' | 'thin';
  * weekly ticks and consecutive pairing hands almost every tick's tokens to
  * intervals whose weekly utilization did not move. Measured on this machine's
  * logs that error is 6.5×–10.4× **low**, with every evidence counter looking
- * healthy (`docs/subsystems/usage-limits.md`).
+ * healthy (`docs/subsystems/usage-rates.md`).
  *
  * There is deliberately **no drift verdict and no baseline** here: `DRIFT_PCT`
  * was set from a measured day-to-day dispersion of the 5-hour rates, and no
@@ -572,8 +572,8 @@ export interface ModelRateRow {
   weekly: ModelWeeklyRate;
   /**
    * One cell per UTC date of the 17-day horizon, oldest first — the days the
-   * row's current and baseline rates were pooled from. Always present; a row
-   * with no owned window carries a strip of `none` days.
+   * row's current and baseline rates were pooled from. Always present; a
+   * day this model spent nothing in is a `none` cell.
    */
   daily: ModelDayRate[];
 }
@@ -984,7 +984,7 @@ export interface AccountSignInRequest {
  */
 export type ReleaseType = 'feat' | 'fix' | 'perf' | 'baseline';
 
-/** One annotated `vX.Y.Z` tag, as release-kit's `readReleases` parses it (`docs/subsystems/releases.md`). */
+/** One annotated `vX.Y.Z` tag, as release-kit's `readReleases` parses it. */
 export interface Release {
   /** No leading `v`: `0.2.0`. */
   version: string;
@@ -1266,8 +1266,8 @@ export interface RemoteAnswerState {
 
 /**
  * How a client reached the dashboard (`server/lib/origin.ts`). `unknown` means
- * off-network — a public tunnel, or an address we can't place. Display-only:
- * nothing in the app makes an access decision from it.
+ * off-network — a public tunnel, or an address we can't place. The write gate
+ * decides on the same verdict (`refuseWrite` in `server/api.ts`), so it is not display-only.
  */
 export type ConnectionOrigin = 'local' | 'lan' | 'tailnet' | 'unknown';
 
@@ -1406,7 +1406,7 @@ export type NoneMissing<Missing extends never> = Missing;
  * `GET /api/settings`, `POST /api/settings` — the settings the browser may
  * change that are *not* per-device. Only facts a separate process has to agree
  * on land here; everything a single browser owns (theme, refresh rate, row
- * count) lives in localStorage instead. See `docs/subsystems/settings.md`.
+ * count) lives in localStorage instead.
  */
 export interface ServerSettings {
   /**
@@ -1423,7 +1423,7 @@ export interface ServerSettings {
    * Record account-usage samples to disk so the duty-cycle profile can be
    * learned. Off by default: switching it on makes the server call Anthropic
    * about once a minute for as long as the process lives, with nobody
-   * necessarily watching. See docs/subsystems/usage-limits.md.
+   * necessarily watching. See docs/subsystems/usage-rates.md.
    */
   recordUsageHistory: boolean;
   /**
@@ -1541,7 +1541,8 @@ export interface HealthResponse extends RemoteAnswerState {
    * True when a whisper model and CLI are both present. Engine availability
    * only — it deliberately does not fold in `remoteAnswer`, even though the
    * endpoint 404s on both, because a MessagePanel cannot be on screen with
-   * remote answers off. One flag, one meaning.
+   * remote answers off. One flag, one meaning. Published without a token on purpose: the browser reads health without one, so a gated flag would
+   * hide the mic from exactly the callers that need the token.
    */
   transcribe?: boolean;
   /**
@@ -2227,9 +2228,12 @@ export interface PinsSavedError {
 /** One unmerged local branch of a pinned repo (Git Stats, `docs/superpowers/specs/2026-10-01-git-stats-design.md` §2). */
 export interface GitBranch {
   name: string;
-  /** Commits on the branch and not on the base (`origin/<trunk>` when it exists, else the local trunk); null only when the repo has no trunk. */
+  /**
+   * Commits on the branch and not on the base (`origin/<trunk>` when it exists, else the local trunk). Null only when there is no base: the repo has no
+   * trunk, or the one it names has no ref left (a dangling `origin/HEAD` and no local trunk).
+   */
   ahead: number | null;
-  /** Commits on the base and not on the branch; null only when the repo has no trunk. */
+  /** Commits on the base and not on the branch; null when `ahead` is. */
   behind: number | null;
   lastCommitMs: number;
   /** The linked worktree this branch is checked out in; null when it is checked out nowhere or only in the main worktree. */
@@ -2292,7 +2296,8 @@ export type RepoGitStats =
        * The current branch against its configured upstream (`%(upstream)`), counted over local refs only. `upstream` is the short name (`origin/feat/x`);
        * `counts` is null when the upstream is configured but its ref does not resolve (gone, e.g. after `fetch --prune`). The whole field is null when
        * detached, on the trunk, on an unborn branch, or with no upstream configured. `ahead` = commits only on the branch, `behind` = commits only on the
-       * upstream, the same orientation as `GitBranch`.
+       * upstream, the same orientation as `GitBranch`. An upstream on another remote is only as fresh as the user's own fetch of it: the timer fetches
+       * `origin` alone.
        */
       currentVsUpstream: { upstream: string; counts: { ahead: number; behind: number } | null } | null;
       /** Newest `FETCH_HEAD` mtime across every worktree (epoch ms); null when never fetched. The client derives the age. */
@@ -2510,7 +2515,7 @@ export interface SpawnRequest {
 /**
  * 200 body of `POST /api/spawn`, one branch per surface.
  *
- * `dashboard`: the id is minted before the child is spawned (`--session-id <uuid>` is honored end to end, see docs/subsystems/spawn.md), so it is valid
+ * `dashboard`: the id is minted before the child is spawned (docs/subsystems/spawn-options.md §Verified against the CLI), so it is valid
  * the instant this response lands — the transcript it names does not exist yet, which is why the client can set its chat-drawer deep link from it but
  * the drawer itself still waits for the id to appear in a poll.
  *

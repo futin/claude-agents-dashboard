@@ -2,7 +2,9 @@
    Every rule below this block consumes these variables and nothing else, so a
    theme is one override block — no component or class-name churn. Adding one
    means: redefine the same names, set `color-scheme`, and add the id to
-   client/src/lib/settings.ts THEMES. Only two things must NOT be hardcoded
+   client/src/lib/settings.ts THEMES and, by hand because nothing fails without
+   it, to OTHER_THEMES in test/visual/views.spec.ts, which needs new macOS
+   baselines. Only two things must NOT be hardcoded
    anywhere else in this file: a color, and a shadow.
    The attribute is stamped on <html> by the inline script in index.html
    (pre-paint, so there's no flash) and kept in step by hooks/useSettings.tsx. */
@@ -158,8 +160,9 @@
    stylesheet is px throughout). It rides `.shell` and NOT `body`: `zoom` is a
    legacy property whose interaction with `position:sticky` descendants is
    engine-dependent, and the sticky rail (line ~109) is a direct child of the
-   zoomed element rather than a grandchild of the scroll root. Everything the
-   app renders lives inside `.shell`, so the scaling reach is unchanged. */
+   zoomed element rather than a grandchild of the scroll root. Only the fixed
+   boxes portalled to <body> stay outside it, unscaled: the Git Sync menu, and
+   Projects' drag ghost and bar. */
 .shell{zoom:var(--font-scale,1)}
 /* --mnav-h is the phone bar's height. A token and not a padding sum because
    the sessions strip pins against it — `top`, the negative margin that takes
@@ -185,6 +188,14 @@
 
    The base tier (0) is the mobile default below `sm` and needs no query of
    its own — every rule outside a `@media` block already targets it.
+
+   `sm` is the shell boundary (the rail), `md` the density one: from 640 to 767
+   the rail already takes about a third of the window, so a rule about columns,
+   control sizes or full-screen modals waits for `md`.
+
+   Tier blocks are section-local: each follows its own section's base rules.
+   Pooled into one block per tier, a base rule placed below its override
+   silently wins, which cost two bugs in the move to mobile-first.
 
    The 2xl/3xl split is not arbitrary: rail 240 + --body-pad 24×2 (48) +
    measure 1248 = 1536. Below that width the rail and the 1248px reading
@@ -223,7 +234,8 @@ code,kbd,samp,pre{font-family:inherit}
    cards run out of the board onto the white body.
    1248 and not a round figure: it is the term the 2xl lock is derived from —
    rail 240 + --body-pad 24×2 + 1248 = 1536, the ladder block above. Changing
-   it moves the lock, so the two numbers are read together or not at all. */
+   it moves the lock, so the two numbers are read together or not at all. It
+   was 1280, with the lock at 1568, until it was cut to land on Tailwind's 2xl. */
 .wrap.wide,.wrap.broad{max-width:1248px}
 /* Content width = full (Settings › Display). One block, because the measure is
    the only thing that changes: every section keeps its own layout and simply
@@ -330,7 +342,7 @@ code,kbd,samp,pre{font-family:inherit}
 .foot i{flex:none;width:7px;height:7px;border-radius:999px;background:var(--green-solid)}
 .foot.off{color:var(--red)}
 .foot.off i{background:var(--red)}
-/* The version chip's place (docs/subsystems/releases.md): the last thing in the rail, under the live line when there is one. Sinks to the rail's foot by
+/* The version chip's place: the last thing in the rail, under the live line when there is one. Sinks to the rail's foot by
    itself on sections with no live line; in the phone menu it is the menu's last row. Placement only — the pill is ui-kit's (`.uk-chip`), the same in every
    app, and it takes no class, hence this wrapper. Below `md` ui-kit's phone shape draws a 44px tap target around the 28px pill with a `::before` that
    overhangs it by 8px above and below; the wrapper is that tall so the overhang sits inside it, because the phone menu (`.rail`) scrolls and would clip
@@ -1035,7 +1047,7 @@ code,kbd,samp,pre{font-family:inherit}
 /* No below-md tier: List is a wide-only layout (`WIDE_ONLY_LAYOUTS`), so a window under md never draws this table. Its width still swings with the
    aside and the Width setting, though, so the Project column waits for a 950px table (container query below); until then the fixed columns alone sum to
    ~750px and would leave Session nothing, and the Session cell's `.repo-sub` line carries repo and branch instead. Narrow, the column collapses to 0px
-   rather than `display:none`: an open row's `.expand` cell spans 9 columns whatever CSS says, so a hidden `col` comes back as an unsized phantom that
+   rather than `display:none`: an open row's `.expand` cell spans every column whatever CSS says, so a hidden `col` comes back as an unsized phantom that
    halves Session and leaves an empty strip down the right edge. Targeted by class, never `nth-child`, which silently picks the wrong column once one
    is added. */
 .ledger .c-proj{width:0}
@@ -2478,7 +2490,7 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 .steps li .addb{grid-column:2;justify-self:start}
 .steps .sacc-err{margin-top:12px}
 .steps-wait{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--hairline);font-size:13px;color:var(--ink2)}
-/* By the card's own width: two of them stand side by side from lg, where each is as narrow as on a phone and the name would be cut off. */
+/* By the card's own width: two of them stand side by side from xl, where each is as narrow as on a phone and the name would be cut off. */
 .set-group.accts{container-type:inline-size}
 @container (min-width:420px){
   .sacc{grid-template-columns:36px minmax(0,1fr) 64px minmax(0,1.25fr)}
@@ -2587,7 +2599,7 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 .usg-warn{margin:0;font-size:13px;line-height:1.45;color:var(--ink);max-width:92ch}
 .usg-none{padding:34px 0;text-align:center;font-size:13px;line-height:1.45;color:var(--ink2)}
 .usg-none b{display:block;margin-bottom:4px;font-size:15px;font-weight:600;color:var(--ink)}
-/* Usage with All accounts shown: one row per account, and how the week's tokens are split. See docs/subsystems/usage-tab.md, Several accounts. */
+/* Usage with All accounts shown: one row per account, and how the week's tokens are split. */
 .urows{margin-top:14px}
 .urow{display:grid;grid-template-columns:1fr 1fr;gap:12px 18px;align-items:center;width:100%;padding:16px 8px;border:0;border-top:1px solid var(--hairline);background:none;font-family:var(--font);color:var(--ink);text-align:left;cursor:pointer}
 .urow:hover{background:var(--board)}
@@ -2749,7 +2761,9 @@ button.chip[aria-pressed="true"]{color:var(--ink);background:var(--strip-hi)}
    model's baseline that day landed on. Two hues and a neutral middle —
    polarity, not magnitude — stepped at the verdict's ±20% band and twice it.
    Every fill is a `color-mix` over a theme token, like the learned-week grid
-   it borrows its geometry from, so the five themes hold.
+   it borrows its geometry from, so the five themes hold. The two poles passed
+   the dataviz palette validator on the midnight and daylight surfaces (ΔE 14.5
+   protan, 24.5 normal vision; 2026-09-10): run it again before changing a mix.
 
    It rides in the rates table as a sub-row spanning every column: the strip
    is one model's series, and a series does not fit a column that every other
@@ -3447,11 +3461,11 @@ button.chip[aria-pressed="true"]{color:var(--ink);background:var(--strip-hi)}
 @media (min-width:640px){.git-bb-cols{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (min-width:1280px){.git-bb-cols{grid-template-columns:repeat(4,minmax(0,1fr))}}
 
-/* What's new — ui-kit's chip and drawer (docs/subsystems/releases.md), themed by mapping its `--uk-*` properties onto this sheet's tokens. Set on the
+/* What's new — ui-kit's chip and drawer, themed by mapping its `--uk-*` properties onto this sheet's tokens. Set on the
    two roots rather than `:root`, so each property resolves against whichever `[data-theme]` the element sits under. Badges are each status token on its
    own tint; the 14% mixes carry each theme's hue through. Full screen below `md` is ui-kit's `narrow`, passed in from `useNarrow`. `--uk-ink-muted` is
    `--ink2`, as in the other two apps: the chip draws its 12px label in it on `--steel`, where `--ink3` measured 3.5-3.9:1 on the four dark themes and
-   `--ink2` 6.7-8.0:1 on all five. Mapping only:
+   `--ink2` 6.7-8.0:1 on all five. The breaking tint is not 16%: there daylight's red measured 4.4:1 over `--strip-hi`. Mapping only:
    `test/guards/ui-kit-guard.test.ts` fails on any other rule on a `.uk-*` class. */
 .uk-chip,.uk-drawer-scrim{
   --uk-panel-bg:var(--strip);--uk-ink:var(--ink);--uk-ink-muted:var(--ink2);--uk-hairline:var(--hairline);--uk-scrim:var(--scrim);--uk-shadow:var(--shadow2);

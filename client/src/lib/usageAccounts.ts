@@ -7,6 +7,7 @@ import { paceView, SEVEN_DAY_MS } from './pace';
 /** `out`: the week is full, or will be before it resets. */
 export interface ForecastText { head: string; sub: string; out: boolean }
 
+/** Reads the week through the header strip's own `paceView`, so a row and the strip cannot disagree about one account's week. */
 export function forecastOf(a: AccountInfo, usageShown: boolean, nowMs: number): ForecastText {
   if (!usageShown) return { head: 'No forecast', sub: 'limits turned off', out: false };
   const week = currentUsage(a, nowMs)?.sevenDay;

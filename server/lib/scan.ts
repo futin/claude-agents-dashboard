@@ -189,8 +189,8 @@ export function decodeProjectName(dirName: string): string {
  * not *launched by this dashboard*. Another SDK launcher on this machine reads
  * the same — and the pill's claim (no other surface lists this session) is
  * still true for it. Precise attribution would need a record of the ids
- * `launch()` minted, which the RAM-only launch store deliberately does not
- * keep past adoption (see `docs/subsystems/spawn.md`).
+ * `launch()` minted, and the RAM-only launch store (`spawn.ts`) keeps one only
+ * until its child exits or the server restarts.
  */
 export function sessionSurface(entrypoint: string | null | undefined): SessionSurface {
   return entrypoint === HEADLESS_ENTRYPOINT || entrypoint === DASHBOARD_ENTRYPOINT ? 'dashboard' : 'local';
@@ -954,7 +954,7 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
   // transcript, so the flag comes from the Notification hook — and it is
   // believed only until the transcript moves on: answering the dialog (allow
   // OR deny) appends a record, so a message newer than the notification means
-  // the dialog is gone. Unlike a held remote wait this carries no liveness
+  // the dialog is gone (the `tool_use` is stamped before it opens, and both times are this host's clock). Unlike a held remote wait this carries no liveness
   // evidence (the hook fired and exited), so it sits BELOW the dead gate.
   const notifiedAt = opts.permissionWaits?.get(ref.id);
   const permissionWait = !remoteQuestion && !remotePlan && !remoteReply && !dead && notifiedAt !== undefined

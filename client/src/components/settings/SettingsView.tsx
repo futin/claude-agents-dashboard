@@ -72,8 +72,8 @@ const WIDTHS: { value: ContentWidth; label: string }[] = [
  * switch it unlocks.
  *
  * Which page is showing is itself per-device (`settingsTab`), picked from the
- * rail's tree on desktop and the band's pill switch on the phone — the same
- * swap Usage makes, see `UsageView`.
+ * tree under Settings in the nav at every width, so it has exactly one control;
+ * Usage does the same, see `UsageView`.
  */
 export default function SettingsView() {
   const { settings, update, reset } = useSettings();

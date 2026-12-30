@@ -66,6 +66,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   const seq = useRef(0);
   const readOnly = !ctl.owner;
   // A save closes the drawer when it is accepted, so what is typed while it is out would be lost: no field takes input until the reply.
+  // Cancel, and Keep over a delete, stay on, so a slow server holds nobody in the drawer.
   const fieldsLocked = readOnly || saving;
   const fileName = mode === 'edit' && row ? row.name : name;
 

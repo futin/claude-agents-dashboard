@@ -5,13 +5,13 @@
  * into intervals and fits rates per model over them. Pure — no clock, no disk,
  * everything injected.
  *
- * Three estimators, each reading a **different** set of those intervals: the
- * pooled ratio takes only intervals one model owns outright, and the two joint
- * fits take the mixed and idle ones too. So "which intervals are discarded" has
- * no single answer — it is a property of the estimator, and the classification
- * table in `docs/subsystems/usage-rate-fit.md` is where each one's set is written
- * down. The discipline they share is refusal: publishing nothing rather than a
- * number the evidence does not carry.
+ * Four estimators, not all reading the same set of those intervals: the pooled
+ * ratio takes only intervals one model owns outright, and the separated rate and
+ * the two joint fits take the mixed and idle ones too. So "which intervals are
+ * discarded" is a property of the estimator. The table of each one's set is in
+ * `docs/subsystems/usage-rates.md` §Which intervals count. The discipline they
+ * share is refusal: publishing nothing rather than a number the evidence does not
+ * carry.
  */
 
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
@@ -56,7 +56,10 @@ export const EXTERNAL_WEIGHTED_MAX = 5_000;
  */
 export const EXTERNAL_WEIGHTED_MAX_WEEKLY = 45_000;
 
-/** Below this the recorder missed minutes we would otherwise price — the interval is unpriced. */
+/**
+ * Below this the recorder missed minutes we would otherwise price — the interval is unpriced. Not loosened for the weekly set, where a laptop that sleeps
+ * makes about one `partial` interval a night: most of that span has no ledger, so whether another device spent in it cannot be known. The card discloses it.
+ */
 export const LEDGER_COVERAGE_MIN = 0.8;
 
 /**
@@ -1435,7 +1438,8 @@ export const SPLIT_RANK_TOL = 1e-3;
  * than only the ones offered earlier, because otherwise the first of a
  * collinear pair is published while only the second is caught — and if the
  * second is dropped from the solve instead, the first silently absorbs its
- * utilization.
+ * utilization. It refused nothing on this machine's data, where every model sat
+ * at 0.22-0.999 (2026-09-02).
  */
 export const SPLIT_MIN_INDEPENDENT_SHARE = 0.1;
 
@@ -1518,7 +1522,7 @@ export interface SplitDiagnostic {
  *   coarsely, so spend often lands in one interval and its visible rise in the
  *   next; keeping only the intervals where utilization moved is selection on
  *   the dependent variable, and it inflates every coefficient. The zeros are
- *   measurements — `docs/subsystems/usage-limits.md` already says so — and
+ *   measurements — `docs/subsystems/usage-rates.md` already says so — and
  *   including them is what makes the sum over intervals add back up.
  * - `mixed` is **in**, unlike the pooled ratio, which needs one model to own
  *   the interval. Fitting all models' coefficients jointly needs no ownership:

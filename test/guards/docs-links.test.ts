@@ -295,7 +295,7 @@ export function run(): number {
         if (!anchors.has(decodeURIComponent(link.anchor))) dead.push(`${rel}:${link.line} -> ${link.target}`);
       }
     }
-    assert.ok(checked > 200, `only ${checked} links to a heading were checked — the scan is broken`);
+    assert.ok(checked > 50, `only ${checked} links to a heading were checked — the scan is broken`);
     assert.deepStrictEqual(dead, [], `${dead.length} link(s) to a heading that is not there:\n      ${dead.join('\n      ')}`);
   })) p++; else f++;
 

@@ -3,9 +3,9 @@
  *
  * Every POST handler that writes calls `refuseWrite` — the write gate — as `if (refuseWrite(config, req, res)) return`. A **session write path** also
  * checks the remote-answer switch before the gate; a **gate-only write** does not. The docs count four session write paths by feature (answer, plan,
- * message, spawn) and list the rest as gate-only, and they drifted once already: the route table called pins and git fetch "write path" too, and
- * "token-guarded" outlived #223. Moving a handler from one set to the other is a security-posture change, so this test fails until the lists below — and
- * the docs that mirror them — are updated in the same change.
+ * message, spawn) and say why the rest are gate-only; the lists below are the only full ones. The docs' own route list drifted once: it called pins and git
+ * fetch "write path" too, and "token-guarded" outlived #223. Moving a handler from one set to the other is a security-posture change, so this test fails
+ * until the lists below — and what the docs say of the two sets — are updated in the same change.
  *
  * Source text, not behaviour, on purpose: the per-route behaviour is covered by the api-* suites (`api-write-trust.test.ts` sends every handler listed
  * here an untrusted caller); what nothing else pins is which handlers sit in which set, and that each gate call returns early.

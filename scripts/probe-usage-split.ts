@@ -6,7 +6,7 @@
  *
  * Exists because green unit tests are not evidence about live data here: the
  * first version of this fitter's join classified **759 of 759** real intervals
- * as `gap` with every test passing (`docs/subsystems/usage-limits.md`). The
+ * as `gap` with every test passing (`server/lib/usage-rate.ts`). The
  * question this answers is the one `task-10` was filed on — the measured
  * opus:fable cost per weighted token is ~4.2x where the API list price is
  * 2.00x (checked 2026-09-02; the limit's own weighting is unpublished), and a

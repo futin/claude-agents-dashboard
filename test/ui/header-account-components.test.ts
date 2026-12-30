@@ -11,7 +11,8 @@ import type { Section } from '../../client/src/lib/sections.js';
 const PROFILE: AccountProfile = { name: 'ann lee', email: 'ann@example.com', organization: 'Acme', plan: 'Max 5×', seat: 'Team tier 1', extraUsage: true };
 const BARE: AccountProfile = { name: '', email: '', organization: '', plan: '', seat: '', extraUsage: false };
 const rl = (utilization: number | null, extra: Partial<RateLimit> = {}): RateLimit => ({ utilization, resetsAt: null, ...extra });
-const iso = (fromNowMs: number) => new Date(Date.now() + fromNowMs).toISOString();
+const NOW = Date.parse('2026-12-14T10:00:00Z');
+const iso = (fromNowMs: number) => new Date(NOW + fromNowMs).toISOString();
 const H = 3_600_000;
 
 // Elements are compared as booleans, never handed to `strictEqual`: inspecting a happy-dom node on a failing assert hangs the case.
@@ -19,6 +20,9 @@ export async function run(): Promise<number> {
   console.log('\n=== header account component ===\n');
   const dom: Dom = installDom();
   const { HeaderAccount } = await import('../../client/src/components/HeaderAccount.js');
+  // A frozen clock: a strip's reset, walls and now tick are placed relative to each other, so one millisecond between two clock reads moves a tick.
+  const realNow = Date.now;
+  Date.now = () => NOW;
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
   const mount = (account: AccountResponse | null, went: Section[] = []) => render(h(HeaderAccount, { account, onGo: s => went.push(s) }));
@@ -173,9 +177,8 @@ export async function run(): Promise<number> {
       const m = await mount({ profile: null, usageStatus: 'ok', usage: { fiveHour: rl(30, { resetsAt: iso(2.5 * H) }), sevenDay: rl(null) } });
       await click($(m.container, 'button.acct'));
       assert.ok(/^resets \S/.test($(m.container, '.u-reset').textContent!), $(m.container, '.u-reset').textContent!);
-      // Elapsed is measured against the clock at render, a few ms after the fixture's: about half of the window, not exactly.
-      assert.ok(Math.abs(parseFloat($<HTMLElement>(m.container, '.u-tick.now').style.left) - 50) < 0.1);
-      assert.ok(Math.abs(parseFloat($<HTMLElement>(m.container, '.u-time-fill').style.width) - 50) < 0.1);
+      assert.strictEqual($<HTMLElement>(m.container, '.u-tick.now').style.left, '50%');
+      assert.strictEqual($<HTMLElement>(m.container, '.u-time-fill').style.width, '50%');
       assert.ok(m.container.querySelector('.u-tick.wall') === null && m.container.querySelector('.u-tick.wall-pessimistic') === null);
       assert.ok(m.container.querySelector('.u-band') === null && m.container.querySelector('.u-verdict') === null);
       assert.strictEqual(m.container.querySelectorAll('.u-time-labels span').length, 1, 'only the window start');
@@ -224,6 +227,7 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
   } finally {
+    Date.now = realNow;
     await dom.restore();
   }
 

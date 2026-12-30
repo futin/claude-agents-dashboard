@@ -1,8 +1,8 @@
 /**
  * usage-history-series.ts — the recorded log turned into drawable 5-hour and weekly series.
  *
- * Pure: no clock, no disk, no settings. `GET /api/usage/history` reads the samples and hands them here. The rules — gap threshold, window identity,
- * downsampling — are explained in docs/subsystems/usage-tab.md §The history view.
+ * Pure: no clock, no disk, no settings. `GET /api/usage/history` reads the samples and hands them here. A window is known by its observed `resetsAt` only,
+ * never by a 5-hour or 7-day length: weekly resets have not always been 7 days apart (docs/subsystems/usage-limits.md §Pace + the time strip).
  */
 
 import type { UsageHistoryGap, UsageHistoryPoint, UsageHistoryWindow } from '../../shared/types.js';

@@ -1,6 +1,6 @@
 /**
- * The client's poll schedule (`docs/subsystems/sessions.md`), apart from React and the DOM so it can be node-tested with fake timers. Each poll hook
- * hands it `documentVisibility()` and its own tick; a test hands it counters.
+ * The client's poll schedule: a forgotten or backgrounded tab must not cost the server a scan every 3s, so polls pause while the page is hidden. Kept apart
+ * from React and the DOM so it can be node-tested with fake timers. Each poll hook hands it `documentVisibility()` and its own tick; a test hands it counters.
  *
  * - one poll on start, whatever the visibility (`pollOnStart`, default on): a tab opened in the background has data the moment it is first looked at
  * - a timer every `intervalMs` that runs only while the page is visible

@@ -14,7 +14,7 @@
  *
  * It is not a check on the 5-hour subscription limit. Anthropic publishes no
  * per-token-type weighting for that limit; these are API list-price ratios
- * used as a proxy (`docs/subsystems/usage-limits.md`).
+ * used as a proxy (`docs/subsystems/usage-rates.md`).
  *
  *   stdout   one table per model, plus warnings
  *   exit 0   the configured weights still follow from the data

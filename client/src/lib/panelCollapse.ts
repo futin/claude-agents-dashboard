@@ -1,8 +1,8 @@
 /**
  * panelCollapse.ts — the one line a minimised wait panel leaves behind.
  *
- * A pinned `.qpanel` is capped at 56vh (62vh on a phone), so a multi-question
- * ask squeezes the chat body it sits under to a few lines — exactly when the
+ * A pinned panel floats over the transcript and may grow to the column's full
+ * height, so a multi-question ask can cover the chat body — exactly when the
  * reader needs to scroll the transcript back to decide what to answer.
  * Minimising drops the panel to a single row, and this is the text on it: what
  * is waiting, and how urgent it is. Pure, so it can be tested without a DOM.

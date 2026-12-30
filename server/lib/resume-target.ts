@@ -4,7 +4,7 @@
  * `server/api.ts`, so its order was testable only through the HTTP handler.
  *
  * Its own module, not `spawn.ts`: the chain reads the scan, transcript, pending-socket and desktop-store modules, and `scan-snapshot.ts` imports
- * `spawn.ts`, so folding it in would risk a runtime cycle and turn a near-leaf into a hub. See docs/subsystems/spawn.md.
+ * `spawn.ts`, so folding it in would risk a runtime cycle and turn a near-leaf into a hub. Why it refuses: docs/subsystems/spawn-resume.md §Two writers.
  */
 
 import { desktopLiveSessionIds } from './archived.js';

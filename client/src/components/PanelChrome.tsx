@@ -8,7 +8,8 @@
  * The state itself stays in each panel, reset whenever its pending id changes —
  * so a NEW ask always arrives expanded. Minimising is a decision about the ask
  * in front of you, never a standing preference; a collapsed panel that outlived
- * its question would be a wait you can miss.
+ * its question would be a wait you can miss. No heuristic collapses one by
+ * itself, for the same reason.
  */
 
 import type { ReactNode } from 'react';

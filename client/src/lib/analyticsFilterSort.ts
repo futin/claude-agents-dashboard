@@ -62,7 +62,8 @@ export function anLayoutsFor(narrow: boolean): { key: AnLayout; label: string }[
 /**
  * The shape actually drawn at this width. The choice itself is left alone —
  * `dashboard.analyticsLayout` goes on saying `split` while a narrow window
- * draws tiles, so widening it comes back to the shape you were using.
+ * draws tiles, so widening it comes back to the shape you were using. Unlike
+ * Sessions there is no pinning setting: the stored shape is always read back.
  */
 export function drawableAnLayout(layout: AnLayout, narrow: boolean): AnLayout {
   return narrow && WIDE_ONLY_AN_LAYOUTS.includes(layout) ? 'tiles' : layout;

@@ -3,7 +3,7 @@
  *
  * `execFile`'s own `timeout`, and any runner that waits for the child's `close`, is not a limit: it sends one signal and then waits for the child to go. A child
  * that ignores SIGTERM, or a grandchild that keeps the pipes open, holds the caller for ever. {@link runChild} settles from its own timer instead, so the
- * longest wait is `timeoutMs + graceMs`.
+ * longest wait is `timeoutMs + graceMs`. After a stalled event loop `execFile`'s own `timeout` can also report success with empty output (#168).
  *
  * Every bounded async child of the server goes through here; `test/guards/exec-timeout.test.ts` lists the files that start one themselves, each with its reason.
  */

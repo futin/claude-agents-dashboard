@@ -50,7 +50,8 @@ export function switchable(data: AccountsResponse | null): data is AccountsRespo
   return data !== null && severalAccounts(data) && anySignedIn(data);
 }
 
-/** The account picked in the header, null for *All accounts*: also when the stored pick is no longer listed, or there is no switcher to pick with. */
+/** The account picked in the header, null for *All accounts*: also when the stored pick is no longer listed, or there is no switcher to pick with.
+ * The stored pick is left alone, so it is back when its account is. */
 export function pickedAccount(data: AccountsResponse | null, picked: string | null): AccountInfo | null {
   if (!switchable(data)) return null;
   return data.accounts.find(a => a.accountUuid === picked) ?? null;

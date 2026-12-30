@@ -22,7 +22,7 @@ const INTERFACES = [
 
 /** Fields no page reads, on purpose, each with why it stays in the response. */
 const UNREAD: Record<string, string> = {
-  'UsageRatesResponse.externalSharePct': 'kept with its own denominator; the page reads the coverage bucket (docs/subsystems/usage-rates-card.md)',
+  'UsageRatesResponse.externalSharePct': 'kept with its own denominator; the page reads the coverage bucket (docs/subsystems/usage-rates.md §Which intervals count)',
   'UsageRatesResponse.weeklyExternalSharePct': 'the weekly twin of externalSharePct, kept with it',
   'UsageBoost.rawRatio': 'a boost needs both ratios over the limit; the tests check the raw one through the response',
   'BoostWeekend.rawRatio': 'a boost needs both ratios over the limit; the tests check the raw one through the response'

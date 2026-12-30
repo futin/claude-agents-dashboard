@@ -63,7 +63,8 @@ export function notifyRowState(
  *
  * Both are published from the endpoint the remote-answer hook POSTs to, and the hook applies its own idle check *before* that POST (`ask-remote.sh`,
  * `plan-remote.sh`). At the desk it exits and lets the terminal dialog take the question, so the server never learns there is anything to push about and the
- * policy is never consulted. `permission` and `stop` have no such gate in their hooks, so those two really do become unconditional.
+ * policy is never consulted. The exception is a question from a session this server started: it has no such dialog, so its hook asks at the desk too (#965).
+ * `permission` and `stop` have no such gate in their hooks, so those two really do become unconditional.
  *
  * True only in the state where that surprises you: pushes configured and on, the switch off, the idle threshold live, and at least one of the two affected
  * events on. `notify` is absent while the settings are still loading.

@@ -79,7 +79,7 @@ in the app's **Settings** tab instead and need no restart.
 
 ### Watching sessions
 
-- **[Live session monitor](docs/subsystems/sessions.md)** — one row per session: status dot, project + branch, model, context bar, current tool,
+- **[Live session monitor](docs/subsystems/session-status.md)** — one row per session: status dot, project + branch, model, context bar, current tool,
   subagent detail, and a `Chat` button that names the hold (`Answer` / `Plan?` / `Reply?` / `Allow?`) when a session waits on you. Five layouts:
   **Board**, **List**, **Split**, **Tiles** and **Triage**. A session whose `claude` process has exited shows idle whatever its transcript says; one you
   deleted (archived) in the Claude desktop app drops off the list, though its transcript stays on disk.
@@ -91,7 +91,7 @@ in the app's **Settings** tab instead and need no restart.
 
 ### Acting on sessions from anywhere
 
-Answers, plan verdicts, messages and dictation are session write paths. All of them sit behind one write gate — this machine, a trusted tailnet, or
+Answers, plan verdicts, messages and dictation all sit behind one write gate — this machine, a trusted tailnet, or
 `ANSWER_TOKEN` — and the **Remote answers** toggle on the Board card turns them all off at once ([remote access](docs/subsystems/remote-access.md)).
 
 - **[Remote answers](docs/subsystems/remote-answer.md)** — answer a session's `AskUserQuestion` from your phone; the pick is delivered into the live
@@ -112,8 +112,8 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 - **[New session](docs/subsystems/spawn.md)** — the Board card's **+ New session** button starts a brand-new session from the dashboard: pick a recent
   (or pinned) project, write or dictate the prompt, choose model and effort, tap `Launch`. The server
   spawns a detached, headless `claude -p` in that project's directory and the row shows up a poll later, ordinary from then on.
-  - **Resume:** once its turn is over, a session started this way offers a **resume** composer in its chat drawer that relaunches the same session id, so
-    the same transcript continues and the same row wakes up.
+  - **Resume:** once its turn is over, and as long as its folder still exists, a session started this way offers a **resume** composer in its chat drawer
+    that relaunches the same session id, so the same transcript continues and the same row wakes up.
   - **Stop:** while the server still holds a handle on the child, the expanded row and the drawer's sidecar carry a two-tap **stop** control
     (`Stop session` → `Really stop?`, with `Force stop` if the graceful signal doesn't land).
   - **Desktop app:** on macOS with the Claude desktop app, the launch form also offers **Desktop**: a short first turn runs headless, then the session
@@ -134,18 +134,18 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 
 ### Usage and limits
 
-- **[Usage bars and forecast](docs/subsystems/usage-limits.md)** — the 5h / Week rate-limit bars in the [account chip](docs/subsystems/account-header.md)
+- **[Usage bars and forecast](docs/subsystems/usage-limits.md)** — the 5h / Week rate-limit bars in the account chip
   above every section, same numbers as `/usage` in the CLI. Each has a time strip: how much of the window has elapsed, your burn rate, and where the
   current pace projects 100%. Opt in to recording and the weekly projection learns which hours you actually work, so idle nights stop counting as burn.
-- **[Usage tab](docs/subsystems/usage-tab.md#the-inspector)** — three sub-tabs:
+- **Usage tab** — three sub-tabs:
   - **Forecast:** the duty-cycle inspector behind that projection — a 24×7 hour-of-week heatmap of the learned weights plus the forward walk to the weekly
     reset, so the projection can be checked rather than trusted. Read-only; it never exposes raw samples or file paths.
-  - **[Token value](docs/subsystems/usage-ledger.md#token-value-per-model-the-exchange-rate-and-its-drift):** tokens per 1% of the 5-hour window per model,
+  - **[Token value](docs/subsystems/usage-rates.md#ratios-not-dollars):** tokens per 1% of the 5-hour window per model,
     measured on this machine because the budget is never published, with a drift verdict. Ratios between token types only — no currency anywhere.
   - **History:** the recorded 5h and weekly utilization over the last N days.
 - **[Several accounts](docs/subsystems/accounts.md)** — with more than one Claude login on the machine, pick the account a session starts on, and continue one
   that stopped at a usage limit on another. The header chip becomes a switcher with every account's limits that also filters Sessions, each row carries its
-  account's badge, and the Usage tab compares them. Sign in and name accounts under Settings › Shared; nothing switches by itself.
+  account's badge, and the Usage tab compares them. Sign in, name and remove accounts under Settings › Shared; nothing switches by itself.
 
 <details>
 <summary>Usage › Forecast screenshot</summary>
@@ -158,7 +158,7 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 
 - **[Analytics tab](docs/subsystems/analytics.md)** — per-session post-mortem cards (tokens, priciest tools/subagents) paired with the lesson the `/kaizen`
   skill logged, and a verdict badge (`helped` / `hurt` / `no-effect` / `confounded`) once `/kaizen review` has measured whether that lesson's rule worked.
-- **[Claude Configs tab](docs/subsystems/configs.md)** — read-only browser for all Claude config on the machine: skills, agents, commands, rules, hooks,
+- **Claude Configs tab** — read-only browser for all Claude config on the machine: skills, agents, commands, rules, hooks,
   settings, plugins, MCP servers (secrets redacted), per scope. A skill that ships more than `SKILL.md` opens its whole directory in a file rail.
 
 ### Notifications
@@ -174,14 +174,14 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 
 ### The app itself
 
-- **[Settings tab](docs/subsystems/settings.md)** — themes, density and text scale, refresh rate, the scan knobs, launch defaults, the push policy and the
+- **Settings tab** — themes, density and text scale, refresh rate, the scan knobs, launch defaults, the push policy and the
   rest, all editable in the app with no `.env` edit or rebuild. Two pages, one per store: Local (this browser) and Shared (the server's settings file). It
   also names any `.env` key edited since the server started, because those are read once, at startup.
-- **[What's new](docs/subsystems/releases.md)** — the version chip at the foot of the side rail opens every release of the dashboard, newest first, read from
+- **What's new** — the version chip at the foot of the side rail opens every release of the dashboard, newest first, read from
   the checkout's own release tags. Releases are cut once a night: one version per day, its notes grouped by area with a link to each PR.
 - **[Phone access & origin badge](docs/subsystems/remote-access.md)** — reach the dashboard over LAN, Tailscale, or a tunnel; a pill on the Board card shows
   which route you're on. The layout works down to phone width.
-- **[Lookout tiles](docs/subsystems/hub-widgets.md)** — `GET /api/hub/widgets` serves three tiles to Lookout, the sibling hub app.
+- **Lookout tiles** — `GET /api/hub/widgets` serves three tiles to Lookout, the sibling hub app.
 
 <details>
 <summary>More screenshots</summary>
@@ -229,14 +229,13 @@ claude plugin install claude-agents-dashboard@claude-agents-dashboard-marketplac
 - **`/kaizen`** — a post-mortem of a finished session. It appends one lesson line to `~/.claude/session-analytics-log.md`, which is what the **Analytics**
   tab reads; without it the tab stays empty.
 - **`/git-sync`** — the repo's git chores in one pass: commit what's lying around behind a secret scan, sync and verify the trunk, push it, and prune
-  branches proven merged. The trunk is pushed once it verifies; every deletion, branch push and stash change is asked first.
+  branches proven merged. Deletions, branch pushes and stash changes are asked first, unless a flag settles them; with nobody there, only merged work is pruned.
 
 The plugin also carries `plugin/lib/run-routine.mjs`, the wrapper every [routine](docs/subsystems/routines.md) runs: reconcile points launchd and cron at the
 installed copy, so Routines need the install too.
 
 The installed copy is a cached snapshot of GitHub's `main`, not a link to this checkout, so a skill edit in `plugin/` reaches a session only once it is
-committed and pushed and `pnpm plugin:sync` has run. The script compares `plugin/` with the installed copy, refuses a tree GitHub does not have (off
-`main`, uncommitted, unpushed or behind), reinstalls, and re-checks the result; restart Claude Code afterwards.
+committed and pushed and `pnpm plugin:sync` has run, which refuses a tree that is off `main`, uncommitted or unpushed. Restart Claude Code afterwards.
 
 ## How it works
 
@@ -245,15 +244,15 @@ for settings and opt-in usage recording, and the accounts list in `~/.claude/das
 
 ## Footprint and security
 
-- **Dependencies:** the server uses Node built-ins plus two packages, [`lookout-widgets`](docs/subsystems/hub-widgets.md#the-dependency-exception) and
+- **Dependencies:** the server uses Node built-ins plus two packages, `lookout-widgets` and
   `release-kit`, each with zero runtime dependencies of its own.
 - **Outbound calls:** exactly two kinds — the ntfy push (only when you configure a topic) and the usage-bar read from Anthropic's API (`SHOW_USAGE=false`
   turns it off). Besides those, the server runs local programs, none of them a third kind of call:
   - always, or as soon as the matching view or card is open: `ps` and `lsof` for session liveness on every scan; `security` for the keychain token and
-    `claude` for a token refresh while the usage bar is on; `git` behind the Git view; `gh pr view` behind the PR card; the
-    browser auto-open on `pnpm start`; `launchctl` or `crontab`, `pgrep`, `ps` and `sysctl` to install routines on start and check their runs;
+    `claude` for a token refresh while the usage bar is on; `git` behind the Git view and What's new; `gh pr view` behind the PR card; the
+    browser auto-open on `pnpm start`; `launchctl` or `crontab`, and `pgrep`, to install routines under `ROUTINES_OWNER=true`; `ps` and `sysctl` to check runs;
   - only on a setting or a press: `git fetch` on the pinned repos when you turn the Git fetch timer on, the fetch and push behind Pull and Push, `claude`
-    for spawns, routines and account sign-ins, `claude plugin list --json` for a launch that asks for the plugin trim,
+    for spawns, routines, account sign-ins and removals, `claude plugin list --json` for a launch that asks for the plugin trim,
     `ffmpeg` plus whisper for dictation, `ioreg` for the at-desk check behind pushes and held answers (macOS), and
     `open` for Open folder and the desktop-app hand-over.
 - **Writes:** the app never writes to transcripts. Every write endpoint — answers, messages, launches, git actions — is refused unless the request comes
@@ -291,10 +290,8 @@ tests on each one, and `feat` / `fix` / `perf` merges roll into the nightly rele
 
 ## Documentation
 
-[`docs/overview.md`](docs/overview.md) is the entry point — domains, data flow, principles, and the map of every doc; the HTTP surface is in
-[http-server](docs/subsystems/http-server.md), and each module's header comment describes its file. Per-subsystem deep
-dives (mechanism + invariants) live in [`docs/subsystems/`](docs/subsystems/); runnable procedures (configuration, Docker, the hook installer, the
-remote-answers hook, push-notification and dictation setup, CI and releases) in [`docs/workflows/`](docs/workflows/).
+[`docs/overview.md`](docs/overview.md) is the entry point — domains, data flow, principles, and a map of every doc in [`docs/subsystems/`](docs/subsystems/) and
+[`docs/workflows/`](docs/workflows/). The HTTP routes are in `server/index.ts`, and each module's header comment describes its file.
 
 ## Not included (yet)
 
@@ -307,5 +304,5 @@ remote-answers hook, push-notification and dictation setup, CI and releases) in 
     - scripts/
     - package.json
   kind: readme
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
 -->

@@ -73,7 +73,8 @@ export function fetchReading(s: { clock: FetchClock | undefined; ownPost: boolea
 /**
  * When to poll `git-stats` again ahead of the 30s timer, or null. The key says *why*, so the hook can arm one follow-up per reason (`createFollowTracker`):
  * `run:` re-keys on every payload so a fetch that is still running keeps being watched, `due:` is stable per scheduled time so one due fetch is chased once.
- * `now` is the server's (`serverNow()`).
+ * Never while the page is hidden: every poll marks the view watched on the server, so a hidden tab that kept polling would keep the fetch timer running for
+ * good. `now` is the server's (`serverNow()`).
  */
 export function followUp(s: { clock: FetchClock | undefined; generatedAt: number; now: number; visible: boolean }): { key: string; delayMs: number } | null {
   const { clock } = s;

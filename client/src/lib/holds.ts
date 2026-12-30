@@ -3,8 +3,6 @@
  *
  * The precedence has three readers: the chat button (`chatTab` below), the triage piles (`triage.ts`, whose `needs` pile is the Board's "Need you" figure)
  * and the browser notifications (`webNotify.ts`). It lives here so none of them restates it.
- *
- * See `docs/subsystems/settings.md`.
  */
 
 import type { Session } from '../../../shared/types';

@@ -4,7 +4,7 @@
  * Almost every knob the Settings page offers is per-device and lives in the
  * browser's localStorage: a phone showing 5 rows in the light theme while the
  * laptop shows 20 in the dark one is the point, not drift. Only settings that a
- * *separate process* has to agree on can live here, and there are two:
+ * *separate process* has to agree on can live here. The hooks read two:
  *
  *   `idleSecs`   — how long you must be away from the keyboard before the
  *                  remote-answer hooks stop handing questions to the terminal.
@@ -24,14 +24,14 @@
  *
  * Deliberately shaped like `remoteState.ts` (module cache, fail-open read,
  * `persisted` flag, `reset*` test seam) — this is the same kind of store with a
- * different payload, and the second and last thing the app writes to disk.
+ * different payload.
  *
  * A file that is there but cannot be read right now (`EMFILE`) is not the same as no file (#949). A read then answers the defaults for that one call, with
  * `trustTailnet` off, since on would open what the file may have closed; a save throws {@link SettingsUnreadableError}, since it writes the whole file and
  * would put the defaults over everything else in it. A file that was read and does not parse is another matter: it gives the plain defaults, tailnet trusted,
  * also when its text still holds a `"trustTailnet": false`, and a save replaces it.
  *
- * See `docs/subsystems/settings.md`.
+ * The two hook numbers as a contract with the scripts: `docs/workflows/configuration.md` §Hook-side.
  */
 
 import fs from 'node:fs';

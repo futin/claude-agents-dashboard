@@ -347,6 +347,66 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status: 'token-expired' });
     })) p++; else f++;
 
+    // #1015: a keychain that could not be asked is a miss, not a login that is gone.
+    const goodThen = async (t0: number, later: TokenState): Promise<void> => {
+      let state: TokenState = { state: 'ok', token: 'tok' };
+      setup(() => state);
+      onRequest = (h) => reply(h.res, 200, body(30));
+      Date.now = () => t0;
+      await within(usage.refreshNow(true), 2000, 'good cycle');
+      onRequest = (h) => held.push(h);
+      state = later;
+    };
+
+    if (await test('refreshNow: unread credentials after a good reading → it is kept, status ok, no request and no renewal', async () => {
+      const t0 = realNow();
+      await goodThen(t0, { state: 'unread', otherwise: { state: 'expired' } });
+      Date.now = () => t0 + usage.STALE_MAX_MS;
+      await within(usage.refreshNow(true), 2000, 'unread cycle');
+      assert.strictEqual(reads, 2);
+      const state = usage.plainCycle.state();
+      assert.strictEqual(state.status, 'ok');
+      assert.strictEqual(state.usage?.fiveHour.utilization, 30);
+      assert.strictEqual(state.readAtMs, t0, 'a kept reading does not get younger');
+      assert.strictEqual(held.length, 0);
+      assert.strictEqual(renewals.length, 0);
+    })) p++; else f++;
+    Date.now = realNow;
+
+    if (await test('refreshNow: unread credentials past STALE_MAX_MS → what the other stores said, renewal included', async () => {
+      for (const [otherwise, status, renewed] of [['missing', 'unavailable', 0], ['signed-out', 'signed-out', 0], ['expired', 'token-expired', 1]] as const) {
+        const t0 = realNow();
+        await goodThen(t0, { state: 'unread', otherwise: { state: otherwise } });
+        // A kept cycle on the way: the limit counts from the last real reading, not from this.
+        Date.now = () => t0 + usage.STALE_MAX_MS / 2;
+        await within(usage.refreshNow(true), 2000, 'unread cycle, young reading');
+        Date.now = () => t0 + usage.STALE_MAX_MS + 60_000;
+        await within(usage.refreshNow(true), 2000, 'unread cycle, old reading');
+        assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status }, otherwise);
+        assert.strictEqual(renewals.length, renewed, otherwise);
+        assert.strictEqual(held.length, 0, otherwise);
+      }
+    })) p++; else f++;
+    Date.now = realNow;
+
+    if (await test('refreshNow: unread credentials at boot → what the other stores said, renewal included', async () => {
+      for (const [otherwise, status, renewed] of [['missing', 'unavailable', 0], ['signed-out', 'signed-out', 0], ['expired', 'token-expired', 1]] as const) {
+        setup(() => ({ state: 'unread', otherwise: { state: otherwise } }));
+        await within(usage.refreshNow(true), 2000, `unread cycle, otherwise ${otherwise}`);
+        assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status }, otherwise);
+        assert.strictEqual(renewals.length, renewed, otherwise);
+      }
+    })) p++; else f++;
+
+    if (await test('refreshNow: a missing or signed-out token after a good reading still blanks at once', async () => {
+      for (const [state, status] of [['missing', 'unavailable'], ['signed-out', 'signed-out']] as const) {
+        await goodThen(realNow(), { state });
+        await within(usage.refreshNow(true), 2000, `${state} cycle`);
+        assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status });
+      }
+    })) p++; else f++;
+    Date.now = realNow;
+
     // The recording branch (#568). Every recorder is swapped for a spy, so these cases see what the branch fed each one and write no history or ledger file.
     interface Fed { ticks: UsageSample[]; readings: (UsageLimits | null)[]; resets: number; profiles: unknown[]; }
     const recordingSetup = (recording: boolean): Fed => {

@@ -1,7 +1,8 @@
 /**
  * Pins the server's npm dependencies to the two named exceptions in `.claude/CLAUDE.md` (§Code rules, "Keep new deps out of `server/`"): `lookout-widgets`
- * and `release-kit`, neither of which has runtime deps of its own. Each is pinned to a git tag, never a floating ref: `lookout-widgets` to one literal tag,
- * `release-kit` to any exact `vX.Y.Z` tag. Any other bare specifier under `server/` — static, re-export, side-effect or dynamic —
+ * and `release-kit`, neither of which has runtime deps of its own or makes a network call. `outbound.test.ts` reads `server/` alone, so it would not see one
+ * made inside a package: check that by hand before a third name goes in. Each is pinned to a git tag, never a floating ref: `lookout-widgets` to one literal
+ * tag, `release-kit` to any exact `vX.Y.Z` tag. Any other bare specifier under `server/` — static, re-export, side-effect or dynamic —
  * fails here, naming the file.
  */
 import assert from 'node:assert';

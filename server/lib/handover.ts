@@ -42,6 +42,8 @@ export async function stepHandOver(w: HandOverWatch, now: number = Date.now()): 
   }
   // Read the store before the transcript: a child gone by now wrote its last record before it went, so the read below cannot miss it.
   const state = launchEntryState(w.id);
+  // No failed mark here, nor for a child gone without a finished turn below: a failed launch already shows on its own row, and a child that is gone may have
+  // been stopped on purpose, which cannot be told from a crash here.
   if (state === 'failed') return 'gave-up';
   const t = findTranscript(projectsRoot(), w.id);
   const tr = t ? readTranscript(t.file) : null;
