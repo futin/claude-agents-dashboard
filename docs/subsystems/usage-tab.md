@@ -263,7 +263,8 @@ Usage → **History** (`client/src/components/usage/UsageHistory.tsx`) answers "
   says "Recording is off — the history ends at …" rather than going blank — the latest reading across the five-hour **and** weekly windows, so a range
   holding weekly readings only still gets the note (`recordingNotice`, `client/src/lib/usageHistory.ts`, #680). When the range holds no reading but the log
   holds an older one, the body carries that reading's time as `lastT`, and the note gives it and points to a longer range when one on the switch reaches back that far;
-  "nothing has been recorded" is left for a log with no reading at all (#1014). (`/api/usage/rates` does go empty with recording off, because its fit also needs the
+  "nothing has been recorded" is left for a log with no reading at all. A log that is there and cannot be read (`EACCES`, `EIO`) is neither: `readSamplesSince`
+  throws and the route answers its `error` body (#1014). (`/api/usage/rates` does go empty with recording off, because its fit also needs the
   ledger; this view needs only the log.)
 - **`recording` needs both gates.** Every body that carries it (profile, rates, history, account tokens) takes it from `recordingState` in
   `lib/settings.ts`: the `recordUsageHistory` setting **and** `SHOW_USAGE`. With `SHOW_USAGE=false` the body also carries `usageOff: true`, and the pages
