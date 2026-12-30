@@ -175,7 +175,7 @@ Working column, on the board). They are a different kind of thing from every oth
 here: nothing about them comes from a transcript, because there isn't one. Each carries
 only what the launch request knew — project name, a 120-character prompt preview — plus a
 state word: an ink `starting…` (the dot pulses in ink, since green already means working),
-or red `failed` with the child's stderr tail (or a synthesized reason) as the activity line.
+or red `failed` with the child's stderr tail, secrets redacted (or a synthesized reason) as the activity line.
 Where the view draws cards, a phantom is a dashed one — the design's drop-target outline,
 for a session that does not exist yet.
 

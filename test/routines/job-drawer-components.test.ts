@@ -4,6 +4,7 @@
  * on its own and inside `RoutinesView`, whose poll is what drops the job. After a disk change, a Reload that fails says so and keeps the edits (#859).
  * While a save is out no field takes input, and what the form holds outside the text (a tool name not added, Weekly without a day) turns Save off (#945).
  * A save or delete answered after its drawer was left closes no other drawer, and its failure is in the page note under the job's name (#1013).
+ * A reply with its secrets hidden is read-only until a token that may write is entered (#1009).
  * In New job each kind keeps its own text while the drawer is open. Clearing the Timeout amount keeps its unit, and the delete question promises nothing about another machine (#860).
  */
 import assert from 'node:assert';
@@ -37,6 +38,7 @@ export async function run(): Promise<number> {
   console.log('\n=== job drawer component ===\n');
   const dom: Dom = installDom();
   const { default: JobDrawer } = await import('../../client/src/components/routines/JobDrawer.js');
+  const { answerTokenStore } = await import('../../client/src/lib/answerToken.js');
   const { default: RoutinesView } = await import('../../client/src/components/routines/RoutinesView.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
@@ -49,7 +51,10 @@ export async function run(): Promise<number> {
   /** Answers a PUT, POST or DELETE of a job; the tests of late replies set it. */
   let write: () => unknown = () => json({}, 404);
   let file: () => unknown = () => ({ name: ROW.name, text: ROW.text, mtimeMs: ROW.mtimeMs });
+  /** The `Authorization` header of every GET of the job's file, null for none. */
+  const fileReads: Array<string | null> = [];
   dom.onFetch((url, init) => {
+    if (url === `/api/routines/${ROW.name}` && (init?.method ?? 'GET') === 'GET') fileReads.push(new Headers(init?.headers).get('Authorization'));
     if (url === '/api/routines') return listing;
     if (url.startsWith('/api/routines/runs')) return routineRuns;
     if (url === '/api/routines/validate' && init?.method === 'POST') return { errors: [], summary: 'daily at 03:00', nextAt: null };
@@ -167,6 +172,67 @@ export async function run(): Promise<number> {
       await keyDown(document.body, 'Escape');
       assert.strictEqual(closes(), 1);
       await drop(m);
+    }));
+
+    tally(await test('a redacted reply is shown read-only with a note, no Save and no disk-changed chip; Delete stays (#1009)', async () => {
+      const read = file;
+      try {
+        file = () => ({ name: ROW.name, text: ROW.text + 'TOKEN=[redacted]\n', job: null, errors: [], mtimeMs: 0, redacted: true });
+        const { m, closes } = await mount();
+        await fileView(m.container);
+        assert.ok(ta(m.container).value.includes('TOKEN=[redacted]'));
+        assert.strictEqual(ta(m.container).readOnly, true);
+        assert.ok(m.container.querySelector('.rtn-primary') === null, 'no Save');
+        assert.ok(m.container.querySelector('.git-chip.dim')?.textContent === 'read-only');
+        assert.ok(m.container.querySelector('.git-chip.rtn-red') === null, 'no disk-changed chip');
+        const notes = [...m.container.querySelectorAll('.rtn-vmsg.warn')].map(n => n.textContent);
+        assert.ok(notes.includes('Secrets in this file are hidden. Saving needs write access.'), 'the note says why');
+        assert.ok(!notes.some(n => n?.includes('changed on disk')), 'no disk-changed note');
+        assert.ok(m.container.querySelector('.rtn-danger') !== null, 'Delete stays');
+        await keyDown(document.body, 'Escape');
+        assert.strictEqual(closes(), 1);
+        await drop(m);
+      } finally { file = read; }
+    }));
+
+    tally(await test('a new token while a redacted reply is shown reads the file again with it, and Save is back (#1009)', async () => {
+      const read = file;
+      try {
+        file = () => (fileReads.at(-1) === 'Bearer s3cret' ? read()
+          : { name: ROW.name, text: 'hidden', job: null, errors: [], mtimeMs: 0, redacted: true });
+        const { m } = await mount();
+        const before = fileReads.length;
+        assert.strictEqual(fileReads.at(-1), null, 'no token, no header');
+        await act(async () => { answerTokenStore.set('s3cret'); });
+        await wait();
+        assert.deepStrictEqual(fileReads.slice(before), ['Bearer s3cret'], 'one more GET, carrying the token');
+        await fileView(m.container);
+        assert.strictEqual(ta(m.container).value, ROW.text);
+        assert.strictEqual(ta(m.container).readOnly, false);
+        assert.ok(!(m.container.textContent ?? '').includes('Secrets in this file'));
+        await typeInto(ta(m.container), EDITED);
+        await wait();
+        assert.strictEqual(primary(m.container).disabled, false, 'Save is live');
+        await act(async () => { answerTokenStore.set('other'); });
+        await wait();
+        assert.strictEqual(fileReads.length, before + 1, 'a full reply is not read again, so the edits stay');
+        assert.strictEqual(ta(m.container).value, EDITED);
+        await drop(m);
+      } finally { file = read; await act(async () => { answerTokenStore.set(''); }); }
+    }));
+
+    tally(await test('a wrong token keeps the reply redacted and reads it once, not in a loop (#1009)', async () => {
+      const read = file;
+      try {
+        file = () => ({ name: ROW.name, text: 'hidden', job: null, errors: [], mtimeMs: 0, redacted: true });
+        const { m } = await mount();
+        const before = fileReads.length;
+        await act(async () => { answerTokenStore.set('nope'); });
+        await wait(80);
+        assert.deepStrictEqual(fileReads.slice(before), ['Bearer nope']);
+        assert.ok(m.container.querySelector('.rtn-primary') === null, 'no Save');
+        await drop(m);
+      } finally { file = read; await act(async () => { answerTokenStore.set(''); }); }
     }));
 
     tally(await test('a Reload that fails says so, keeps the edits and offers Reload again; one that works loads the new file and drops the warning', async () => {

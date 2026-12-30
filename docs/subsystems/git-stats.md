@@ -100,7 +100,8 @@ the reader; unlike the fetch, it writes local refs and the working tree — but 
   worktree is left alone; the reader's `trunkCheckedOutElsewhere` says so to the menu.
 - **Never forces.** No `--force`, `reset`, merge commit or rebase. A part git refuses comes back `ok: false` with git's reason in one line, and the copy says
   Use Sync. The first stderr line is often not the reason: a refused push starts with `To <address>`, and a refused merge with a line that ends in a colon
-  before the file names. `gitReason` picks the line by operation, and puts what the server itself said (`remote: …`) before git's bracketed reason.
+  before the file names. `gitReason` picks the line by operation, and puts what the server itself said (`remote: …`) before git's bracketed reason. Secrets in it are
+  redacted, since a remote's address can hold a login (#1009).
 - **Hooks run** (fetch-all turns them off): a `pre-push` or `post-merge` hook is the user's own gate. So each git call gets 60s (`QUICK_TIMEOUT_MS`), and
   a timed-out part says so. Calls that talk to origin use the fetch's never-prompt env (`promptlessEnv`).
 

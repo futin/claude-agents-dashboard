@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { testAsync, userRecord, withServer } from '../api-harness.js';
 import type { Harness, Reply } from '../api-harness.js';
-import { installedFrom, overridePinRows } from '../../server/api.js';
+import { installedFrom, overridePinRows, resetRejectedWriteLog } from '../../server/api.js';
 import { encodeProjectDir, holdCwdWarm } from '../../server/lib/management.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { overrideOpenFolder } from '../../server/lib/open-folder.js';
@@ -399,6 +399,62 @@ export async function run(): Promise<number> {
       assert.strictEqual(body.job?.name, 'x');
       assert.strictEqual((await send(c.h, 'GET', '/api/routines/nope')).status, 404);
       assert.strictEqual((await send(c.h, 'GET', '/api/routines/X')).status, 400);
+    });
+  }));
+
+  const SECRET_JOBS: Array<[string, string]> = [
+    ['a shell script', ['---', 'cron: "0 9 * * *"', 'run: shell', 'enabled: true', '---', '```bash',
+      'curl -H "Authorization: Bearer abc123" https://x.dev', '```', ''].join('\n')],
+    ['the gate and the tools of a claude job', job({ extra: [
+      'when: curl -H "Authorization: Bearer abc123" https://x.dev', 'allowed-tools: [Read, Bash(API_TOKEN=abc123 deploy)]'] })]
+  ];
+  const RIGHT = { ...UNTRUSTED, Authorization: 'Bearer s3cret' };
+  const WRONG = { ...UNTRUSTED, Authorization: 'Bearer nope' };
+  for (const [what, text] of SECRET_JOBS) {
+    tally(await testAsync(`a secret in ${what}: the ledger hides it from every peer, GET /:name from one that may not write (#1009)`, async () => {
+      await withRoutines('ANSWER_TOKEN=s3cret\n', true, async c => {
+        const file = writeJob(c, 'x', text);
+        const { mtimeMs } = fs.statSync(file);
+        const errors: string[] = [];
+        const real = console.error;
+        console.error = (...a: unknown[]): void => { errors.push(a.map(String).join(' ')); };
+        resetRejectedWriteLog();
+        try {
+          for (const [peer, headers] of [['this machine', {}], ['no token', UNTRUSTED], ['the token', RIGHT]] as Array<[string, Record<string, string>]>) {
+            const r = await send(c.h, 'GET', '/api/routines', undefined, headers);
+            assert.strictEqual(r.status, 200, peer);
+            assert.ok(!r.raw.includes('abc123'), `ledger, ${peer}`);
+            const row = (r.json as unknown as RoutinesResponse).jobs[0];
+            assert.ok(row.job !== null && row.text.includes('[redacted]'), `ledger, ${peer}`);
+            assert.deepStrictEqual([row.redacted, row.mtimeMs], [undefined, mtimeMs], `ledger, ${peer}`);
+          }
+          for (const [peer, headers] of [['no token', UNTRUSTED], ['a wrong token', WRONG]] as Array<[string, Record<string, string>]>) {
+            const r = await send(c.h, 'GET', '/api/routines/x', undefined, headers);
+            assert.strictEqual(r.status, 200, peer);
+            assert.ok(!r.raw.includes('abc123'), peer);
+            const body = r.json as unknown as RoutineFile;
+            assert.deepStrictEqual([body.redacted, body.mtimeMs, body.name], [true, 0, 'x'], peer);
+            assert.ok(body.text.includes('[redacted]'), peer);
+          }
+          for (const [peer, headers] of [['this machine', {}], ['the token', RIGHT]] as Array<[string, Record<string, string>]>) {
+            const body = (await send(c.h, 'GET', '/api/routines/x', undefined, headers)).json as unknown as RoutineFile;
+            assert.deepStrictEqual([body.text, body.redacted, body.mtimeMs], [text, undefined, mtimeMs], peer);
+          }
+        } finally { console.error = real; }
+        assert.deepStrictEqual(errors.filter(l => l.includes('rejected write')), [], 'a read is no rejected write');
+      });
+    }));
+  }
+
+  tally(await testAsync('PUT of a redacted reading (mtimeMs 0) → 409 changed and the file keeps its bytes (#1009)', async () => {
+    await withRoutines('ANSWER_TOKEN=s3cret\n', true, async c => {
+      const text = SECRET_JOBS[0][1];
+      const file = writeJob(c, 'x', text);
+      const { text: shown, mtimeMs } = (await send(c.h, 'GET', '/api/routines/x', undefined, UNTRUSTED)).json as unknown as RoutineFile;
+      const r = await send(c.h, 'PUT', '/api/routines/x', { text: shown, mtimeMs }, RIGHT);
+      assert.strictEqual(r.status, 409, r.raw);
+      assert.deepStrictEqual(r.json, { error: 'changed' });
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), text);
     });
   }));
 

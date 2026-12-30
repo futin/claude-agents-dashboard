@@ -451,9 +451,10 @@ function deliver(payload: NotifyPayload, config: Config): void | Promise<SendRes
 }
 
 /**
- * How a log line names `NTFY_SERVER`: its origin, so a login or a path in the address stays out. An address `URL` cannot parse, or gives no origin
- * (`ntfy.lan:8080`), is shown as set, minus the same two parts. An `@` after the first `/`, `?`, `#` or `\` leaves open where the host is: it can sit in a
- * path (`ntfy.lan:8080/a@b`) or end a password that holds that character (`http://user:p/w@host:99999`). Such an address is named by its setting only.
+ * How a log line and the test push's reply name `NTFY_SERVER`: its origin, so a login or a path in the address stays out. An address `URL` cannot parse, or
+ * gives no origin (`ntfy.lan:8080`), is shown as set, minus the same two parts. An `@` after the first `/`, `?`, `#` or `\` leaves open
+ * where the host is: it can sit in a path (`ntfy.lan:8080/a@b`) or end a password that holds that character (`http://user:p/w@host:99999`). Such an
+ * address is named by its setting only.
  */
 function serverName(server: string): string {
   try {
@@ -689,6 +690,7 @@ export async function sendTest(config: Config): Promise<NotifyTestResponse> {
   // Still `ntfyTopic` specifically: a desk topic with no phone topic behind it is
   // a misconfiguration, not a supported mode.
   if (!config.ntfyTopic) return { ok: false, outcome: 'no NTFY_TOPIC set in .env — nothing to send to' };
+  const server = serverName(config.ntfyServer);
   try {
     // Routed exactly as a real push would route *right now*, so the button
     // proves the routing and not merely the transport — `route.click` included,
@@ -713,8 +715,8 @@ export async function sendTest(config: Config): Promise<NotifyTestResponse> {
       return {
         ok: false,
         outcome: result.status === 0
-          ? `couldn't reach ${config.ntfyServer}: ${result.detail}`
-          : `${config.ntfyServer} refused it (HTTP ${result.status}): ${result.detail} — check ${route.desk ? 'NTFY_TOPIC_DESK' : 'NTFY_TOPIC'}`
+          ? `couldn't reach ${server}: ${result.detail}`
+          : `${server} refused it (HTTP ${result.status}): ${result.detail} — check ${route.desk ? 'NTFY_TOPIC_DESK' : 'NTFY_TOPIC'}`
       };
     }
     // The desk branch has no no-URL warning to give: `localUrl` is never empty,
@@ -729,12 +731,12 @@ export async function sendTest(config: Config): Promise<NotifyTestResponse> {
       ? ` · ⚠️ ${stale.join(', ')} changed in .env since this server started — it sent to the OLD value; restart to use the new one`
       : '';
     // The stale-env warning rides in the outcome and leaves `ok` alone: ntfy did accept the push.
-    if (route.desk) return { ok: true, outcome: `sent to ${config.ntfyServer} (desk topic) · taps only dismiss${warn}` };
+    if (route.desk) return { ok: true, outcome: `sent to ${server} (desk topic) · taps only dismiss${warn}` };
     return {
       ok: true,
       outcome: (config.publicUrl
-        ? `sent to ${config.ntfyServer} (phone topic) · taps open ${config.publicUrl}`
-        : `sent to ${config.ntfyServer} (phone topic) · no DASHBOARD_PUBLIC_URL, so taps won't open the dashboard`) + warn
+        ? `sent to ${server} (phone topic) · taps open ${config.publicUrl}`
+        : `sent to ${server} (phone topic) · no DASHBOARD_PUBLIC_URL, so taps won't open the dashboard`) + warn
     };
   } catch (err) {
     return { ok: false, outcome: `send failed: ${err instanceof Error ? err.message : String(err)}` };

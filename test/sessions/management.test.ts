@@ -1816,6 +1816,17 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(redact.redactArgs(['--api-key', 'abc123', '--port', '8080']), ['--api-key', '[redacted]', '--port', '8080']);
   }));
 
+  tally(await test('redactArgs: a flag hidden as a value still hides its own value when its name is a secret one (#1009)', () => {
+    const cases: Array<[string[], string[]]> = [
+      [['--oauth', '--token', 'hunter2'], ['--oauth', '[redacted]', '[redacted]']],
+      [['--token', 'v', '--port', '80'], ['--token', '[redacted]', '--port', '80']],
+      [['--oauth', '--token=v', 'x'], ['--oauth', '[redacted]', 'x']],
+      [['--token', '-abc', 'x'], ['--token', '[redacted]', 'x']],
+      [['--a-key', '--b-key', '--c-key', 'v', 'w'], ['--a-key', '[redacted]', '[redacted]', '[redacted]', 'w']]
+    ];
+    for (const [args, want] of cases) assert.deepStrictEqual(redact.redactArgs(args), want, args.join(' '));
+  }));
+
   tally(await test('redactArgs: --flag=value redacts the value; package names untouched', () => {
     assert.deepStrictEqual(redact.redactArgs(['--token=abc', '-y', '@scope/server']), ['--token=[redacted]', '-y', '@scope/server']);
   }));

@@ -184,7 +184,8 @@ name and `run again` offer, read the same in Runs and in a job fold: both call `
 `client/src/lib/routines.ts` (Runs adds `runRowErr`, a one-step run's fallback to its step's error). An ok step with output shows its last line
 instead, muted (`.rtn-out`, `stepOutLine`), so a shell routine's printed outcome reads without opening the log; `stepNote` and `runRowNote` pick
 between the two, and a one-step run's row (a fan-out of one included) carries its step's line. That line is all of a `tail` the server sends: the fold
-(`server/lib/routine-log.ts`) cuts it to the last non-blank line, at most 500 characters, and the log file keeps the whole tail.
+(`server/lib/routine-log.ts`) cuts it to the last non-blank line, at most 500 characters, and the log file keeps the whole tail. Secrets are redacted in the
+fold, before the cut, in `tail`, `why` and `error` alike; the file on disk keeps them ([routines](routines.md#security)).
 
 <!-- docs-sync:
   sources:

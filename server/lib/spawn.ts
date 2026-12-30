@@ -57,6 +57,7 @@ import type { Config } from './config.js';
 import { DASHBOARD_ENTRYPOINT } from './entrypoint.js';
 import { recordWhenStarted } from './launch-account.js';
 import { parsePluginList } from './plugin-trim.js';
+import { scrubSecretText } from './redact.js';
 import { isSafeSessionId } from './session-id.js';
 import type { LaunchSurface, LaunchingSession, PermissionMode, ProjectRef, SpawnRequest, StopState } from '../../shared/types.js';
 
@@ -814,7 +815,7 @@ function fail(sessionId: string, exitCode: number | undefined, error: string, ch
   if (child && !ownedBy(entry, child)) return;
   entry.state = 'failed';
   entry.exitCode = exitCode;
-  entry.error = error;
+  entry.error = scrubSecretText(error).slice(-STDERR_TAIL_CAP);
   entry.failedAtMs = Date.now();
 }
 
@@ -935,11 +936,12 @@ export function launch(
   child.stdin?.write(input.prompt);
   child.stdin?.end();
 
+  // Twice what `fail` keeps: its cut comes after the secrets are redacted, so a cut inside a secret leaves no piece of it without its name (#1009).
   let stderrTail = '';
   // A read can end inside a character (#1008).
   const decoder = new StringDecoder('utf8');
   child.stderr?.on('data', (chunk: Buffer | string) => {
-    stderrTail = (stderrTail + decoder.write(chunk)).slice(-STDERR_TAIL_CAP);
+    stderrTail = (stderrTail + decoder.write(chunk)).slice(-2 * STDERR_TAIL_CAP);
   });
   child.stderr?.on('error', err => {
     fail(sessionId, undefined, errMessage(err), child);

@@ -249,8 +249,11 @@ fallback to the default (user-created — a server-generated file would fight th
 read-only Docker mount; `chmod 600`); it sends the Bearer header only when that file exists, and hands it to curl through a file descriptor
 (`-H @/dev/fd/N`), never on curl's argv where any local `ps` could read it for the whole hold (`test/hooks/hooks-token.test.ts`); the browser persists it as `dashboard.answerToken`
 and asks for it when a 403 says a token would help. Every client caller reads it through `useAnswerToken`, one module-level store in `client/src/lib/answerToken.ts` with a `storage`
-listener, and every write sends it through `postWrite` (`client/src/lib/postWrite.ts`), the one caller of that file's `authHeaders` — so a token entered in one panel reaches every hook mounted beside it, where twelve
-private `usePersistedState` copies once each needed a remount to see it (#200). A refused write logs one stderr line — `rejected write: <METHOD>
+listener, and every write sends it through `postWrite` (`client/src/lib/postWrite.ts`). The one read that sends it is the routine drawer's, whose file comes
+back raw only to a peer that may write ([routines](routines.md#security)). `test/guards/client-copies.test.ts` holds `authHeaders` to those two callers — so a token entered in one panel reaches every hook mounted beside it, where twelve
+private `usePersistedState` copies once each needed a remount to see it (#200). The token stays in `localStorage` in clear and does not expire, on purpose
+(#1009): a script that runs in the dashboard's origin can already send every write from the page itself, so another store or an expiry would not stop it,
+while a phone would ask for the token again and again. A refused write logs one stderr line — `rejected write: <METHOD>
 <path> from <peer> (bad or missing token)`, or `(read-only, no token set)` when no token could have helped,
 method, path and peer class only, never the token, the header or the
 query string, and throttled to once per path per minute — because the hooks swallow a 403

@@ -1,9 +1,11 @@
 /**
- * Pins the two rules that keep secrets off `GET /api/configs/file` and the configs payloads, because both came back after being fixed for one file kind at a
- * time (#372, #453, #524, #657 for the values; #301, #714 for the links; #851):
+ * Pins the rules that keep secrets off `GET /api/configs/file`, the configs payloads and every other reply, because each came back after being fixed for one
+ * file kind or one route at a time (#372, #453, #524, #657 for the values; #301, #714 for the links; #851; #1009 for the third):
  *
  * 1. `server/lib/redact.ts` is the only scrubber under `server/`, and every body `readServableFile` serves went through it.
  * 2. Every function in `management.ts` that reads config rows holds them to their own tree with `linkFilter`, or says why it need not.
+ * 3. What a child printed, what the routine log or a job file holds, and `NTFY_SERVER` go through a scrubber where they are read, or the function that reads
+ *    them is listed with why that is right. The guard cannot follow a value through a variable, so it asks at the read and not at the reply.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -104,6 +106,104 @@ export function linkProblems(src: string): string[] {
   return problems;
 }
 
+/** The calls that take the secrets out of a text they are given. `said` and `gitReason` are the log's and the Sync menu's own, each one call deep. */
+const CLEANERS = ['scrubSecretText', 'redactUrl', 'serverName', 'publicJob', 'gitReason', 'said'];
+/** Reads of a text that may hold a secret. A child's stdout is mostly parsed, so only one that becomes text or a value as it stands counts. */
+const RAW_READS = [
+  /\bconfig\.ntfyServer\b/g,
+  /\bstderrTail\b(?!\s*(?:=|\+|:))/g,
+  /(?<!child)\.stderr\b(?!\?)/g,
+  /\{[^{}]*\bstderr\b[^{}]*\}(?=\s*=[^=>])/g,
+  /(?:\$\{|\breturn |[?:] )\w+\.stdout\b(?!\?)/g,
+  /\b(?:rec\.(?:why|tail)|end\.error)\b(?!\s*===)/g
+];
+
+/** Reads that need no cleaner, `file#declaration` → how many and why. A known leak is not listed here without the number of the issue that ends it. */
+const RAW_ALLOWED: Record<string, { reads: number; why: string }> = {
+  'server/lib/child-run.ts#runChildOk': {
+    reads: 2,
+    why: "hands the text to its caller: the rejection of `open`, `git --exec-path` and `claude plugin list` ends in the server's own console, never in a reply"
+  },
+  'server/lib/git-fetch.ts#fetchGroup': { reads: 1, why: 'classifyFetchError answers one of a fixed set of words, never the text' },
+  'server/lib/git-identity.ts#hasOrigin': { reads: 1, why: 'a yes or no: whether a remote is named origin' },
+  'server/lib/git-stats.ts#makeGitRunner': { reads: 2, why: 'the runner itself; whoever reads its result is held here' },
+  'server/lib/git-stats.ts#mainCheckout': { reads: 1, why: 'a folder path' },
+  'server/lib/git-stats.ts#gitCalls': {
+    reads: 3,
+    why: 'commands that only read the local repo, so git names no remote address; the remote url is read apart and goes through stripUserinfo'
+  },
+  'server/lib/git-stats.ts#resolveRef': { reads: 1, why: 'a commit id' },
+  'server/lib/git-stats.ts#netDiffContained': { reads: 1, why: 'a test for one git message; the answer is a yes or no' },
+  'server/lib/git-stats.ts#mergeAddsNothing': { reads: 1, why: "a file's content, compared and never sent" },
+  'server/lib/notify.ts#ntfySend': { reads: 1, why: 'the address the push goes to' },
+  'server/lib/pr-status.ts#classifyGhFailure': { reads: 1, why: 'a test for a sign-in message; the answer is a fixed text' },
+  'server/lib/routine-reconcile.ts#realRunner': { reads: 2, why: 'the runner itself; whoever reads its result is held here' },
+  'server/lib/routine-reconcile.ts#plan': { reads: 2, why: "crontab -l's own complaint, which names a user and never a line of the table" },
+  'server/lib/routine-reconcile.ts#applyMac': { reads: 3, why: 'launchctl complaints, which name a label or a path; a plist holds no job text' },
+  'server/lib/routine-reconcile.ts#applyWsl': { reads: 1, why: "crontab's complaint about a line, which gives its number and not its text" },
+  'server/lib/scan.ts#usableLsofStdout': { reads: 3, why: 'process ids and folders, read for whether a session is alive' },
+  'server/lib/scan.ts#runProbeChild': { reads: 1, why: 'the runner itself, for ps and lsof' },
+  'server/lib/scan.ts#probeProcesses': { reads: 3, why: 'process ids and folders, read for whether a session is alive' },
+  'server/lib/spawn.ts#launch': { reads: 3, why: 'handed to fail, which redacts it before it keeps it (pinned below)' },
+  'server/lib/usage.ts#readKeychain': { reads: 1, why: "the token itself, for the usage read's own request; no reply holds it" }
+};
+/** Who may read job files without `publicJob`, each with why. */
+const JOBS_ALLOWED: Record<string, string> = {
+  'server/api.ts#serveRoutineRuns': 'reads which runner each job has, no text',
+  'server/api.ts#serveRoutineWrite': 'a write route: its peer has just passed refuseWrite and sent the text itself',
+  'server/api.ts#serveRoutineCreate': 'a write route, and it reads only whether the name is taken',
+  'server/api.ts#serveRoutinePatch': 'a write route: its peer has just passed refuseWrite, and may read the raw file',
+  'server/lib/routine-boot.ts#timeoutMsFor': 'reads the timeouts',
+  'server/lib/routine-reconcile.ts#plan': 'renders the schedule for the OS; its report holds names and reasons',
+  'server/lib/routine-run.ts#runJob': 'reads whether the job is there and parses'
+};
+
+/** Top-level declarations of `src`, name → text up to the next one, comments blanked; what stands before the first is `(top)`. */
+function declarationsOf(src: string): Map<string, string> {
+  const text = stripComments(src);
+  const heads = [...text.matchAll(/^(?:export )?(?:(?:async )?function|const|let|class) (\w+)/gm)];
+  const out = new Map([['(top)', text.slice(0, heads[0]?.index)]]);
+  heads.forEach((m, i) => out.set(m[1], text.slice(m.index, heads[i + 1]?.index)));
+  return out;
+}
+
+/** The names of the calls that the character at `at` stands inside. */
+function callsAround(text: string, at: number): string[] {
+  const names: string[] = [];
+  let depth = 0;
+  for (let i = at - 1; i >= 0; i--) {
+    if (text[i] === ')') depth++;
+    else if (text[i] === '(' && depth-- === 0) {
+      depth = 0;
+      names.push(/(\w*)$/.exec(text.slice(0, i))![1]);
+    }
+  }
+  return names;
+}
+
+/** What is wrong with the raw reads in `files` (repo-relative path → text), one line per problem, each naming its file and declaration. */
+export function rawTextProblems(files: Record<string, string>, allowed = RAW_ALLOWED, jobsAllowed = JOBS_ALLOWED): string[] {
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const [rel, src] of Object.entries(files)) {
+    if (rel === OWNER) continue;
+    for (const [name, text] of declarationsOf(src)) {
+      const key = `${rel}#${name}`;
+      const raw = RAW_READS.flatMap(re => [...text.matchAll(re)]).filter(m => !callsAround(text, m.index).some(c => CLEANERS.includes(c)));
+      if (raw.length > 0) seen.add(key);
+      const want = allowed[key]?.reads ?? 0;
+      if (raw.length !== want) problems.push(`${key}: ${raw.length} raw reads, ${want} expected: ${raw.map(m => m[0]).join(', ')}`);
+      if (!/(?<!function )\breadJobs\(/.test(text)) continue;
+      seen.add(key);
+      if (!jobsAllowed[key] && (!text.includes('publicJob(') || /\.\.\.(?:s|stored)\b/.test(text))) problems.push(`${key}: sends a job file without publicJob`);
+    }
+  }
+  for (const key of [...Object.keys(allowed), ...Object.keys(jobsAllowed)]) {
+    if (!seen.has(key) && !problems.some(l => l.startsWith(`${key}: `))) problems.push(`${key}: listed, but reads no raw text any more`);
+  }
+  return problems;
+}
+
 function tsFiles(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const abs = path.join(dir, entry.name);
@@ -120,6 +220,9 @@ export function run(): number {
   const root = findRepoRoot(path.dirname(fileURLToPath(import.meta.url)));
   const management = fs.readFileSync(path.join(root, MANAGEMENT), 'utf8');
 
+  const serverFiles = (): Record<string, string> => Object.fromEntries(
+    tsFiles(path.join(root, 'server')).map(abs => [path.relative(root, abs).split(path.sep).join('/'), fs.readFileSync(abs, 'utf8')]));
+
   const cases: [string, Record<string, string>, string[]][] = [
     ['a second name pattern counts', { 'server/api.ts': 'const R = /password|token/i;' }, ['server/api.ts']],
     ['an inline one counts', { 'server/api.ts': 'if (/passwd|PASSWORD/.test(k)) x();' }, ['server/api.ts']],
@@ -133,9 +236,7 @@ export function run(): number {
   for (const [name, files, want] of cases) tally(test(`scanner: ${name}`, () => { assert.deepStrictEqual(scanScrubbers(files), want); }));
 
   tally(test('under server/, only redact.ts holds a scrubber pattern', () => {
-    const files: Record<string, string> = {};
-    for (const abs of tsFiles(path.join(root, 'server'))) files[path.relative(root, abs).split(path.sep).join('/')] = fs.readFileSync(abs, 'utf8');
-    const copies = scanScrubbers(files);
+    const copies = scanScrubbers(serverFiles());
     assert.deepStrictEqual(copies, [], `use ${OWNER} instead: ${copies.join(', ')}`);
   }));
 
@@ -175,6 +276,47 @@ export function run(): number {
     const hooks = "settingsHooks(dir, 'project', [dir]),";
     assert.ok(management.includes(hooks), 'the readProjectScope fixture still matches');
     assert.deepStrictEqual(names(management.replace(hooks, `${hooks}\n    settingsHooks(projectPath, 'project', [projectPath]),`)), ['readProjectScope']);
+  }));
+
+  const rawCases: [string, string, string[]][] = [
+    ['the ntfy address in a text is reported', 'export function a(config: Config) {\n  return `sent to ${config.ntfyServer}`;\n}', ['server/x.ts#a']],
+    ['its origin alone is not', 'export function a(config: Config) {\n  const s = serverName(config.ntfyServer);\n  return `sent to ${s}`;\n}', []],
+    ['stderr put in a reply is reported', 'function a(r: R) {\n  return { detail: r.stderr.trim() };\n}', ['server/x.ts#a']],
+    ['stderr through a variable, or taken apart, is reported',
+      'function a(r: R) {\n  const why = r.stderr;\n  return why;\n}\nfunction b(r: R) {\n  const { stderr } = r;\n  return stderr;\n}', ['server/x.ts#a', 'server/x.ts#b']],
+    ['a scrubber beside it does not vouch for it', 'function a(r: R) {\n  return scrubSecretText(r.name) + r.stderr;\n}', ['server/x.ts#a']],
+    ['redacted stderr is not', 'function a(r: R) {\n  return { detail: scrubSecretText(lastLine(r.stderr)) };\n}', []],
+    ['stdout sent as it stands is reported, parsed it is not',
+      'function a(r: R) {\n  return `${r.stdout}`;\n}\nfunction b(r: R) {\n  const n = Number(r.stdout);\n  return n;\n}', ['server/x.ts#a']],
+    ['a log field is reported, and redacted it is not', 'function a(rec: Rec) {\n  s.tail = str(rec.tail);\n  s.why = said(rec.why);\n}', ['server/x.ts#a']],
+    ['a job row sent as read is reported, and through publicJob it is not',
+      'function a() {\n  send(readJobs(d, m));\n}\nfunction b() {\n  send(readJobs(d, m).map(s => ({ ...publicJob(s) })));\n}', ['server/x.ts#a']],
+    ['a raw row spread beside a publicJob is reported',
+      'function a() {\n  send(readJobs(d, m).map(s => ({ ...s, job: publicJob(s).job })));\n}', ['server/x.ts#a']]
+  ];
+  for (const [name, src, want] of rawCases) {
+    tally(test(`raw text: ${name}`, () => { assert.deepStrictEqual(rawTextProblems({ 'server/x.ts': src }, {}, {}).map(l => l.split(':')[0]), want); }));
+  }
+
+  tally(test('raw text: a stale entry is reported by name', () => {
+    assert.deepStrictEqual(rawTextProblems({ 'server/x.ts': '' }, { 'server/x.ts#gone': { reads: 1, why: '' } }, {}).map(l => l.split(':')[0]), ['server/x.ts#gone']);
+  }));
+
+  tally(test('what the cleaners rest on: said, gitReason and publicJob redact with redact.ts themselves', () => {
+    const files = serverFiles();
+    const body = (rel: string, name: string): string => declarationsOf(files[rel]).get(name) ?? '';
+    assert.match(body('server/lib/routine-log.ts', 'said'), /: scrubSecretText\(text\);/, 'server/lib/routine-log.ts#said');
+    assert.match(body('server/lib/git-quick.ts', 'gitReason'), /return scrubSecretText\(reasonLine\(/, 'server/lib/git-quick.ts#gitReason');
+    assert.match(body('server/api.ts', 'publicJob'), /text: scrubSecretText\(stored\.text\)/, 'server/api.ts#publicJob');
+  }));
+
+  tally(test('what the exceptions rest on: fail in spawn.ts keeps no text that it did not redact', () => {
+    const kept = [...(declarationsOf(serverFiles()['server/lib/spawn.ts']).get('fail') ?? '').matchAll(/\bentry\.error = ([^\n]*)/g)].map(m => m[1]);
+    assert.ok(kept.length > 0 && kept.every(v => v.startsWith('scrubSecretText(error)')), kept.join(' | '));
+  }));
+
+  tally(test('every raw text read under server/ goes through a scrubber, or is listed with why', () => {
+    assert.deepStrictEqual(rawTextProblems(serverFiles()), []);
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

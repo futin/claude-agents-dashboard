@@ -126,7 +126,9 @@ to someone who isn't on your tailnet.
 > ⚠️ **If you pick a public tunnel instead** (ngrok, Cloudflare, …), understand what it
 > exposes: *every* read endpoint is open — full transcripts, chat history,
 > `/api/git-stats` (pinned repos' paths and branch names), and `/api/configs/file`
-> (config file bodies, with a settings file's or plugin manifest's `env` / `headers` / `apiKeyHelper` values redacted, secret-shaped strings scrubbed and the rest of it readable) — to anyone with the link. And if you have
+> (config file bodies, with a settings file's or plugin manifest's `env` / `headers` / `apiKeyHelper` values redacted, secret-shaped strings scrubbed and the rest of it readable),
+> the routine files (`/api/routines`), the routine run log and the errors of failed launches (all three with secret-shaped strings scrubbed; a peer that
+> may write gets a single routine file raw) — to anyone with the link. And if you have
 > set `CLAUDE_BIN`, so is [spawn](spawn.md) for anyone holding the token. A tunnel client
 > terminates on loopback, so the write gate trusts it only through `X-Forwarded-For`: the
 > tunnel must set that header (ngrok and cloudflared do), or every client of it reads

@@ -78,6 +78,26 @@ export function run(): number {
     assert.strictEqual(r.steps[1].why, 'exit 1');
   });
 
+  t('a secret in the text of a step, a refusal or a run\'s error is redacted as it is read (#1009)', () => {
+    const dir = tmp();
+    const s1 = { outcome: 'failed', exit: 1, why: 'gate said TOKEN=abc123', tail: '+ curl -H "Authorization: Bearer abc123"' };
+    const refused = { kind: 'refused', job: 'other', at: iso(T0), trigger: 'schedule', why: 'invalid: 0: API_KEY=abc123', pid: 1 };
+    fs.writeFileSync(path.join(dir, 'mac.jsonl'), complete('r1', { s1, endO: { error: 'planning failed: PASSWORD=abc123' } }) + line(refused));
+    const runs = createLogReader(dir, never, hour, later).read();
+    const r = runs.find(x => x.id === 'r1')!;
+    assert.strictEqual(r.steps[1].tail, '+ curl -H "Authorization: Bearer [redacted]"');
+    assert.strictEqual(r.steps[1].why, 'gate said TOKEN=[redacted]');
+    assert.strictEqual(r.error, 'planning failed: PASSWORD=[redacted]');
+    assert.strictEqual(runs.find(x => x.state === 'refused')!.why, 'invalid: 0: API_KEY=[redacted]');
+    assert.ok(!JSON.stringify(runs).includes('abc123'));
+  });
+
+  t('a quoted secret that spans lines is redacted before the last line is cut out of the tail (#1009)', () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, 'mac.jsonl'), complete('r1', { s1: { tail: 'PASSWORD="first half\nsecond half" run' } }));
+    assert.strictEqual(createLogReader(dir, never, hour, later).read()[0].steps[1].tail, 'PASSWORD="[redacted]" run');
+  });
+
   t('a step keeps only the last non-blank line of its tail, trimmed and cut at 500 characters; none reads null', () => {
     const cases: Array<[string, unknown, string | null]> = [
       ['last line', 'one\ntwo\n', 'two'], ['trimmed, CRLF, blank lines after', 'one\r\n  two  \r\n\r\n  \n', 'two'], ['only blank lines', '\n  \n\n', null],

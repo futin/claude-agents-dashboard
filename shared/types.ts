@@ -2426,7 +2426,7 @@ export interface LaunchingSession {
   state: 'launching' | 'failed';
   /** Set only when `state === 'failed'` and the child reported a numeric exit code. */
   exitCode?: number;
-  /** Set only when `state === 'failed'` — the stderr tail (capped), or a synthesized reason. */
+  /** Set only when `state === 'failed'` — the stderr tail (capped, secrets redacted), or a synthesized reason. */
   error?: string;
   /**
    * This launch resumes an existing session (`--resume`), so its id already
@@ -2692,16 +2692,24 @@ export type ReconcileState = 'in-sync' | 'drift' | 'failed' | 'pending' | 'not-o
 export interface ReconcileChange { name: string; action: 'install' | 'update' | 'remove' | 'pending'; why: string }
 export interface ReconcileReport { state: ReconcileState; changes: ReconcileChange[]; unchanged: number; error: string | null; at: string }
 
-/** One job file as `GET /api/routines/:name` serves it to the editor: the raw text, and the parse of it. `job` is null when `errors` is not empty. */
+/**
+ * One job file as `GET /api/routines/:name` serves it: the raw text for a peer that may write, else `redacted`, and the parse of it. `job` is null when
+ * `errors` is not empty.
+ */
 export interface RoutineFile {
   name: string;
   text: string;
   job: RoutineJob | null;
   errors: JobError[];
   mtimeMs: number;
+  /**
+   * The secrets in `text`, `job` and `errors` are hidden because this peer may not write, so the text must never be saved: `mtimeMs` is 0, which no file has,
+   * and a PUT that sends it is refused. Set by the single read only; a ledger row is always redacted and does not say so.
+   */
+  redacted?: true;
 }
 
-/** One ledger row of `GET /api/routines`: the file plus what this machine knows about it. */
+/** One ledger row of `GET /api/routines`: the file, its secrets redacted for every peer, plus what this machine knows about it. */
 export interface RoutineJobRow extends RoutineFile {
   /** The OS scheduler holds a job for it now (an older version counts). Only an owner can tell: false whenever the report could not be planned. */
   installed: boolean;

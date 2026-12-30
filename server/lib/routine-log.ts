@@ -14,6 +14,7 @@ import path from 'node:path';
 
 import type { RoutineRun, RoutineStats, RoutineStep } from '../../shared/types.js';
 import { foldLines } from './jsonl-tail.js';
+import { scrubSecretText } from './redact.js';
 
 /** The longest step tail kept, in characters: a row draws one ellipsized line of it. */
 const TAIL_MAX = 500;
@@ -53,6 +54,12 @@ interface FileState {
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** Text a routine printed or a job file holds, as every reader of the fold gets it: secrets redacted here, once, while the log on disk keeps them (#1009). */
+function said(v: unknown): string | null {
+  const text = str(v);
+  return text === null ? null : scrubSecretText(text);
+}
 
 /** The one line of a step's tail that any screen draws: the last non-blank one, or null. Cut here, so no route sends the rest on every poll. */
 function lastLine(tail: string | null): string | null {
@@ -110,7 +117,7 @@ export function createLogReader(
     if (kind === 'refused') {
       const job = str(rec.job);
       const at = str(rec.at);
-      const why = str(rec.why);
+      const why = said(rec.why);
       // A refusal because a live wrapper holds the lock is the lock working, not a run that failed to happen.
       if (!job || !at || !why || why === 'running') return;
       const id = `refused-${machine}-${job}-${Date.parse(at)}`;
@@ -144,8 +151,9 @@ export function createLogReader(
       s.endedAt = at;
       s.ms = num(rec.ms);
       s.exit = num(rec.exit);
-      s.why = str(rec.why);
-      s.tail = lastLine(str(rec.tail));
+      s.why = said(rec.why);
+      // Redacted whole before the cut, so a quoted secret that spans lines is seen whole.
+      s.tail = lastLine(said(rec.tail));
       s.costUsd = num(rec.cost);
       s.tokensIn = num(rec.tokensIn);
       s.tokensOut = num(rec.tokensOut);
@@ -267,7 +275,7 @@ export function createLogReader(
         else if (s.outcome !== null) failed++;
       }
     }
-    const error = end ? str(end.error) : null;
+    const error = end ? said(end.error) : null;
     let state: RoutineRun['state'];
     let why: string | null = null;
     if (end) {

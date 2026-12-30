@@ -405,6 +405,14 @@ export async function run(): Promise<number> {
     assert.strictEqual(gitReason('', 'fetch'), '');
   }));
 
+  check(await test('gitReason: a login in the remote address is redacted, the host stays (#1009)', async () => {
+    const said = "fatal: unable to access 'https://bob:hunter2@git.lan/x.git/': Could not resolve host\n";
+    for (const op of ['push', 'fetch'] as const) {
+      assert.strictEqual(gitReason(said, op), "unable to access 'https://[redacted]@git.lan/x.git/': Could not resolve host", op);
+    }
+    assert.strictEqual(gitReason('remote: token=hunter2 expired\n ! [remote rejected] main -> main (denied)\n', 'push'), 'token=[redacted] expired (denied)');
+  }));
+
   check(await test('gitReason: a fetch that moved some refs and then failed → the error, never a ref it did move', async () => {
     const moved = 'From /o\n   040430d..1cc0b88  main       -> origin/main\n * [new branch]      feat       -> origin/feat\n';
     assert.strictEqual(gitReason(`${moved}error: some local refs could not be updated; try running\n 'git remote prune origin' to remove any old, conflicting branches\n`, 'fetch'),

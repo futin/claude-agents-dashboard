@@ -235,7 +235,7 @@ Write routes are gate-only writes ([who may write](remote-access.md#who-may-writ
 |---|---|---|
 | `GET /api/routines` | `{machine, dir, owner, reconcile: {state, drift, error, at}, jobs, timeZone}`, `timeZone` the host's IANA zone, on whose clock the client renders every routine time | |
 | `GET /api/routines/runs?days=&limit=&job=&outcome=&runner=&focus=` | the newest `limit` folded runs, newest first, `matched` (how many the filters matched), and `stats` for the window and the one before; `days` outside 7/30/90 reads as 30. `limit` is a whole number from 0 (stats alone) to 1000: a larger one reads as 1000, an absent or unusable one as 100. `focus` is a run id appended after the page when it matches the filters and is older. `stats` ignore `outcome` and `limit`; their `byJob` and `medianMs` are what the band and a job fold draw, so neither downloads the list for a total | `400 bad outcome` |
-| `GET /api/routines/:name` | the raw text and the parsed job | `404 no such job` |
+| `GET /api/routines/:name` | the text and the parsed job: raw for a peer that may write, else with secrets redacted, `redacted: true` and `mtimeMs: 0` | `404 no such job` |
 | `PUT /api/routines/:name` | `{text, mtimeMs?}`: validate, write atomically, reconcile; `200 {job, reconcile}`. `mtimeMs` is the file's mtime when the editor opened it; a different mtime on disk refuses the write, checked on arrival and again right before the rename | `400` on a non-number `mtimeMs`, `409 {error: 'changed'}`, `422 {errors}`, `404` (also for a file deleted while the save ran), `500 validate failed` (pins unreadable), `500 write failed` |
 | `POST /api/routines` | `{name, text}`, as PUT | `409 exists`, `422`, `500 validate failed`, `500 write failed` |
 | `PATCH /api/routines/:name` | `{enabled: boolean}`: rewrite only the `enabled:` line, reconcile; `200 {job, reconcile}` | `422` on an unparseable file, `404`, `409 {error: 'changed'}` |
@@ -301,6 +301,12 @@ All class names are `.rtn-` prefixed and colours are theme tokens.
 
 - Job files are code. The folder is the user's own, the wrapper runs as the user, and nothing in the dashboard elevates. The write routes are
   behind the write gate, so a tailnet viewer without trust can read jobs and runs but not create, edit, toggle, run, stop, reveal or reconcile.
+- **A job file and what a run printed can hold secrets, so they leave the server redacted** (#1009). `GET /api/routines` sends `publicJob` rows to every
+  peer, this machine included, since no screen reads their text; the log's `why`, `tail` and `error` are redacted in the fold
+  ([routine-runs](routine-runs.md)). `GET /api/routines/:name` is raw for a peer that may write (`mayWrite`), because the editor saves what it loaded, and
+  redacted for the rest: `redacted: true`, and `mtimeMs: 0`, which no file has, so a page that saves that text anyway gets `409 changed`. The drawer shows
+  such a reply read-only under one line that says why, and loads again when another Answer token is entered. Only secret-shaped strings are found
+  (`scrubSecretText`), so a secret with neither a telling name nor a known form still shows. `test/guards/config-secrets.test.ts` holds every route to this.
 - `bypassPermissions` is rejected by the validator and again by the wrapper.
 - A plist's `ProgramArguments` are absolute paths and the job name, and a crontab line quotes every value; nothing from a file body reaches a shell line.
   A shell body runs as a file through `bash -e <tmpfile>`, never `sh -c` interpolation.

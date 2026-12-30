@@ -609,16 +609,17 @@ export function redactUrl(u: string): string {
   return `${parsed.protocol}//${hasUserinfo ? `${REDACTED}@` : ''}${parsed.host}${redactedSegments.join('/')}${query ? `?${query}` : ''}`;
 }
 
-/** MCP/CLI args: a secret-named flag with no `=` (`--api-key`, `-token`) redacts the next arg whole, then every arg goes through {@link scrubSecretText}. */
+/**
+ * MCP/CLI args: a secret-named flag with no `=` (`--api-key`, `-token`) redacts the next arg whole, then every arg goes through {@link scrubSecretText}.
+ * The next arg is hidden also when it looks like a flag, since a value may start with `-`; when it is itself a secret-named flag, the one after it goes too,
+ * because nothing says which of the two took the value (`--oauth --token v`, #1009).
+ */
 export function redactArgs(args: string[]): string[] {
   let redactNext = false;
   return args.map(arg => {
-    if (redactNext) {
-      redactNext = false;
-      return REDACTED;
-    }
-    if (/^--?[A-Za-z0-9_-]+$/.test(arg) && isSecretName(arg)) redactNext = true;
-    return scrubSecretText(arg);
+    const hidden = redactNext;
+    redactNext = /^--?[A-Za-z0-9_-]+$/.test(arg) && isSecretName(arg);
+    return hidden ? REDACTED : scrubSecretText(arg);
   });
 }
 
