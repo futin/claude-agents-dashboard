@@ -259,11 +259,13 @@ test('S13 apply re-proves a superseded deletion on origin: a branch whose conten
   assert.equal(w.git(w.a, 'rev-parse', 'not-sup'), tip)
 })
 
-test('S13b a trunk that moved on between plan and apply keeps a superseded branch on both sides', (t) => {
+test('S13b a landing reverted between plan and apply keeps a superseded branch on both sides', (t) => {
   const { w, tip } = supersededWorld(t)
   cliOk(w, ['survey'])
   assert.deepEqual(planWith(w, { superseded: ['docs/guide'] }).map((a) => a.kind), ['delete-remote', 'delete-local'])
-  landOnTrunk(w, [['docs/a.md', '# A, edited\n']])
+  w.git(w.a, 'checkout', 'main')
+  w.git(w.a, 'revert', '--no-edit', 'HEAD')
+  w.git(w.a, 'push', 'origin', 'main')
   const { results } = cliOk(w, ['apply'])
   assert.deepEqual(results.map((r) => [r.kind, r.status, r.reason]), [
     ['delete-remote', 'skipped', 'not-superseded-on-origin'],
