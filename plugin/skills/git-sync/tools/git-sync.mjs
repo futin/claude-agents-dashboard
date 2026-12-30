@@ -1529,7 +1529,7 @@ function runGhQuery(repo, args, read, { anyExit = false } = {}) {
 // `headArgs` is `[]` for `ghStatus`'s own branch-less probe and `['--head', branch]` for `prList`'s real query — same command shape either way — and
 // the branch never crosses a shell: it is one element of an argv array handed straight to `spawnSync`.
 function runGhPrList(repo, headArgs) {
-  const args = ['pr', 'list', ...headArgs, '--state', 'all', '--json', 'number,state,headRefOid,baseRefName', '--limit', '20']
+  const args = ['pr', 'list', ...headArgs, '--state', 'all', '--json', 'number,state,headRefOid,baseRefName,mergeCommit', '--limit', '20']
   return runGhQuery(repo, args, (prs) => (Array.isArray(prs) ? prs : null))
 }
 
@@ -1538,10 +1538,12 @@ function runGhPrList(repo, headArgs) {
 // A name travels only as a raw `-f` variable: `-F` would read a file for `@x` and turn `true` or `12` into something that is no string. `owner` and `name`
 // need `-F`, where `gh` fills in the repo `gh pr list` picks — not the slug of `origin`, which in a fork is another repo.
 const PR_GROUP = 50
+// What both GraphQL queries read of one PR: the fields `runGhPrList` asks `gh pr list` for.
+const PR_NODE = 'number state headRefOid baseRefName mergeCommit { oid }'
 function runGhPrGroup(repo, branches) {
   const variables = branches.map((_, i) => `, $b${i}: String!`).join('')
   const fields = branches.map(
-    (_, i) => `p${i}: pullRequests(headRefName: $b${i}, first: 20, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state headRefOid baseRefName } }`,
+    (_, i) => `p${i}: pullRequests(headRefName: $b${i}, first: 20, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${PR_NODE} } }`,
   )
   const query = `query($owner: String!, $name: String!${variables}) { repository(owner: $owner, name: $name) { ${fields.join(' ')} } }`
   const names = branches.flatMap((branch, i) => ['-f', `b${i}=${branch}`])
@@ -1596,7 +1598,8 @@ function belowPrHead(ctx, pr, tip) {
 
 // §5 M4/M5: the GitHub PRs for `branch`, from one call of its own (the survey asks in groups first, `prLists`). An `open` PR protects the branch from every
 // deletion bucket regardless of what M1-M3 find (§5's bucket table), so `{ state: 'open' }` ends it there; otherwise `merged` holds the PRs merged into
-// the trunk (R15: a stacked PR merged into `feat/base` put the work in that branch, not in the trunk), which `prVerdict` judges against each tip on its own (R43).
+// the trunk, which `prVerdict` judges against each tip on its own (R43), and `stacked` those merged into another branch. A stacked PR put the work in that
+// branch, not in the trunk (R15), so it proves nothing until that branch's own PR is found to have brought it there (R78, `stackedVerdict`).
 //
 // A root whose `gh` is `absent` is not asked again: ENOENT is deterministic, so it costs one spawn attempt per survey rather than one per branch.
 // Any other failure is this branch's alone (R17): an `unavailable` answer poisoning the cache would silently drop every later branch's open-PR
@@ -1614,7 +1617,7 @@ function prList(repo, branch) {
   return status === 'ok' ? prAnswer(repo, answer) : { ...NO_PRS, state: 'unavailable' }
 }
 
-const NO_PRS = { state: 'none', number: null, merged: [] }
+const NO_PRS = { state: 'none', number: null, merged: [], stacked: [] }
 
 // False once `gh` is known to be missing, or has timed out so often in a row that it is not asked again in this run (R47).
 const ghAnswers = (repo) => ghStatusCache.get(repo.root) !== 'absent' && (ghTimeouts.get(repo.root) ?? 0) < GH_TIMEOUTS_IN_A_ROW
@@ -1627,17 +1630,24 @@ function noteGhStatus(repo, status) {
 function prAnswer(repo, prs) {
   const open = prs.find((pr) => pr.state === 'OPEN')
   if (open) return { ...NO_PRS, state: 'open', number: open.number }
-  return { ...NO_PRS, merged: mergedIntoTrunk(repo, prs) }
+  return { ...NO_PRS, ...mergedByBase(repo, prs) }
 }
 
-const mergedIntoTrunk = (repo, prs) =>
-  prs.filter((pr) => pr.state === 'MERGED' && pr.baseRefName === repo.trunk && typeof pr.headRefOid === 'string' && FULL_SHA.test(pr.headRefOid))
+// The merged ones of `prs`: `merged` into the trunk, `stacked` into another branch. A stacked one is no use without the commit that its merge made (R78).
+function mergedByBase(repo, prs) {
+  const isSha = (sha) => typeof sha === 'string' && FULL_SHA.test(sha)
+  const done = prs.filter((pr) => pr.state === 'MERGED' && isSha(pr.headRefOid))
+  return {
+    merged: done.filter((pr) => pr.baseRefName === repo.trunk),
+    stacked: done.filter((pr) => typeof pr.baseRefName === 'string' && pr.baseRefName !== repo.trunk && isSha(pr.mergeCommit?.oid)),
+  }
+}
 
 // R74: which PRs hold each of up to PR_GROUP commits, whatever branch they were opened from. A commit GitHub does not have is a null field and has none.
 // The shas are git's own output, passed raw as in `runGhPrGroup`.
 function runGhCommitGroup(repo, shas) {
   const variables = shas.map((_, i) => `, $c${i}: GitObjectID!`).join('')
-  const prs = 'associatedPullRequests(first: 20) { nodes { number state headRefOid baseRefName } }'
+  const prs = `associatedPullRequests(first: 20) { nodes { ${PR_NODE} } }`
   const fields = shas.map((_, i) => `c${i}: object(oid: $c${i}) { ... on Commit { ${prs} } }`)
   const query = `query($owner: String!, $name: String!${variables}) { repository(owner: $owner, name: $name) { ${fields.join(' ')} } }`
   const values = shas.flatMap((sha, i) => ['-f', `c${i}=${sha}`])
@@ -1648,7 +1658,8 @@ function runGhCommitGroup(repo, shas) {
   })
 }
 
-// R74: the PRs merged into the trunk that GitHub links to each commit. One without an answer is missing, which proves nothing; the limit is R47's.
+// R74: the merged PRs that GitHub links to each commit, as `mergedByBase` splits them. One without an answer is missing, which proves nothing; the limit is
+// R47's.
 function commitPrs(repo, shas) {
   const answers = new Map()
   if (repo.remoteKind !== 'github') return answers
@@ -1656,13 +1667,14 @@ function commitPrs(repo, shas) {
     const group = shas.slice(i, i + PR_GROUP)
     const { status, answer } = runGhCommitGroup(repo, group)
     noteGhStatus(repo, status)
-    if (status === 'ok') group.forEach((sha, n) => answers.set(sha, mergedIntoTrunk(repo, answer[n])))
+    if (status === 'ok') group.forEach((sha, n) => answers.set(sha, mergedByBase(repo, answer[n])))
   }
   return answers
 }
 
-// R62: `prList`'s answers for many branches, asked in groups. A branch whose group gave no answer is missing from the map, and the caller asks `prList` for
-// it, so a failed group costs time and never an answer (R17); the limit of R47 counts a group as one call. For the survey alone: `apply` asks live (R16).
+// R62: `prList`'s answers for many branches, asked in groups. A branch whose group gave no answer is missing from the map. For its own branches the survey
+// then asks `prList`, so a failed group costs time and never an answer (R17); a base branch (R78) is not asked again, and proves nothing. The limit of R47
+// counts a group as one call. Nothing is cached, so `apply` may use it too (R16).
 function prLists(repo, branches) {
   const answers = new Map()
   if (repo.remoteKind !== 'github') return answers
@@ -1771,14 +1783,35 @@ function otherPrVerdict(repo, merged, tip) {
   return { state: 'none', number: null }
 }
 
-// §5 M4/M5: is `branch` (whose current tip is `tip`) covered by a GitHub PR? `prList` and `prVerdict` in one, for a caller with one tip to judge.
+// R78, M7: which of `stacked`, PRs merged into a branch other than the trunk, hold `tip`? As for M6, git must find it at or below the PR's final head.
+const holdingTip = (repo, stacked, tip) => stacked.filter((pr) => pr.headRefOid === tip || guarded(() => belowPrHead(repo, pr, tip)) !== null)
+
+// The base branches of `stacked`, asked about in one go. A base with an open PR of its own answers no merged one, so it proves nothing.
+const basesOf = (repo, stacked) => prLists(repo, [...new Set(stacked.map((pr) => pr.baseRefName))])
+
+// R78, M7: did the base of one of `stacked`, each of which holds the tip, bring it to the trunk? A PR of that base into the trunk must have the commit that the
+// first PR's merge made at or below its final head. The base's own stacked PRs are never followed: one level only. A base without an answer proves nothing.
+function stackedVerdict(repo, stacked, bases) {
+  for (const pr of stacked) {
+    for (const via of bases.get(pr.baseRefName)?.merged ?? []) {
+      const sha = pr.mergeCommit.oid
+      if (via.headRefOid === sha || guarded(() => belowPrHead(repo, via, sha)) !== null) {
+        return { state: 'merged-stacked', number: pr.number, base: pr.baseRefName, via: via.number }
+      }
+    }
+  }
+  return { state: 'none', number: null }
+}
+
+// §5 M4/M5: is `branch` (whose current tip is `tip`) covered by a GitHub PR? `prList` and `prVerdict` in one, for a caller with one tip to judge. It does not
+// follow a stacked PR (M7).
 export function prLookup(repo, branch, tip) {
   return prVerdict(repo, prList(repo, branch), tip)
 }
 
 // The proof each verdict gives a tip, when it gives one: M4 for a PR head at or below the tip (R39), M5 for a head above it (R43), M6 for a PR of another
-// branch that holds it (R74).
-const PR_PROOF = { 'merged-at-tip': 'M4', 'merged-below-tip': 'M4', 'merged-above-tip': 'M5', 'merged-elsewhere': 'M6' }
+// branch that holds it (R74), M7 for a PR into a branch that brought it to the trunk (R78).
+const PR_PROOF = { 'merged-at-tip': 'M4', 'merged-below-tip': 'M4', 'merged-above-tip': 'M5', 'merged-elsewhere': 'M6', 'merged-stacked': 'M7' }
 const PR_PROOFS = new Set(Object.values(PR_PROOF))
 
 // Is the trunk reachable only through a pull request? One `gh api` read of the branch's active rules — the endpoint merges every ruleset that applies,
@@ -2023,6 +2056,7 @@ function prLabel(pr, trunk) {
   if (pr.state === 'merged-below-tip') return `PR #${pr.number} + ${plural(pr.extra, 'later commit')} already on ${trunk}`
   if (pr.state === 'merged-above-tip') return `PR #${pr.number}, whose head is ${plural(pr.behind, 'commit')} past this tip`
   if (pr.state === 'merged-elsewhere') return `PR #${pr.number} of another branch, which holds this tip`
+  if (pr.state === 'merged-stacked') return `PR #${pr.number} into ${pr.base}, which PR #${pr.via} brought into ${trunk}`
   return `PR #${pr.number}`
 }
 // The superseded reason doubles as the decision-round option's description (`branchOption`), so it says why deleting is safe.
@@ -2074,11 +2108,11 @@ function branchReflog(repo, name) {
 // (R12), and no proof is the safe answer, never a crash.
 //
 // Merged means every present tip is proven (Review Focus 1): this box can have merged `feat` while the other one pushed more onto `origin/feat`, and
-// deleting both would lose that work. M4, M5 (a merged PR whose head is at, below or above a tip) and M6 (one of another branch) only fill in for the tips
-// M1–M3 left unproven, each judged on its own (R43). The same `prList` answers the open-PR check, so it runs for every record. When that lookup failed on a
-// GitHub remote (R17), nothing is proven at all: an open PR can't be ruled out, and §5 never offers an open-PR branch for deletion, so the record is unproven,
-// with `PR status unknown (gh failed)` appended to the reason. `gh` being absent is the exception — that is the machine's standing situation, not a failed
-// check, so M1–M3 stand and the survey's `gh: 'absent'` carries the caveat.
+// deleting both would lose that work. M4, M5 (a merged PR whose head is at, below or above a tip), M6 (one of another branch) and M7 (one into a branch that
+// reached the trunk) only fill in for the tips M1–M3 left unproven, each judged on its own (R43). The same `prList` answers the open-PR check, so it runs for
+// every record. When that lookup failed on a GitHub remote (R17), nothing is proven at all: an open PR can't be ruled out, and §5 never offers an open-PR
+// branch for deletion, so the record is unproven, with `PR status unknown (gh failed)` appended to the reason. `gh` being absent is the exception — that is
+// the machine's standing situation, not a failed check, so M1–M3 stand and the survey's `gh: 'absent'` carries the caveat.
 //
 // R48: without a merge proof, only the PR lookup can say that nobody has the branch open for review. So when it gave no answer, `gh` absent included, a
 // record from a bucket the user could delete it from (`UNPROVEN_DELETABLE`) is `protected` instead: no question offers it, so no pick can name it.
@@ -2093,7 +2127,8 @@ function branchReflog(repo, name) {
 // hold the only copy of work nobody has committed yet, so no standing answer removes that worktree. A proof judges the tip, not the branch: a branch
 // with no commits yet is M1 when it was cut from the trunk, and M2 or M3 when it was cut from a feature branch that has landed since. So the branch's own
 // reflog decides (`ownWork`), and any doubt reads as unstarted, so the mark can also sit on a branch that did commit something. A merged PR of the branch's own
-// name settles it before the reflog is asked (R71, `ownPr`). `empty` says that an unstarted branch and its worktrees hold no commit found nowhere else (R75).
+// name settles it before the reflog is asked (R71, `ownPr`), and so does one that M7 proves the tip through. `empty` says that an unstarted branch and its
+// worktrees hold no commit found nowhere else (R75).
 //
 // `ahead` is measured against `origin/<name>` whenever that exists — the ref a branch push would update — not the configured upstream, which may
 // be unset (pushed without `-u`) or point elsewhere (a branch tracking `origin/main`); either would hide unpushed work or invent it. Without a
@@ -2215,18 +2250,33 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
   }
   // R74: what no PR of the branch's own name proves is asked about by commit, all of it in one go. A branch with an open PR, or without an answer, is not.
   const loose = [...lookups.values()].flatMap(({ pr, verdicts }) => (pr.state === 'none' ? [...verdicts].filter(([, v]) => v.state === 'none') : []))
-  const holding = commitPrs(repo, [...new Set(loose.map(([sha]) => sha))])
+  const linked = commitPrs(repo, [...new Set(loose.map(([sha]) => sha))])
   for (const { pr, verdicts } of lookups.values()) {
     if (pr.state !== 'none') continue
-    for (const [sha, v] of verdicts) if (v.state === 'none' && holding.has(sha)) verdicts.set(sha, otherPrVerdict(repo, holding.get(sha), sha))
+    for (const [sha, v] of verdicts) if (v.state === 'none' && linked.has(sha)) verdicts.set(sha, otherPrVerdict(repo, linked.get(sha).merged, sha))
   }
+  // R78, M7: what is still unproven and lies in a stacked PR, of the branch's own name or linked to the tip. The bases of all of them are one question. The
+  // branch's own come first, so that R71 sees its own PR where one of them proves the tip.
+  const stacked = []
+  for (const { pr, verdicts } of lookups.values()) {
+    if (pr.state !== 'none') continue
+    for (const [sha, v] of verdicts) {
+      if (v.state !== 'none') continue
+      const held = holdingTip(repo, [...pr.stacked, ...(linked.get(sha)?.stacked ?? [])], sha)
+      if (held.length > 0) stacked.push({ verdicts, sha, held })
+    }
+  }
+  const bases = basesOf(repo, stacked.flatMap(({ held }) => held))
+  for (const { verdicts, sha, held } of stacked) verdicts.set(sha, stackedVerdict(repo, held, bases))
 
   // R71: did a PR opened from this very branch, and merged into the trunk, hold its tip? Then the tip is the branch's own work, however its reflog reads. Not
   // for a tip on the trunk: a branch made anew under an old name may have moved there without a commit of its own.
   const ownPr = (name, tip) => {
     const { pr, verdicts } = lookups.get(name)
-    if (pr.merged.length === 0 || onTrunk(tip)) return false
-    return ['merged-at-tip', 'merged-below-tip', 'merged-above-tip'].includes((verdicts.get(tip) ?? prVerdict(repo, pr, tip)).state)
+    if (pr.merged.length + pr.stacked.length === 0 || onTrunk(tip)) return false
+    const verdict = verdicts.get(tip) ?? prVerdict(repo, pr, tip)
+    if (verdict.state === 'merged-stacked') return pr.stacked.some((own) => own.number === verdict.number)
+    return ['merged-at-tip', 'merged-below-tip', 'merged-above-tip'].includes(verdict.state)
   }
   // R75: would deleting local branch `name` and its worktrees lose no commit at all? True when every commit its reflog and theirs name is in the proof ref or
   // below the tip. A worktree made and never used is the common case. A reflog that cannot be read is no yes; an empty one is, as it names nothing.
@@ -3213,8 +3263,8 @@ function localTipNow(r, name) {
 // survey proved against the local trunk because phase 6 normally publishes it — but when that push was refused (red checks, a rejection) the work
 // would otherwise live only on a trunk the other machine cannot see. A successful phase-6 push has already moved `origin/<trunk>` (git updates the
 // tracking ref on push), so the normal flow still deletes what it merged this run. A missing ref or object makes `mergeProof` throw (R12), which
-// proves nothing. The PR lookup stands in only where the survey's own proof was M4, M5 or M6, and only an answer that proves the tip counts (an
-// open PR, `none` or a failed `gh` all keep the branch). Only an M6 deletion also asks by commit (R74).
+// proves nothing. The PR lookup stands in only where the survey's own proof was M4 to M7, and only an answer that proves the tip counts (an open PR,
+// `none` or a failed `gh` all keep the branch). Only an M6 or M7 deletion also asks by commit (R74), and only an M7 one about base branches (R78).
 function mergedOnOrigin(r, action, sha) {
   const ref = `refs/remotes/origin/${r.trunk}`
   if (!refExists(r, ref)) return false
@@ -3225,9 +3275,13 @@ function mergedOnOrigin(r, action, sha) {
     return false
   }
   if (!PR_PROOFS.has(action.proof)) return false
-  const { state } = prLookup(r, action.target, sha)
-  if (state !== 'none' || action.proof !== 'M6') return PR_PROOF[state] !== undefined
-  return otherPrVerdict(r, commitPrs(r, [sha]).get(sha) ?? [], sha).state !== 'none'
+  const list = prList(r, action.target)
+  const { state } = prVerdict(r, list, sha)
+  if (state !== 'none' || (action.proof !== 'M6' && action.proof !== 'M7')) return PR_PROOF[state] !== undefined
+  const linked = commitPrs(r, [sha]).get(sha)
+  if (action.proof === 'M6') return otherPrVerdict(r, linked?.merged ?? [], sha).state !== 'none'
+  const held = holdingTip(r, [...list.stacked, ...(linked?.stacked ?? [])], sha)
+  return stackedVerdict(r, held, basesOf(r, held)).state !== 'none'
 }
 
 // R38: a `superseded` deletion re-proves the tip it is about to delete the same way — merged on `origin/<trunk>` by M1–M3, or every changed file
