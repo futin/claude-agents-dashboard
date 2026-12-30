@@ -118,10 +118,10 @@ tap → MediaRecorder → POST /api/transcribe → ffmpeg (→ 16kHz mono wav) �
 
 ## Append, never send: the transcript is a draft, not an instruction
 
-`onText` hands the transcript to `MessagePanel`, which folds it in with
-`appendTranscript` — space-joined onto whatever is already typed, truncated to the
-textarea's cap rather than silently overflowing it. The cap is a required argument: each composer passes its own box's (`MESSAGE_TEXT_CAP` here,
-`PROMPT_CAP` in `ResumePanel` and `SpawnPanel`), so dictation never overfills a smaller box. It never touches **send**.
+`onText` hands the transcript to the component that holds the text, `ChatDrawer` or `SpawnPanel`, which folds it in with
+`appendTranscript` — space-joined onto whatever is already typed, truncated to the cap it is given rather than silently overflowing the box.
+`SpawnPanel` passes its own box's `PROMPT_CAP`. `ChatDrawer` holds one text for the reply and resume boxes and passes `MESSAGE_TEXT_CAP` for both; the
+resume box itself stops at `PROMPT_CAP`, the same 4000 today, so lowering `PROMPT_CAP` alone would let a take overfill that box. It never touches **send**.
 
 Two reasons, and either alone would be enough. First, `base.en` mangles code identifiers
 often enough that unreviewed dictated text reaching the model is a worse outcome than

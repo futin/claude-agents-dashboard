@@ -31,7 +31,7 @@ export function run(): number {
   const t = (name: string, fn: () => void) => { if (test(name, fn)) p++; else f++; };
 
   t('the stray exits refuse on a pending launch, a live take or a typed prompt', () => {
-    assert.match(SRC, /const keepOpen = pending \|\| taking \|\| prompt\.trim\(\) !== '';/);
+    assert.match(SRC, /const keepOpen = pending \|\| dictation\.live \|\| prompt\.trim\(\) !== '';/);
     assert.match(SRC, /const strayExit = useOverlayExit\(onClose, \(\) => keepOpen\);/);
     assert.match(SRC, /<div className="spawn-back" onClick=\{strayExit\}>/);
   });
