@@ -4,7 +4,8 @@
  * A transcript is mostly tool traffic: dozens of near-identical one-liners
  * ("Edit <path>", "Bash …") between the few turns that actually say what's
  * going on. Filtering is client-side and pure, so switching is instant and
- * keeps every page already loaded.
+ * keeps every page already loaded. The accepted cost is a sparse page (47 loaded
+ * messages can show 4), so the foot counts both and "load older" stays the way to more.
  */
 
 import type { ChatMessage } from '../../../shared/types';

@@ -2228,9 +2228,12 @@ export interface PinsSavedError {
 /** One unmerged local branch of a pinned repo (Git Stats, `docs/superpowers/specs/2026-10-01-git-stats-design.md` §2). */
 export interface GitBranch {
   name: string;
-  /** Commits on the branch and not on the base (`origin/<trunk>` when it exists, else the local trunk); null only when the repo has no trunk. */
+  /**
+   * Commits on the branch and not on the base (`origin/<trunk>` when it exists, else the local trunk). Null only when there is no base: the repo has no
+   * trunk, or the one it names has no ref left (a dangling `origin/HEAD` and no local trunk).
+   */
   ahead: number | null;
-  /** Commits on the base and not on the branch; null only when the repo has no trunk. */
+  /** Commits on the base and not on the branch; null when `ahead` is. */
   behind: number | null;
   lastCommitMs: number;
   /** The linked worktree this branch is checked out in; null when it is checked out nowhere or only in the main worktree. */
@@ -2293,7 +2296,8 @@ export type RepoGitStats =
        * The current branch against its configured upstream (`%(upstream)`), counted over local refs only. `upstream` is the short name (`origin/feat/x`);
        * `counts` is null when the upstream is configured but its ref does not resolve (gone, e.g. after `fetch --prune`). The whole field is null when
        * detached, on the trunk, on an unborn branch, or with no upstream configured. `ahead` = commits only on the branch, `behind` = commits only on the
-       * upstream, the same orientation as `GitBranch`.
+       * upstream, the same orientation as `GitBranch`. An upstream on another remote is only as fresh as the user's own fetch of it: the timer fetches
+       * `origin` alone.
        */
       currentVsUpstream: { upstream: string; counts: { ahead: number; behind: number } | null } | null;
       /** Newest `FETCH_HEAD` mtime across every worktree (epoch ms); null when never fetched. The client derives the age. */

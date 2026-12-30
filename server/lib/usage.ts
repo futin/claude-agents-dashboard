@@ -155,8 +155,8 @@ async function readKeychain(service: string): Promise<KeychainRead> {
 /**
  * The keychain/file payload is JSON `{ claudeAiOauth: { accessToken, expiresAt, ... } }`.
  * Distinguishes a usable token from an expired one so the header can label why
- * the bars are absent (`usageStatus`). We never refresh creds ourselves — an
- * expired token simply hides the bars until the CLI renews it on its own use.
+ * the bars are absent (`usageStatus`). We never refresh creds ourselves: an
+ * expired token hides the bars until `token-refresh.ts` has the CLI renew it.
  */
 export function tokenFromCredsBlob(blob: string, now = Date.now()): StoredToken {
   let parsed: unknown;
@@ -246,7 +246,7 @@ export function requestHeaders(token: string): Record<string, string> {
  */
 export async function fetchUsage(token: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<UsageLimits | null> {
   const url = new URL(USAGE_PATH, baseUrl());
-  // Base URL may be http (e.g. a local proxy/gateway via ANTHROPIC_BASE_URL).
+  // The base URL may be http: the tests' local server, through CLAUDE_USAGE_BASE_URL.
   const client = url.protocol === 'http:' ? http : https;
   const req = client.request(url, { method: 'GET', headers: requestHeaders(token) });
   req.end();
