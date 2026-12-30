@@ -22,10 +22,8 @@ import type { StatTile } from './usageProfile';
  * them — the `thin` hint and {@link ledgerReading}'s `of 7 baseline days` among them.
  *
  * Deliberately **not** imported from `server/lib/usage-rate.ts`'s
- * `BASELINE_FLOORS`, which is where the number is actually decided: the only
- * thing crossing the FE/BE boundary in this repo is the typed JSON in
- * `shared/types.ts`, and a client module importing server code would be a
- * runtime coupling for one integer. If the server ever moves off 7, this
+ * `BASELINE_FLOORS`, which is where the number is actually decided: that
+ * module lives in `server/`, which the client may not import. If the server ever moves off 7, this
  * constant is the one place the card has to follow, and
  * `test/guards/client-server-caps.test.ts` goes red until it does.
  */
@@ -34,8 +32,8 @@ export const CURRENT_DAY_FLOOR = 2;
 
 /**
  * The three other constants the day strip mirrors from the server, under the
- * same rule as the two above — one integer each is not worth a runtime import
- * across the boundary, and each names the server constant it has to follow.
+ * same rule as the two above — the originals live in `server/`, which the client
+ * may not import, and each names the server constant it has to follow.
  *
  * `DRIFT_BAND_PCT` is `DRIFT_PCT`: the cells step at the band the verdict is
  * called on, so a cell outside it means "this day alone would have been called

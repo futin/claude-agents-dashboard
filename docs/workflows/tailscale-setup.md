@@ -71,7 +71,8 @@ every other project's) stops it. A plain-HTTP registration needs `pnpm tailnet:l
 
 **`--http` is the escape hatch**, and it mirrors the number: the tailnet listener and the
 loopback target carry the same port. Reach for it when HTTPS cannot serve — a tailnet that
-never enabled certificates, or another project on this node already holding 443. It is not
+never enabled certificates. When another project on this node already holds 443, [HTTPS on another port](#https-ports-are-per-node-not-per-account) comes
+first, because it keeps dictation working. `--http` is not
 a weaker perimeter (the hop is WireGuard-encrypted end to end, and the HTTP exists only
 between tailscaled and a loopback socket) but it *is* not a secure context, so dictation
 renders disabled on it. The script says so after registering.
@@ -136,13 +137,21 @@ variable over. Two things differ deliberately: that repo has its own `.env` read
 its port is read by docker compose, where this one reuses `loadConfig`; and it serves plain
 HTTP only, because it has no dictation to keep in a secure context.
 
-### HTTPS slots are per node, not per account
+### HTTPS ports are per node, not per account
 
 Each *node* gets its own MagicDNS name and its own certificate — `<host>.<tailnet>.ts.net`.
-The limit worth knowing is per node: `tailscale serve --https` accepts only **443, 8443 and
-10000**, and paths can subdivide one of them (`--set-path=/x`). So this machine has three
-HTTPS slots in total, shared across every project on it. `tailscale serve status` lists
-what is registered.
+Its ports are shared across every project on it, and paths can subdivide one of them (`--set-path=/x`). `tailscale serve status` lists what is registered.
+
+`tailscale serve --https` takes any port; the script uses 443 because it is the one that needs no number in the URL. When another project holds 443, serve
+the dashboard over HTTPS on another port by hand:
+
+```bash
+tailscale serve --bg --https=<another port> http://127.0.0.1:<WEB_PORT>
+```
+
+The URL then ends in `:<another port>`, and it is still a secure context, so dictation works. You own that registration: `pnpm tailnet down` does not remove it
+(`tailscale serve --https=<another port> off` does), and it does not follow a change of `WEB_PORT`. Plain `--http` is the second choice, because dictation
+does not work on it.
 
 ## Phone usage
 

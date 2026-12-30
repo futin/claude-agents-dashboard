@@ -1,8 +1,9 @@
 # Push notifications — setup
 
 Wires [push notifications](../subsystems/push-notify.md) to your phone through
-[ntfy](https://ntfy.sh). Six steps, ~5 minutes. Needs a phone and, for the *task finished*
-event only, `curl` and `jq` on the machine running Claude Code.
+[ntfy](https://ntfy.sh). Six steps, ~5 minutes. Needs a phone and, for every event a hook
+sends (question, plan, permission, task finished, turn failed), `curl` and `jq` on the machine running Claude Code: without `jq` each of those hooks exits
+silently. The routine, backlog tick and usage pushes come from the server and need neither.
 
 This is the only channel that reaches you with the dashboard closed. Why it is ntfy rather
 than a browser notification, and what the policy switches do, is in
