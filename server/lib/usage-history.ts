@@ -562,14 +562,15 @@ export function readRecentSamples(dir?: string, maxBytes: number = TAIL_BYTES): 
 }
 
 /**
- * Every parseable sample with `t >= sinceMs`, oldest first — the history view's read.
+ * Every parseable sample with `t >= sinceMs`, oldest first — the history view's read — and `olderT`, the time of the newest reading before `sinceMs`,
+ * absent when the read met none. An absent file is an empty log; a read that failed throws, because it says nothing about what was recorded (#1014).
  *
  * Reads **backwards** from the end in {@link TAIL_BYTES} chunks, each byte read and parsed once, the way `readLedgerSince` reads the ledger: a 90-day
  * view is about 1.6 MB at this machine's density (18 KB/day, measured 2026-10-01), and the read stops after the first chunk holding a sample older than
  * `sinceMs`, at the top of the file, or at `maxBytes` — where, as in {@link readRecentSamples}, the window's partial first line is dropped. The doubling
  * tail read this replaced re-read every byte at each step, about twice the bytes it kept (#540).
  */
-export function readSamplesSince(sinceMs: number, dir?: string, maxBytes: number = MAX_HISTORY_BYTES): UsageSample[] {
+export function readSamplesSince(sinceMs: number, dir?: string, maxBytes: number = MAX_HISTORY_BYTES): { samples: UsageSample[]; olderT?: number } {
   let fd: number | undefined;
   try {
     fd = fs.openSync(historyPath(dir), 'r');
@@ -579,8 +580,8 @@ export function readSamplesSince(sinceMs: number, dir?: string, maxBytes: number
     let end = size;
     // Carried as bytes, never as a string, so a multi-byte character split across the chunk boundary survives.
     let carry: Buffer<ArrayBufferLike> = Buffer.alloc(0);
-    let done = false;
-    while (end > floor && !done) {
+    let olderT: number | undefined;
+    while (end > floor && olderT === undefined) {
       const start = Math.max(floor, end - TAIL_BYTES);
       const buf = Buffer.alloc(end - start);
       fs.readSync(fd, buf, 0, buf.length, start);
@@ -599,14 +600,15 @@ export function readSamplesSince(sinceMs: number, dir?: string, maxBytes: number
         if (line.trim() === '') continue;
         const sample = parseSample(line);
         if (!sample) continue;
-        if (sample.t < sinceMs) done = true;
+        if (sample.t < sinceMs) olderT = Math.max(olderT ?? sample.t, sample.t);
         else newestFirst.push(sample);
       }
       end = start;
     }
-    return newestFirst.reverse();
-  } catch {
-    return []; // absent / unreadable — no history is not an error
+    return { samples: newestFirst.reverse(), olderT };
+  } catch (e) {
+    if (readFault(e) === 'failed') throw e;
+    return { samples: [] }; // no log — no history is not an error
   } finally {
     if (fd !== undefined) {
       try { fs.closeSync(fd); } catch { /* ignore */ }

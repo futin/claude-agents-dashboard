@@ -27,7 +27,7 @@ const NOW = Date.parse('2026-10-01T12:00:00.000Z');
 
 interface Reply { status: number; raw: string; body: UsageHistoryResponse }
 
-/** `failFirst`: the first `writeHead` throws. The readers catch their own errors, so a failing write is what reaches the route's own `catch`. */
+/** `failFirst`: the first `writeHead` throws. It reaches the route's own `catch` with a log that reads fine. */
 function call(query: string, dir: string, failFirst = false, showUsage = true): Reply {
   let status = 0;
   let raw = '';
@@ -42,6 +42,12 @@ function call(query: string, dir: string, failFirst = false, showUsage = true): 
   } as unknown as ServerResponse;
   serveUsageHistory({ showUsage } as Config, res, new URLSearchParams(query), dir, NOW);
   return { status, raw, body: JSON.parse(raw) as UsageHistoryResponse };
+}
+
+/** A log whose readings are 11 and 10 days old, then one at each of `more`. */
+function writeOldLog(dir: string, ...more: number[]): void {
+  const line = (t: number): string => JSON.stringify({ t, utilization: 30, resetsAt: new Date(t + 3_600_000).toISOString() });
+  fs.writeFileSync(path.join(dir, HISTORY_FILE), [NOW - 11 * DAY, NOW - 10 * DAY, ...more].map(line).join('\n') + '\n', 'utf8');
 }
 
 /** A log of one 5-hour window with a weekly reading, an hour of one-minute samples ending at NOW. */
@@ -71,6 +77,8 @@ export function run(): number {
   const empty = fs.mkdtempSync(path.join(tmp, 'empty-'));
   const logged = fs.mkdtempSync(path.join(tmp, 'logged-'));
   writeLog(logged);
+  const old = fs.mkdtempSync(path.join(tmp, 'old-'));
+  writeOldLog(old);
 
   try {
     if (test('days: digits only, clamped to [1, 365], anything else is 7', () => {
@@ -96,6 +104,40 @@ export function run(): number {
       assert.deepStrictEqual(reply.body.weekly, []);
       assert.deepStrictEqual(reply.body.gaps, [{ fromT: reply.body.sinceT, toT: reply.body.nowT }]);
       assert.ok(!('error' in reply.body));
+    })) p++; else f++;
+
+    if (test('lastT present: the range is empty and the log holds an older reading — the newest one', () => {
+      const { body } = call('days=7', old);
+      assert.deepStrictEqual([body.fiveHour, body.weekly], [[], []]);
+      assert.strictEqual(body.lastT, NOW - 10 * DAY);
+    })) p++; else f++;
+
+    if (test('lastT absent: the range holds a reading, there is no log, or the body is the error one', () => {
+      assert.ok(!('lastT' in call('days=30', old).body), 'the readings themselves say it');
+      assert.ok(!('lastT' in call('days=7', empty).body), 'nothing was ever recorded');
+      assert.ok(!('lastT' in call('days=7', old, true).body), 'a failed read knows nothing');
+    })) p++; else f++;
+
+    if (test('lastT with a last line stamped in the future (clock set back): still the newest reading before the range', () => {
+      const ahead = fs.mkdtempSync(path.join(tmp, 'ahead-'));
+      writeOldLog(ahead, NOW + DAY);
+      const { body } = call('days=7', ahead);
+      assert.deepStrictEqual([body.fiveHour, body.weekly, body.lastT], [[], [], NOW - 10 * DAY]);
+    })) p++; else f++;
+
+    if (test('a log that cannot be read: the error body, never an empty history that reads as nothing recorded', () => {
+      setSettings({ recordUsageHistory: false });
+      const real = fs.openSync;
+      (fs as { openSync: unknown }).openSync = (...args: Parameters<typeof fs.openSync>) => {
+        if (String(args[0]) === path.join(old, HISTORY_FILE)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+        return real(...args);
+      };
+      try {
+        const { status, body } = call('days=7', old);
+        assert.deepStrictEqual([status, body.error, body.fiveHour, body.weekly, 'lastT' in body], [200, true, [], [], false]);
+      } finally {
+        (fs as { openSync: unknown }).openSync = real;
+      }
     })) p++; else f++;
 
     if (test('recording switched off: the history is still served, recording false', () => {

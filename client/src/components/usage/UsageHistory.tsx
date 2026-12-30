@@ -191,6 +191,11 @@ export function UsageHistory({ account }: { account?: AccountInfo }) {
           the next sample.
         </div>
       )}
+      {notice?.kind === 'before' && (
+        <p className="note">
+          Recording is off — the history ends at {fmtWhen(notice.t)}.{notice.longer && ' Choose a longer range to see it.'}
+        </p>
+      )}
       {notice?.kind === 'ends' && <p className="note">Recording is off — the history ends at {fmtWhen(notice.t)}.</p>}
       {notice?.kind === 'off' && <p className="note">Recording is off.</p>}
 

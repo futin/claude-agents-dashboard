@@ -855,7 +855,7 @@ export function run(): number {
     const [ra, rb] = [createRecorder(a), createRecorder(b)];
     for (const [i, u] of [10, 12].entries()) ra.recordTick({ t: MON_09 + i * MIN, utilization: u, resetsAt: null });
     rb.recordTick({ t: MON_09, utilization: 50, resetsAt: null });
-    assert.deepStrictEqual([a, b].map((d) => readSamplesSince(0, d).map((x) => x.utilization)), [[10, 12], [50]]);
+    assert.deepStrictEqual([a, b].map((d) => readSamplesSince(0, d).samples.map((x) => x.utilization)), [[10, 12], [50]]);
     assert.deepStrictEqual([ra, rb].map((r) => r.observedActiveMs(MON_09, MON_09 + MIN)), [60_000, null]);
     assert.ok(fs.existsSync(path.join(a, PROFILE_FILE)) && fs.existsSync(path.join(b, PROFILE_FILE)));
   })) p++; else f++;
@@ -867,11 +867,11 @@ export function run(): number {
     for (let i = 0; i < 2000; i++) lines.push(JSON.stringify({ t: i * MIN, utilization: 1, resetsAt: R1, pad }));
     fs.writeFileSync(path.join(dir, HISTORY_FILE), lines.join('\n') + '\n', 'utf8');
     assert.ok(fs.statSync(path.join(dir, HISTORY_FILE)).size > 262_144, 'the fixture must exceed one tail read');
-    const all = readSamplesSince(0, dir);
+    const all = readSamplesSince(0, dir).samples;
     assert.strictEqual(all.length, 2000);
     assert.strictEqual(all[0].t, 0);
-    assert.strictEqual(readSamplesSince(1_990 * MIN, dir).length, 10);
-    assert.deepStrictEqual(readSamplesSince(0, fs.mkdtempSync(path.join(tmp, 'since-empty-'))), []);
+    assert.strictEqual(readSamplesSince(1_990 * MIN, dir).samples.length, 10);
+    assert.deepStrictEqual(readSamplesSince(0, fs.mkdtempSync(path.join(tmp, 'since-empty-'))).samples, []);
   })) p++; else f++;
 
   // ~1 MB, sorted by t: four chunks of TAIL_BYTES and a bit, so the backward read crosses several chunk boundaries (#540).
@@ -898,7 +898,7 @@ export function run(): number {
     const whole = readRecentSamples(sinceDir, sinceSize);
     assert.strictEqual(whole.length, 7000);
     for (const sinceMs of [0, 1, straddle * MIN, (straddle + 1) * MIN, 6999 * MIN, 7000 * MIN]) {
-      assert.deepStrictEqual(readSamplesSince(sinceMs, sinceDir), whole.filter((x) => x.t >= sinceMs), `sinceMs ${sinceMs / MIN} min`);
+      assert.deepStrictEqual(readSamplesSince(sinceMs, sinceDir).samples, whole.filter((x) => x.t >= sinceMs), `sinceMs ${sinceMs / MIN} min`);
     }
   })) p++; else f++;
 
@@ -911,7 +911,7 @@ export function run(): number {
       return n;
     };
     try {
-      assert.strictEqual(readSamplesSince(0, sinceDir).length, 7000);
+      assert.strictEqual(readSamplesSince(0, sinceDir).samples.length, 7000);
     } finally {
       (fs as { readSync: unknown }).readSync = real;
     }
@@ -920,7 +920,7 @@ export function run(): number {
 
   if (test('readSamplesSince: the byte cap drops the partial first line, as readRecentSamples does (#540)', () => {
     const cap = 300 * 1024;
-    const capped = readSamplesSince(0, sinceDir, cap);
+    const capped = readSamplesSince(0, sinceDir, cap).samples;
     assert.deepStrictEqual(capped, readRecentSamples(sinceDir, cap));
     assert.ok(capped.length > 0 && capped[0].t > 0);
   })) p++; else f++;
@@ -935,7 +935,7 @@ export function run(): number {
     lines[cut + 40] = '{"t": "not a number"}';
     lines[200] = '   ';
     fs.writeFileSync(path.join(dir, HISTORY_FILE), lines.join('\n') + '\n', 'utf8');
-    const got = readSamplesSince(0, dir);
+    const got = readSamplesSince(0, dir).samples;
     assert.strictEqual(got.length, 7000 - 4);
     assert.deepStrictEqual(got, readRecentSamples(dir, size));
     assert.ok(got.some((x) => x.t === (cut - 1) * MIN) && got.some((x) => x.t === (cut + 1) * MIN), 'the neighbours survive');
@@ -943,9 +943,34 @@ export function run(): number {
 
   if (test('readSamplesSince: a missing or empty file returns [] (#540)', () => {
     const dir = fs.mkdtempSync(path.join(tmp, 'since-none-'));
-    assert.deepStrictEqual(readSamplesSince(0, dir), []);
+    assert.deepStrictEqual(readSamplesSince(0, dir).samples, []);
     fs.writeFileSync(path.join(dir, HISTORY_FILE), '', 'utf8');
-    assert.deepStrictEqual(readSamplesSince(0, dir), []);
+    assert.deepStrictEqual(readSamplesSince(0, dir).samples, []);
+  })) p++; else f++;
+
+  if (test('readSamplesSince: olderT is the newest reading before the range, and absent when there is none (#1014)', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'since-older-'));
+    const write = (...ts: number[]): void =>
+      fs.writeFileSync(path.join(dir, HISTORY_FILE), ts.map((t) => JSON.stringify({ t, utilization: 1, resetsAt: R1 }) + '\n').join(''), 'utf8');
+    write(1 * MIN, 2 * MIN, 9 * MIN);
+    assert.strictEqual(readSamplesSince(5 * MIN, dir).olderT, 2 * MIN);
+    assert.strictEqual(readSamplesSince(2 * MIN, dir).olderT, 1 * MIN, 'the start of the range belongs to the range');
+    assert.strictEqual(readSamplesSince(1 * MIN, dir).olderT, undefined);
+    write(3 * MIN, 1 * MIN);
+    assert.strictEqual(readSamplesSince(5 * MIN, dir).olderT, 3 * MIN, 'the newest by time, not the last line');
+    assert.strictEqual(readSamplesSince(0, fs.mkdtempSync(path.join(tmp, 'since-older-none-'))).olderT, undefined);
+  })) p++; else f++;
+
+  if (test('readSamplesSince: a log that is there and cannot be read throws, it is not an empty log (#1014)', () => {
+    for (const [name, code] of [['openSync', 'EACCES'], ['readSync', 'EIO']] as const) {
+      const real = fs[name];
+      (fs as unknown as Record<string, unknown>)[name] = () => { throw Object.assign(new Error(code), { code }); };
+      try {
+        assert.throws(() => readSamplesSince(0, sinceDir), { code });
+      } finally {
+        (fs as unknown as Record<string, unknown>)[name] = real;
+      }
+    }
   })) p++; else f++;
 
   if (test('DASHBOARD_STATE_DIR set: history and profile go there when no dir is passed (#407)', () => {

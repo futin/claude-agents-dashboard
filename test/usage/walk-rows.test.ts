@@ -134,6 +134,15 @@ export function run(): number {
     assert.strictEqual(t.rows[0].crossesAt, 'Wed 16:00', 'stamped on the day that ran out');
   })) p++; else f++;
 
+  if (test('a week already spent has no crossing hour: every hour of it is unpayable', () => {
+    const w = walkOf(new Array(30).fill(true), { startMs: NOON, gain: 1, from: 100 });
+    const t = walkRows(w, { resetsAt: new Date(NOON + 30 * H).toISOString(), startHead: 0 });
+    assert.deepStrictEqual(t.rows.map(r => r.crossesAt), [null, null]);
+    assert.strictEqual(t.totals.crossed, true);
+    assert.strictEqual(t.totals.hours, 30);
+    assert.strictEqual(t.totals.unpayableHours, 30);
+  })) p++; else f++;
+
   if (test('a row ends on the headroom of its last slice, which the next row starts from', () => {
     const w = walkOf(new Array(30).fill(true), { startMs: NOON, gain: 1, from: 61 });
     const t = walkRows(w, { resetsAt: new Date(NOON + 30 * H).toISOString(), startHead: 39 });

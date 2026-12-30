@@ -621,6 +621,8 @@ export interface UsageHistoryResponse extends UsageRecording {
   fiveHour: UsageHistoryWindow[];
   weekly: UsageHistoryWindow[];
   gaps: UsageHistoryGap[];
+  /** Time of the newest reading before the range. Present only when the range holds no reading and the log holds an older one, so the view can say when the history ends. */
+  lastT?: number;
   /** Present only when the read failed; the series are then empty and one gap covers the range. */
   error?: true;
 }
