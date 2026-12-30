@@ -2001,15 +2001,30 @@ function processAges(repo) {
     }, null)
 }
 
-// The program's name and never its arguments, which may hold a secret, so neither system is asked for the name a process gives itself. macOS's `ps -o comm` is
-// argv[0], which a process may rewrite into the whole command line: `ucomm` is the executable's. On Linux `/proc/<pid>/comm` follows such a rewrite too, and
-// reads `MainThread` for a recent Node, so the name is that of the file the process runs. A name is one line of a report, so control characters go.
+// The program's name and never its arguments, which may hold a secret, so neither system is asked to print the name a process gives itself. macOS's `ps -o comm`
+// is argv[0], which a process may rewrite into the whole command line: `ucomm` is the executable's. On Linux `/proc/<pid>/comm` follows such a rewrite too, and
+// reads `MainThread` for a recent Node, so the name is that of the file the process runs. An installer may name that file by its release alone, which is no name:
+// Claude Code's `claude` links to `claude/versions/<n>`. A name is one line of a report, so control characters go.
+const VERSION_ONLY = /^v?\d+(\.\d+)+(-[\w.]+)?$/
+
+// Linux's path of the file a process runs, '' when it cannot be read.
+const exePath = (pid) => readOr(() => fs.readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, ''), '')
+
 function processName(repo, pid) {
-  const raw =
-    process.platform === 'linux'
-      ? readOr(() => path.basename(fs.readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, '')), '')
-      : toolOutput(repo, 'ps', ['-o', 'ucomm=', '-p', String(pid)])
-  return raw.replace(/[\x00-\x1f\x7f]+/g, ' ').trim() || null
+  const raw = process.platform === 'linux' ? path.basename(exePath(pid)) : toolOutput(repo, 'ps', ['-o', 'ucomm=', '-p', String(pid)])
+  const name = raw.replace(/[\x00-\x1f\x7f]+/g, ' ').trim()
+  if (!VERSION_ONLY.test(name)) return name || null
+  return isClaude(repo, pid, name) ? 'claude' : null
+}
+
+// Whether the version-named process is Claude Code: by where its file lies, else by the name it was started under, which is compared and never printed.
+function isClaude(repo, pid, version) {
+  const linux = process.platform === 'linux'
+  // `lsof` lists the executable among the `txt` files, an `n` line each.
+  const files = linux ? [exePath(pid)] : toolOutput(repo, 'lsof', ['-a', '-p', String(pid), '-d', 'txt', '-Fn']).split('\n')
+  if (files.some((file) => file.endsWith(`/claude/versions/${version}`))) return true
+  const given = linux ? readOr(() => fs.readFileSync(`/proc/${pid}/comm`, 'utf8'), '') : toolOutput(repo, 'ps', ['-o', 'comm=', '-p', String(pid)])
+  return path.basename(given.trim()) === 'claude'
 }
 
 // The lowest TCP port the process listens on, or null. `lsof` needs `-P`: without it a port with a service name prints as that name.

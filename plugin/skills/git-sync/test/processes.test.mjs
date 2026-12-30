@@ -186,3 +186,44 @@ test('P12 a process that renamed itself is named by its program alone', async (t
   assert.ok(survey.json.branches[0].reason.endsWith(`: node (pid ${child.pid}, under a minute)`), survey.json.branches[0].reason)
   assert.ok(!survey.stdout.includes('s3cret'), survey.stdout)
 })
+
+// A program installed as `claude/versions/<n>`, behind a `claude` link, runs a file named by its version. A copy of node stands in for it.
+function release(w, ...parts) {
+  const file = path.join(w.root, ...parts)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.copyFileSync(process.execPath, file, fs.constants.COPYFILE_FICLONE)
+  return file
+}
+const idle = (t, dir, file, opts) => started(t, dir, file, ['-e', 'setTimeout(() => {}, 120000)'], opts)
+
+function names(w) {
+  const survey = w.cli(w.a, SURVEY)
+  assert.equal(survey.status, 0, survey.stdout + survey.stderr)
+  return { stdout: survey.stdout, byPid: new Map(survey.json.worktrees[0].processes.map((p) => [p.pid, p.name])) }
+}
+
+test('P13 a file under claude/versions is named claude, through its link or run directly', async (t) => {
+  const { w, wt } = tree(t)
+  const file = release(w, 'share', 'claude', 'versions', '2.1.0')
+  const link = path.join(w.root, 'linked', 'claude')
+  fs.mkdirSync(path.dirname(link))
+  fs.symlinkSync(file, link)
+  const linked = await idle(t, wt, link)
+  const direct = await idle(t, wt, file)
+  const { byPid } = names(w)
+  assert.deepEqual([byPid.get(linked.pid), byPid.get(direct.pid)], ['claude', 'claude'])
+})
+
+test('P14 a version alone is no name: claude when the process calls itself claude, else no name, and argv never', async (t) => {
+  const { w, wt } = tree(t)
+  const file = release(w, 'other', '3.2.1')
+  // A title is argv on macOS and `/proc/<pid>/comm` on Linux.
+  const titled = "process.title = 'claude'; console.log('titled'); setTimeout(() => {}, 120000)"
+  const asClaude = await started(t, wt, file, ['-e', titled], { stdio: ['ignore', 'pipe', 'ignore'] })
+  await once(asClaude.stdout, 'data')
+  const other = await idle(t, wt, file, { argv0: 'tool --token=secret-token-abc' })
+  const { byPid, stdout } = names(w)
+  assert.deepEqual([byPid.get(asClaude.pid), byPid.get(other.pid)], ['claude', null])
+  assert.ok(stdout.includes(`process (pid ${other.pid}, under a minute)`), stdout)
+  assert.ok(!stdout.includes('secret-token-abc'), stdout)
+})
