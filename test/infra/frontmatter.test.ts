@@ -1,10 +1,18 @@
 import assert from 'node:assert';
 
-import { frontmatterFence, frontmatterKeyIndex, parseFrontmatter, writeFrontmatterLine } from '../../shared/frontmatter.js';
+import { frontmatterFence, frontmatterKeyIndex, parseFrontmatter, unquote, writeFrontmatterLine } from '../../shared/frontmatter.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+/** Reads `description: <value>` with a key after it, and proves that the key was still read: a value must end where the next key starts. */
+function description(value: string, nl = '\n'): string | undefined {
+  const { data, body } = parseFrontmatter(['---', `description:${value && value[0] !== '\n' ? ' ' : ''}${value}`, 'model: opus', '---', 'body'].join('\n').replace(/\n/g, nl));
+  assert.strictEqual(data.model, 'opus');
+  assert.strictEqual(body, 'body');
+  return data.description;
 }
 
 export function run(): number {
@@ -76,6 +84,84 @@ export function run(): number {
   if (test('BOM before fence tolerated', () => {
     const r = parseFrontmatter('﻿---\nname: bom\n---\nbody');
     assert.strictEqual(r.data.name, 'bom');
+  })) p++; else f++;
+
+  if (test('continued plain value: indented lines are joined by one space, blank ones dropped', () => {
+    assert.strictEqual(description('Use when the user\n  asks for X'), 'Use when the user asks for X');
+    assert.strictEqual(description('one\n\n    two  \n\tthree'), 'one two three');
+    assert.strictEqual(description('fix #12\n  and #13 # not a comment'), 'fix #12 and #13 # not a comment');
+    assert.strictEqual(description('[Read,\n  Bash]'), '[Read, Bash]');
+  })) p++; else f++;
+
+  if (test('continued value: one that starts on the line after its key is read like one beside it', () => {
+    assert.strictEqual(description('\n  Long text on\n  the next line'), 'Long text on the next line');
+    assert.strictEqual(description('\n\n  "say \\"hi\\"\n  twice"'), 'say "hi" twice');
+    assert.strictEqual(description('\n  >-\n  a\n  b'), 'a b');
+    assert.strictEqual(description('\n  # a note\n  Long text'), 'Long text');
+  })) p++; else f++;
+
+  if (test('an empty value over a nested map, a list or nothing leaves the key absent', () => {
+    for (const below of ['\n  PreToolUse:', '\n  type: user', '\n  - Read', '\n  -\n    a: b', '\n  # a note\n  type: user', '\n  # only a note', '\n', '']) {
+      assert.strictEqual(description(below), undefined, JSON.stringify(below));
+    }
+  })) p++; else f++;
+
+  if (test('continued quoted value: read up to its closing quote on a later line', () => {
+    assert.strictEqual(description('"first\n  second"'), 'first second');
+    assert.strictEqual(description("'first\n\n  it''s second'"), "first it's second");
+    assert.strictEqual(description('"a \\" b\n  c"'), 'a " b c');
+    assert.strictEqual(description('"first\n  second"', '\r\n'), 'first second');
+  })) p++; else f++;
+
+  if (test('continued value: the last thing before the closing fence', () => {
+    assert.strictEqual(parseFrontmatter('---\ndescription: one\n  two\n---\nbody').data.description, 'one two');
+    assert.strictEqual(parseFrontmatter('---\ndescription: "one\n  two"\n---\nbody').data.description, 'one two');
+    assert.strictEqual(parseFrontmatter('---\ndescription: one\n  two\n---\nbody').body, 'body');
+  })) p++; else f++;
+
+  if (test('quoted escapes: double quotes decode the known pairs and keep any other as written', () => {
+    assert.strictEqual(description('"say \\"hi\\""'), 'say "hi"');
+    assert.strictEqual(description('"a \\" b"'), 'a " b');
+    assert.strictEqual(description('"a\\\\b"'), 'a\\b');
+    assert.strictEqual(description('"ends in \\\\"'), 'ends in \\');
+    assert.strictEqual(description('"a\\nb"'), 'a\nb');
+    assert.strictEqual(description('"a\\tb\\rc\\/d"'), 'a\tb\rc/d');
+    assert.strictEqual(description('"\\u00e9 \\xe9"'), 'é é');
+    assert.strictEqual(description('"\\\\u00e9"'), '\\u00e9');
+    assert.strictEqual(description('"C:\\dir \\xZZ \\u12"'), 'C:\\dir \\xZZ \\u12');
+  })) p++; else f++;
+
+  if (test("quoted escapes: single quotes decode only ''", () => {
+    assert.strictEqual(description("'it''s'"), "it's");
+    assert.strictEqual(description("'a\\nb \\\\'"), 'a\\nb \\\\');
+  })) p++; else f++;
+
+  if (test('quoted value: a comment after the closing quote is dropped', () => {
+    assert.strictEqual(description('"a # b" # c'), 'a # b');
+    assert.strictEqual(description("'a'  # it's \"c\""), 'a');
+  })) p++; else f++;
+
+  if (test('quoted value that is not valid: no closing quote, or text after it, reads as a plain one', () => {
+    assert.strictEqual(description('"x" and "y"'), 'x" and "y');
+    assert.strictEqual(description('"x" and "y"\n  and z'), 'x" and "y and z');
+    assert.strictEqual(description('"x"#y'), '"x"#y');
+    assert.strictEqual(description('"never closed'), '"never closed');
+    assert.strictEqual(description('"never closed\n  either'), '"never closed either');
+    assert.strictEqual(description('"'), '"');
+  })) p++; else f++;
+
+  if (test('block headers: an indent digit, a chomping sign and a comment, in either order', () => {
+    for (const header of ['>', '>+', '>-', '>2', '>2-', '>-2', '> # note', '>+  # note']) assert.strictEqual(description(`${header}\n  a\n  b`), 'a b', header);
+    for (const header of ['|', '|+', '|-', '|2', '|2+', '|+2', '| # note']) assert.strictEqual(description(`${header}\n  a\n  b`), 'a\nb', header);
+  })) p++; else f++;
+
+  if (test('block headers: a value that only starts like one is a plain value', () => {
+    for (const value of ['>0', '>22', '>+-', '> 5 items', '>#x', '||']) assert.strictEqual(description(value), value);
+  })) p++; else f++;
+
+  if (test('unquote: strips the outer quotes and decodes nothing, as the routine files need', () => {
+    assert.strictEqual(unquote('"a\\"b"'), 'a\\"b');
+    assert.strictEqual(unquote("'it''s'"), "it''s");
   })) p++; else f++;
 
   if (test('writeFrontmatterLine: replaces the value, keeping spacing and the trailing comment', () => {

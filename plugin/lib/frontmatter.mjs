@@ -1,18 +1,58 @@
 /**
  * frontmatter.ts — tolerant YAML-frontmatter subset parser (zero deps).
  *
- * Handles exactly what SKILL.md / agent .md files use in practice: top-level
- * `key: value` pairs, quoted values, and folded (`>`, `>-`) / literal (`|`,
- * `|-`) block scalars. Nested structures are skipped silently. Fails open:
- * anything malformed yields `{ data: {}, body: <whole text> }` — never throws.
+ * Handles what SKILL.md / agent .md files use in practice: top-level `key: value` pairs; plain and quoted values, each of which may go on over
+ * indented lines or start on the line after its key; the escapes inside quotes; and folded (`>`) / literal (`|`) block scalars with any indent digit
+ * or chomping sign. Nested maps and lists are skipped silently. Fails open: a missing or unclosed fence yields `{ data: {}, body: <whole text> }`, and
+ * a quoted value that is not valid is read as a plain one — never throws.
  */
 const KEY_RE = /^([A-Za-z0-9_-]+):\s*(.*)$/;
-/** Strip one pair of matching single/double quotes: the one body, which `routine-file.ts` re-exports. */
+/** A block scalar's header: `>` or `|`, an indent digit and a chomping sign in either order, then an optional comment. */
+const BLOCK_RE = /^[>|](?:[1-9][+-]?|[+-][1-9]?)?(?:\s+#.*)?$/;
+/** The first line of a nested list or map, as opposed to a value that starts on the line after its key. */
+const NESTED_RE = /^(?:-|[A-Za-z0-9_-]+:)(?:\s|$)/;
+/**
+ * Strip one pair of matching single/double quotes: the one body, which `routine-file.ts` re-exports. It decodes no escapes: the routine form writes its
+ * values raw between quotes, so a decode here would change a job's `cwd` on the next save. `parseFrontmatter` decodes with `quotedValue`.
+ */
 export function unquote(v) {
     if (v.length >= 2 && ((v[0] === '"' && v[v.length - 1] === '"') || (v[0] === "'" && v[v.length - 1] === "'"))) {
         return v.slice(1, -1);
     }
     return v;
+}
+/** Index of the quote that closes the one `s` starts with, or -1: `\"` does not close double quotes, `''` does not close single ones. */
+function closingQuote(s) {
+    const q = s[0];
+    for (let i = 1; i < s.length; i++) {
+        if (q === '"' && s[i] === '\\')
+            i++;
+        else if (s[i] === q) {
+            if (q === '"' || s[i + 1] !== q)
+                return i;
+            i++;
+        }
+    }
+    return -1;
+}
+const ESCAPES = { '"': '"', '\\': '\\', '/': '/', n: '\n', t: '\t', r: '\r' };
+/** The decoded text of a quoted value, or null when `s` is not one: no opening or closing quote, or more than a comment after the closing one. */
+function quotedValue(s) {
+    if (s[0] !== '"' && s[0] !== "'")
+        return null;
+    const close = closingQuote(s);
+    if (close === -1 || !/^(?:\s+#|\s*$)/.test(s.slice(close + 1)))
+        return null;
+    const inner = s.slice(1, close);
+    if (s[0] === "'")
+        return inner.replace(/''/g, "'");
+    return inner.replace(/\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|([^]))/g, (pair, x, u, c) => c === undefined ? String.fromCharCode(parseInt((x ?? u), 16)) : ESCAPES[c] ?? pair);
+}
+/** The value that starts with `first` and goes on over `rest`, its indented lines, trimmed and with the blank ones dropped. */
+function readScalar(first, rest) {
+    if (BLOCK_RE.test(first))
+        return rest.join(first[0] === '>' ? ' ' : '\n');
+    return quotedValue([first, ...rest].join(' ')) ?? [unquote(first), ...rest].join(' ');
 }
 export function parseFrontmatter(text) {
     const src = String(text ?? '').replace(/^﻿/, '');
@@ -33,35 +73,27 @@ export function parseFrontmatter(text) {
         }
         const key = m[1];
         const raw = m[2].trim();
-        if (raw === '>' || raw === '>-' || raw === '|' || raw === '|-') {
-            // Block scalar: consume following indented (or blank) lines.
-            const parts = [];
-            let j = i + 1;
-            while (j < end && (lines[j].trim() === '' || /^\s/.test(lines[j]))) {
-                parts.push(lines[j].trim());
-                j++;
-            }
-            data[key] = parts.filter(Boolean).join(raw.startsWith('>') ? ' ' : '\n').trim();
-            i = j;
+        const below = [];
+        for (i++; i < end && (lines[i].trim() === '' || /^\s/.test(lines[i])); i++) {
+            if (lines[i].trim() !== '')
+                below.push(lines[i].trim());
         }
-        else if (raw === '') {
-            // Nested map/list follows — skip its indented block.
-            let j = i + 1;
-            while (j < end && (lines[j].trim() === '' || /^\s/.test(lines[j])))
-                j++;
-            i = j;
+        if (raw !== '') {
+            data[key] = readScalar(raw, below);
+            continue;
         }
-        else {
-            data[key] = unquote(raw);
-            i++;
-        }
+        // Nothing beside the key: the lines below are its value unless they open a nested map or list. A comment above them is neither.
+        while (below[0]?.startsWith('#'))
+            below.shift();
+        if (below.length > 0 && !NESTED_RE.test(below[0]))
+            data[key] = readScalar(below[0], below.slice(1));
     }
     return { data, body: lines.slice(end + 1).join('\n') };
 }
 /**
  * Length of the value in `s` (the text after `key:` with its leading blanks dropped): a quoted value runs to its closing quote, an unquoted one stops
  * before a ` #` comment, and trailing blanks are never part of it. Shared by `writeFrontmatterLine` and the routine-file parser so both read one
- * value the same way; `parseFrontmatter` above does not strip comments and is unchanged.
+ * value the same way. `parseFrontmatter` above does not use it: there a ` #` in an unquoted value is text, because a description may say `fix #12`.
  */
 export function scalarEnd(s) {
     const q = s[0];
