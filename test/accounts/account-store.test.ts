@@ -183,20 +183,23 @@ export async function run(): Promise<number> {
     knownAccounts({ homeDir: home });
     const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'account-store-child-')), 'edit.mts');
     // Both wait for each other before the first edit, and each looks for its last edit before the next: one the other wrote over is gone by then.
+    // On a slow machine an edit can wait past LOCK_WAIT_MS and be refused. That loses nothing, so the child does what the message says and tries again, after
+    // the same look: a refused edit must have left the last one in place. Any other error, and a lock nobody lets go of, still fails the case.
     fs.writeFileSync(script, `
       import fs from 'node:fs';
       const { knownAccounts, patchAccount } = await import(${JSON.stringify(pathToFileURL(path.join(REPO, 'server', 'lib', 'account-store.ts')).href)});
       const [home, uuid, tag, other] = process.argv.slice(2);
       fs.writeFileSync(home + '/' + tag, '');
       while (!fs.existsSync(home + '/' + other)) await new Promise(r => setTimeout(r, 1));
-      for (let i = 1; i <= 40; i++) {
+      for (let i = 1; i <= 40;) {
         const name = knownAccounts({ homeDir: home }).accounts.find(a => a.accountUuid === uuid).name;
         if (i > 1 && name !== tag + ' ' + (i - 1)) throw new Error('edit ' + (i - 1) + ' was lost: ' + name);
         const r = patchAccount(uuid, { name: tag + ' ' + i }, { homeDir: home });
-        if (!r.ok) throw new Error(r.error);
+        if (r.ok) i++;
+        else if (r.error !== 'accounts are being edited elsewhere, try again') throw new Error(r.error);
       }
     `);
-    // Bounded: one that dies before its first edit would leave the other waiting for it.
+    // Bounded: one that dies before its first edit would leave the other waiting for it, and one that is always refused would try for ever.
     await Promise.all([child(script, [home, A, 'left', 'right'], 60_000), child(script, [home, B, 'right', 'left'], 60_000)]);
     assert.equal(nameOf(home, A), 'left 40');
     assert.equal(nameOf(home, B), 'right 40');
