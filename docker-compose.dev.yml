@@ -7,7 +7,9 @@ services:
       - "5174:5174" # Vite (open this one — HMR + proxies /api)
       - "4173:4173" # API, direct (optional)
     environment:
+      # Both ports are fixed inside the container, to match `ports:` above: the bind-mounted `.env` may set others, and the environment wins over the file.
       - PORT=4173
+      - WEB_PORT=5174
       - HOST_LAN_IP=${HOST_LAN_IP} # host's real LAN IP, for the phone-access log line (see scripts/lan-ip.sh)
       - CLAUDE_CREDENTIALS_JSON=${CLAUDE_CREDENTIALS_JSON} # OAuth creds blob for usage bars — container can't reach host Keychain (see scripts/host-credentials.sh)
       # Push notifications. Dev bind-mounts the repo, so loadConfig() can already

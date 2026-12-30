@@ -71,16 +71,36 @@ test('S2 relaxed M4: a later commit that is not on the trunk proves nothing, and
 
 test('S3 relaxed M4: a later commit proven by patch id (cherry-picked onto the trunk) also counts', (t) => {
   const w = world(t)
+  const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`)
+  const text = (first, last) => `${[first, ...lines.slice(1, -1), last].join('\n')}\n`
+  landOnTrunk(w, [['cp-more.txt', text('line 1', 'line 12')]], 'chore: base')
   w.git(w.a, 'checkout', '-b', 'feat/cp')
   const head = commitFiles(w, w.a, [['cp.txt', 'cp\n']], 'feat: cp')
-  const extra = commitFiles(w, w.a, [['cp-more.txt', 'more\n']], 'fix: more')
+  const extra = commitFiles(w, w.a, [['cp-more.txt', text('picked', 'line 12')]], 'fix: more')
   landOnTrunk(w, [['cp.txt', 'cp\n'], ['cp-other.txt', 'other\n']], 'feat: cp (#5)')
   w.git(w.a, 'cherry-pick', extra)
-  w.git(w.a, 'push', 'origin', 'main')
+  // The trunk edits another line of the picked file, so the file differs there and only the patch id proves the commit.
+  landOnTrunk(w, [['cp-more.txt', text('picked', 'trunk')]], 'chore: last line')
   w.stub('gh', { stdout: '[]\n', byArgs: { '--head feat/cp': mergedPr(5, head), 'rules/branches': { stdout: '[]' } } })
   const rec = records(w).get('feat/cp')
   assert.equal(rec.proof, 'M4')
   assert.equal(rec.bucket, 'merged')
+})
+
+test('S3b relaxed M4: a later commit picked onto the trunk and reverted there is not merged, though git cherry still marks it', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '-b', 'feat/rv')
+  const head = commitFiles(w, w.a, [['rv.txt', 'rv\n']], 'feat: rv')
+  const extra = commitFiles(w, w.a, [['rv-more.txt', 'more\n']], 'fix: more')
+  landOnTrunk(w, [['rv.txt', 'rv\n'], ['rv-other.txt', 'other\n']], 'feat: rv (#6)')
+  w.git(w.a, 'cherry-pick', extra)
+  w.git(w.a, 'revert', '--no-edit', 'HEAD')
+  w.git(w.a, 'push', 'origin', 'main')
+  w.stub('gh', { stdout: '[]\n', byArgs: { '--head feat/rv': mergedPr(6, head), 'rules/branches': { stdout: '[]' } } })
+  assert.equal(w.git(w.a, 'cherry', 'origin/main', 'feat/rv', head), `- ${extra}`)
+  const rec = records(w).get('feat/rv')
+  assert.equal(rec.proof, null)
+  assert.notEqual(rec.bucket, 'merged')
 })
 
 test('S4 relaxed M4 still needs the PR merged into the trunk (R15)', (t) => {
@@ -124,6 +144,29 @@ test('S6 a tip that diverged from its merged PR head is not merged, but supersed
   assert.equal(rec.bucket, 'superseded')
   assert.equal(rec.reason, 'superseded: its one changed file is identical on origin/main')
 })
+
+for (const ahead of ['origin', 'local']) {
+  test(`S6b a branch whose ${ahead} tip alone has one more, unlanded commit is not superseded`, (t) => {
+    const w = world(t)
+    w.rules([]) // a gh that answers: a branch whose PR status is unknown is protected (R48)
+    w.git(w.a, 'checkout', '-b', 'feat/two')
+    commitFiles(w, w.a, [['one.txt', '1\n']], 'feat: one')
+    const landed = commitFiles(w, w.a, [['two.txt', '2\n']], 'feat: two')
+    w.git(w.a, 'push', '-u', 'origin', 'feat/two')
+    const z = commitFiles(w, w.a, [['z.txt', 'z\n']], 'feat: z')
+    if (ahead === 'origin') {
+      w.git(w.a, 'push', 'origin', 'feat/two')
+      w.git(w.a, 'reset', '--hard', landed)
+    }
+    landOnTrunk(w, [['one.txt', '1\n'], ['two.txt', '2\n'], ['more.txt', 'more\n']], 'feat: squash (#7)')
+    const rec = records(w).get('feat/two')
+    assert.deepEqual([rec.local.sha, rec.remote.sha], ahead === 'origin' ? [landed, z] : [z, landed])
+    // The other tip is superseded by itself, so the one with `z` is what holds the branch back.
+    assert.deepEqual(supersededProof(w.ctx(w.a), landed, 'refs/remotes/origin/main'), { files: 2 })
+    assert.equal(rec.superseded, null)
+    assert.notEqual(rec.bucket, 'superseded')
+  })
+}
 
 test('S7 a branch holding only an empty commit is superseded', (t) => {
   const w = world(t)

@@ -145,6 +145,10 @@ export function run(): number {
       assert.strictEqual(r.stdout, 'from-shell');
     })) p++; else f++;
 
+    if (test('a key exported empty is unset, whatever the file says', () => {
+      assertUnset(envValue('ANSWER_TOKEN', write('blanked.env', 'ANSWER_TOKEN=from-file\n'), { ANSWER_TOKEN: '' }));
+    })) p++; else f++;
+
     if (test('the winning source is named on stderr, and the value never appears there', () => {
       const file = write('src.env', 'ANSWER_TOKEN=sekrit\n');
       const fromFile = envValue('ANSWER_TOKEN', file);

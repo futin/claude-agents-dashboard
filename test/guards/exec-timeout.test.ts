@@ -1,7 +1,7 @@
 /**
  * No child process of the server or of the routine wrapper can hold its caller for ever (#721, #862).
  *
- * Synchronous: every call passes a `timeout` and `killSignal: 'SIGKILL'`. A wedged `sysctl` or `ps` without the first holds the event loop, or the wrapper's
+ * Synchronous: every call passes a literal `timeout` above 0 and `killSignal: 'SIGKILL'`. A wedged `sysctl` or `ps` without the first holds the event loop, or the wrapper's
  * lock step, for as long as it hangs; without the second Node sends SIGTERM and goes on waiting for a child that ignores it.
  *
  * Asynchronous: only `server/lib/child-run.ts` starts a child, because it settles from its own timer. `OWN_LAUNCHES` lists the files that start one themselves.
@@ -80,13 +80,23 @@ export function lockPartCalls(src: string): string[] {
   return calls;
 }
 
-/** Whether `call` passes a literal options object with a `timeout` and `killSignal: 'SIGKILL'`. */
+/**
+ * Whether `call` passes a literal options object with a `timeout` that is a number literal above 0 and `killSignal: 'SIGKILL'`. Node takes a timeout of 0 or
+ * `undefined` as no limit, and the value of a variable or a shorthand cannot be read here, so each of those is a fault. So is a limit with a spread, a quoted
+ * key or a computed key after it: the later property wins, and it may be another `timeout` or `killSignal`.
+ */
 function hardLimit(call: ts.CallExpression): boolean {
   return call.arguments.some(arg => {
     if (!ts.isObjectLiteralExpression(arg)) return false;
-    const props = new Map(arg.properties.map(prop => [prop.name && ts.isIdentifier(prop.name) ? prop.name.text : '', prop]));
+    const props = new Map<string, ts.ObjectLiteralElementLike>();
+    for (const prop of arg.properties) {
+      if (prop.name && ts.isIdentifier(prop.name)) props.set(prop.name.text, prop);
+      else props.clear();
+    }
+    const limit = props.get('timeout');
     const kill = props.get('killSignal');
-    return props.has('timeout') && kill !== undefined && ts.isPropertyAssignment(kill) && ts.isStringLiteralLike(kill.initializer) && kill.initializer.text === 'SIGKILL';
+    return limit !== undefined && ts.isPropertyAssignment(limit) && ts.isNumericLiteral(limit.initializer) && Number(limit.initializer.text) > 0
+      && kill !== undefined && ts.isPropertyAssignment(kill) && ts.isStringLiteralLike(kill.initializer) && kill.initializer.text === 'SIGKILL';
   });
 }
 
@@ -209,7 +219,7 @@ export function run(): number {
   const scans = ['server', 'plugin/lib'].flatMap(dir => sourceFiles(path.join(root, dir)))
     .map(abs => ({ rel: path.relative(root, abs).split(path.sep).join('/'), ...launchScan(fs.readFileSync(abs, 'utf8')) }));
 
-  if (test('server/ and plugin/lib/: every synchronous child has a timeout and killSignal SIGKILL', () => {
+  if (test('server/ and plugin/lib/: every synchronous child has a literal timeout above 0 and killSignal SIGKILL', () => {
     assert.deepStrictEqual(scans.flatMap(s => s.unbounded.map(call => `${s.rel}: ${call}`)), []);
   })) p++; else f++;
 
@@ -229,6 +239,26 @@ export function run(): number {
     assert.deepStrictEqual(launchScan("import * as cp from 'child_process';\ncp.execSync('ps');").unbounded, ["cp.execSync('ps')"]);
     assert.deepStrictEqual(launchScan(`${imported}execFileSync('ps', ['-A'], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' });\n// execFileSync('ps')`),
       { async: [], unbounded: [] });
+  })) p++; else f++;
+
+  if (test('mirror: a synchronous call whose timeout is 0, undefined or a shorthand is caught, with SIGKILL beside it', () => {
+    const imported = "import { execFileSync } from 'node:child_process';\n";
+    for (const limit of ['timeout: 0', 'timeout: undefined', 'timeout']) {
+      const bad = `execFileSync('ps', ['-A'], { ${limit}, killSignal: 'SIGKILL' })`;
+      assert.deepStrictEqual(launchScan(`${imported}const out = ${bad};`), { async: [], unbounded: [bad] }, bad);
+    }
+  })) p++; else f++;
+
+  if (test('mirror: a spread, a quoted key or a computed key after the limit is caught, since it can replace it; a spread before the limit is not', () => {
+    const imported = "import { execFileSync } from 'node:child_process';\n";
+    const limit = "timeout: 2000, killSignal: 'SIGKILL'";
+    for (const later of ['...{ timeout: 0 }', '...opts', "'timeout': 0", '[key]: 0']) {
+      const bad = `execFileSync('ps', [], { ${limit}, ${later} })`;
+      assert.deepStrictEqual(launchScan(`${imported}const out = ${bad};`), { async: [], unbounded: [bad] }, bad);
+    }
+    const between = "execFileSync('ps', [], { timeout: 2000, ...opts, killSignal: 'SIGKILL' })";
+    assert.deepStrictEqual(launchScan(`${imported}${between};`).unbounded, [between]);
+    assert.deepStrictEqual(launchScan(`${imported}execFileSync('ps', [], { ...opts, ${limit} });`).unbounded, []);
   })) p++; else f++;
 
   if (test('mirror: an async launch is caught under any name it is bound to, called or handed on; a type, a comment and another object\'s method are not', () => {

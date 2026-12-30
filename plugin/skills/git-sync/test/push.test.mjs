@@ -207,6 +207,31 @@ test('B3.2 no survey this run: pr-only on the safe side, origin unchanged', (t) 
   assert.equal(originTip(w, 'main'), before)
 })
 
+test('B3.2b a survey that ran and failed is no survey: pr-only, origin unchanged', (t) => {
+  const w = world(t)
+  w.rules([])
+  writePackageJson(w.a, { test: 'x' })
+  fs.mkdirSync(path.join(w.a, 'node_modules'), { recursive: true })
+  w.stub('npm', { stdout: 'ok\n' })
+  const before = originTip(w, 'main')
+  const sha = w.commit(w.a, { file: 'feature.txt', content: 'x\n', msg: 'add feature' })
+  w.failGit('worktree list --porcelain')
+  assert.equal(w.cli(w.a, ['survey']).status, 1)
+  fs.rmSync(path.join(w.root, 'stubs', 'git'))
+  const saved = JSON.parse(fs.readFileSync(path.join(w.ctx(w.a).stateDir, 'survey.json'), 'utf8'))
+  assert.deepEqual([saved.ok, saved.stop], [false, 'engine-failure'])
+  assert.equal(w.cli(w.a, ['verify']).json.status, 'green')
+
+  const { json } = w.cli(w.a, ['push-trunk'])
+  assert.deepEqual([json.ok, json.pushed, json.reason, json.detail], [true, false, 'pr-only', 'no survey this run'])
+  assert.equal(originTip(w, 'main'), before)
+
+  // Control: a survey that succeeds is all the push was waiting for.
+  assert.equal(w.cli(w.a, ['survey']).json.ok, true)
+  assert.equal(w.cli(w.a, ['push-trunk']).json.pushed, true)
+  assert.equal(originTip(w, 'main'), sha)
+})
+
 test('B3.3 mirror: not PR-only, surveyed, green verify: pushes', (t) => {
   const w = world(t)
   w.rules([])

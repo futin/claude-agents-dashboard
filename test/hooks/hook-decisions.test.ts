@@ -209,15 +209,17 @@ export async function run(): Promise<number> {
       }));
     }
 
-    tally(await ok('ask-remote-hook.sh: wait → answered with an empty reason prints nothing', async () => {
-      const dash = await fakeDashboard({ status: 'answered', reason: '' });
-      try {
-        const r = await runHook('ask-remote-hook.sh', ASK, dash.url, home);
-        assert.strictEqual(r.code, 0);
-        assert.ok(posts(dash.requests).some(q => q.path === '/api/questions/wait'), 'the hook never reached the wait');
-        assert.strictEqual(r.stdout, '');
-      } finally { await dash.close(); }
-    }));
+    for (const d of DECISIONS) {
+      tally(await ok(`${d.script}: wait → ${d.acts} with an empty reason prints nothing`, async () => {
+        const dash = await fakeDashboard({ status: d.acts, reason: '' });
+        try {
+          const r = await runHook(d.script, d.payload, dash.url, home);
+          assert.strictEqual(r.code, 0);
+          assert.ok(posts(dash.requests).some(q => q.path === d.waitPath), 'the hook never reached the wait');
+          assert.strictEqual(r.stdout, '');
+        } finally { await dash.close(); }
+      }));
+    }
 
     // The fake cannot refuse a body the real `serveQuestionWait` would, so one case runs the hook against the real route table: a body it refuses (a
     // renamed key, no usable questions) is a 400/404 with nothing registered, and `until` below times out instead of finding the held question.

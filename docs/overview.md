@@ -33,7 +33,11 @@ view opens.
   - of each [login folder](subsystems/accounts.md#login-folders), its `.claude.json` (`~/.claude.json` for the main one: `oauthAccount`, MCP servers), its
     token in the keychain or `.credentials.json` ([usage limits](subsystems/usage-limits.md)), and `sessions/<pid>.json`, Claude Code's running sessions;
   - the desktop app's [session store](subsystems/session-surfaces.md#the-desktop-registry-and-why-it-is-not-a-shortcut), and from `~/.backlog-manager/`
-    `tick/*/last-decide.json` ([`tick-capped` push](subsystems/push-delivery.md#the-backlog-tick-event-tick-capped)) and `settings/headless.json` (plugin trim).
+    `tick/*/last-decide.json` ([`tick-capped` push](subsystems/push-delivery.md#the-backlog-tick-event-tick-capped)) and `settings/headless.json` (plugin trim);
+  - the markdown plan a session names in its commands, for the task list (`server/lib/tasks.ts`, `readPlanHeadings` in `server/lib/plan-progress.ts`).
+    It can lie anywhere on disk;
+  - the git state of each pinned repo, by running `git` ([git-stats](subsystems/git-stats.md)), and the `.git` file of a session's folder, which names the
+    repo behind a worktree (`server/lib/worktree-repo.ts`).
 
   The exceptions, where it does write:
   - the answer POST endpoints, into RAM-only stores ([remote answers](subsystems/remote-answer.md));
