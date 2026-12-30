@@ -50,7 +50,7 @@ Run state lives in `<git-common-dir>/git-sync/` of the target repo — never com
 | --- | --- | --- | --- |
 | 0 | Preflight | script | Refuse (`ok:false`, `stop`) when a rebase, merge, cherry-pick or bisect is in progress, HEAD is detached, there is no `origin` remote, the trunk cannot be determined, or another worktree has it checked out (`trunk-held`). Record the start branch and start HEAD SHA. |
 | 1 | Commit | script + model | Only when the tree is dirty. `stage-scan` stages everything and scans it (§8). A hit leaves the index as it was and nothing is committed (R59). Otherwise the model writes one conventional-commit message from the staged stat and commits on the current branch. |
-| 2 | Sync trunk | script | `fetch --prune origin`, since no phase reads another remote; check out the trunk; rebase it onto the fetched `origin/<trunk>` (never `git pull`). A conflict runs `rebase --abort` and stops; an abort that fails stops as `abort-failed`, and a rebase git refuses to start as `rebase-refused`. A trunk that cannot be checked out stops as `checkout-failed`. A fetch failure stops — classifying against a stale origin is unsafe. |
+| 2 | Sync trunk | script | `fetch --prune origin`, since no phase reads another remote; check out the trunk; rebase it onto the fetched `origin/<trunk>` (never `git pull`), unless it already holds that. A conflict runs `rebase --abort` and stops; an abort that fails stops as `abort-failed`, and a rebase git refuses to start as `rebase-refused`. A rebase that did not keep what a merge commit holds is taken back and stops as `merge-not-kept` (R76). A trunk that cannot be checked out stops as `checkout-failed`. A fetch failure stops — classifying against a stale origin is unsafe. |
 | 3 | Survey | script | Read-only classification (§5) plus detected checks (§9) and the push rules (§6). |
 | 4 | Decision round | model + script | Every question at once (§7), as `survey` pre-chunked them; `plan` turns the answers into `plan.json`. Skipped when nothing needs deciding. |
 | 5 | Verify | script | Skipped, with phase 6, when sync was held (R59). Install when needed, run the checks, write `verify.json` keyed to the trunk HEAD SHA, saved after each check (R56). |
@@ -295,7 +295,8 @@ A `.nvmrc` that does not match the active node version is a report warning, neve
 Every subcommand prints JSON with `ok`. `ok:false` carries `stop` (a machine-readable reason) and `detail`; the skill stops at that phase and reports — it
 never works around a stop. One stop ends its phase and not the run: `secret-or-junk-staged` (R59). Named stops: `in-progress-operation`, `detached-head`,
 `no-origin`, `no-trunk`, `secret-or-junk-staged`, `fetch-failed`, `rebase-conflict`, `no-upstream`, plus `not-a-repo`, `linked-worktree`, `scan-failed`,
-`no-survey`, `bad-answers`, `no-plan`, `bad-plan`, `bad-state`, `trunk-held`, `checkout-failed`, `rebase-refused` and `abort-failed` (§15, §16). A rejected
+`no-survey`, `bad-answers`, `no-plan`, `bad-plan`, `bad-state`, `trunk-held`, `checkout-failed`, `rebase-refused`, `abort-failed` and
+`merge-not-kept` (§15, §16). A rejected
 trunk push is reported with its `detail` and not retried; "re-run /git-sync" is suggested only when that `detail` is a non-fast-forward (the other machine
 pushed in between), since auth, a protected trunk or a missing `origin/<trunk>` would fail again.
 A result that is not a stop carries a `reason` code, which `report` words from the engine's `REASON_TEXT` (R24, R25). Some of them name one case each:
@@ -359,6 +360,8 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Races: clone B pushes the trunk after A's sync → trunk push rejected and reported; clone B pushes to a branch after A's survey → `delete-remote` lease
   fails and is skipped; the local tip moves after survey → `delete-local` skipped.
 - Stops: each preflight refusal; rebase conflict aborted with the tree left clean; fetch failure stops before survey.
+- Merge commits on the trunk (R76): a fix inside one stays when origin has nothing new; with news on origin that fix, and a `-s ours` merge, stop with the trunk
+  back at its old tip, and a merge of `origin/<trunk>` by hand lets the next run through. A merge with no content of its own is flattened.
 - Stage-scan: `.env` staged, a private-key line, `node_modules/` staged, a 10 MB file — each stops and leaves the index as it was before the scan,
   including anything the user had staged by hand; `.env.example` passes. A deleted `.env`, a deleted `node_modules/` file and a rename away from `.env`
   pass; a rename to `.env` stops. A scan killed part-way leaves the index byte-identical, and so does the run after it. 1,000 small files take at most
@@ -621,8 +624,8 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   subject, which a rebase keeps. Its payload's `committed` is a list of `{sha, subject, onOrigin}`, newest first; `onOrigin: true` is a commit the rebase
   dropped and whose change the files of `origin/<trunk>` hold (`netDiffContained`, R11a), with its old sha. The drop alone does not prove that: git compares
   patch ids with origin's history, where a later commit may have reverted the change. A dropped commit without that proof is `onOrigin: false, dropped: true`,
-  and the report says its change was not found on origin. A merge commit the rebase flattened is left out. When `sync` stopped or
-  never ran, the report logs the range as before, which is right then because the trunk has not moved. Limits: of two commits with the
+  and the report says its change was not found on origin. A merge commit the rebase flattened is left out; it held nothing of its own (R76). When `sync`
+  stopped or never ran, the report logs the range as before, which is right then because the trunk has not moved. Limits: of two commits with the
   same four values where the rebase dropped one, the list can mark the wrong one; a dropped commit whose lines, or the lines around them, were edited again
   on origin is reported as not found, since the proof is exact; and a second `sync` in one run, which the procedure never does, also lists
   a commit that was unpushed before the run, since the first one gave it a new sha.
@@ -739,6 +742,14 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   is clean and every commit in its reflogs is on the trunk or below the tip. The same wait now holds for every standing answer, so a session that has just
   merged its PR is not cut off. A process with its working directory inside, read from `/proc` or `lsof`, holds the worktree against any answer, the user's own
   too. A process that only has files open there is not seen.
+- R76 — a merge commit on the trunk keeps what it holds (2026-12-30, #1000). A plain rebase leaves merge commits out and replays only the ordinary ones, so a
+  fix made in the merge itself was gone from the trunk while `sync` said `ok: true`, and work that a merge had thrown away (`-s ours`) came back. It happened
+  even with nothing new on origin, since git rewrites a history that is not linear. So a trunk that already holds `origin/<trunk>` is not rebased, and its
+  merge commits stay, which `push-trunk` may then publish. After any other rebase of a trunk with a merge commit, `netDiffContained` is asked both ways: the
+  trunk's own change is in the result, and what the result adds to origin was in the trunk. If not, or if git cannot tell, `reset --keep` puts the trunk back
+  and the stop is `merge-not-kept`. `--rebase-merges` is no fix: it makes each merge again without the changes made by hand in it. `sync` does not merge
+  `origin/<trunk>` by itself either, since phase 2 is a rebase and never settles such a case alone. Accepted cost: the proof is exact, so a run can stop
+  although nothing was lost, when origin edited the lines around a local change.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

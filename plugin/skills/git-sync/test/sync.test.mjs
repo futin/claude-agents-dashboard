@@ -742,3 +742,145 @@ test('T4.37 origin renamed its default branch and origin/HEAD is unset: the firs
   assert.equal(json.switchedFrom, 'master')
   assert.equal(w.cli(w.a, ['preflight']).json.trunk, 'main')
 })
+
+// #1000: a plain rebase leaves merge commits out, and with them whatever only the merge holds. `mergeWithFix` puts such a fix into a merge on `a`'s trunk
+// and returns the merge; `newsOnOrigin` gives the rebase something to replay onto.
+function mergeWithFix(w) {
+  w.git(w.a, 'checkout', '-b', 'side')
+  w.commit(w.a, { file: 'side.txt', content: 'side\n', msg: 'side work' })
+  w.git(w.a, 'checkout', 'main')
+  w.git(w.a, 'merge', '--no-ff', '--no-commit', 'side')
+  return w.commit(w.a, { file: 'fix.txt', content: 'fix\n', msg: 'merge side with a fix' })
+}
+
+function newsOnOrigin(w) {
+  w.commit(w.b, { file: 'b.txt', content: 'b\n', msg: 'from b' })
+  w.git(w.b, 'push', 'origin', 'main')
+}
+
+const rebaseInProgress = (w) => ['rebase-merge', 'rebase-apply'].some((dir) => fs.existsSync(path.join(w.a, '.git', dir)))
+
+test('T4.38 a fix inside a local merge commit stays when origin has nothing new: the trunk is not rewritten (R76)', (t) => {
+  const w = world(t)
+  assert.equal(w.cli(w.a, ['preflight']).status, 0)
+  const merge = mergeWithFix(w)
+
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.ok, true, JSON.stringify(json))
+  assert.equal(json.before, merge)
+  assert.equal(json.after, merge)
+  assert.equal(json.pulled, 0)
+  assert.equal(w.git(w.a, 'show', 'main:fix.txt'), 'fix')
+  assert.ok(json.committed.some(({ sha, onOrigin }) => sha === merge && onOrigin === false), JSON.stringify(json.committed))
+})
+
+test('T4.39 merge-not-kept: a rebase that would lose a fix inside a merge commit is taken back (R76)', (t) => {
+  const w = world(t)
+  newsOnOrigin(w)
+  const merge = mergeWithFix(w)
+
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.equal(result.json.stop, 'merge-not-kept')
+  assert.deepEqual(result.json.detail, { trunk: 'main', before: merge, switchedFrom: null })
+  assert.equal(w.git(w.a, 'symbolic-ref', '--short', 'HEAD'), 'main')
+  assert.equal(w.git(w.a, 'rev-parse', 'main'), merge)
+  assert.equal(fs.readFileSync(path.join(w.a, 'fix.txt'), 'utf8'), 'fix\n')
+  assert.equal(w.git(w.a, 'status', '--porcelain'), '')
+  assert.equal(rebaseInProgress(w), false)
+})
+
+test('T4.40 merge-not-kept: a rebase that would bring back what a merge threw away is taken back (R76)', (t) => {
+  const w = world(t)
+  newsOnOrigin(w)
+  w.git(w.a, 'checkout', '-b', 'side')
+  w.commit(w.a, { file: 'side.txt', content: 'side\n', msg: 'side work' })
+  w.git(w.a, 'checkout', 'main')
+  w.git(w.a, 'merge', '--no-ff', '-s', 'ours', '-m', 'drop side', 'side')
+  const merge = w.git(w.a, 'rev-parse', 'main')
+
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.stop, 'merge-not-kept', JSON.stringify(json))
+  assert.equal(w.git(w.a, 'rev-parse', 'main'), merge)
+  assert.equal(w.git(w.a, 'ls-tree', '--name-only', 'main', 'side.txt'), '')
+  assert.equal(fs.existsSync(path.join(w.a, 'side.txt')), false)
+})
+
+test('T4.41 a merge with no content of its own is flattened, and an own commit beside it keeps its edit and the one on origin (R76)', (t) => {
+  const w = world(t)
+  const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`)
+  const edited = (...edits) => lines.map((line, i) => (edits.includes(i + 1) ? `${line} edited` : line)).join('\n') + '\n'
+  w.commit(w.a, { file: 'f.txt', content: edited(), msg: 'add f' })
+  w.git(w.a, 'push', 'origin', 'main')
+  w.git(w.b, 'pull', '--ff-only')
+  w.commit(w.b, { file: 'f.txt', content: edited(28), msg: 'b edits the end' })
+  w.git(w.b, 'push', 'origin', 'main')
+  w.git(w.a, 'checkout', '-b', 'side')
+  w.commit(w.a, { file: 'side.txt', content: 'side\n', msg: 'side work' })
+  w.git(w.a, 'checkout', 'main')
+  w.commit(w.a, { file: 'f.txt', content: edited(2), msg: 'a edits the start' })
+  w.git(w.a, 'merge', '--no-ff', '-m', 'merge side', 'side')
+
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.ok, true, JSON.stringify(json))
+  assert.equal(json.pulled, 1)
+  assert.equal(w.git(w.a, 'rev-list', '--merges', 'origin/main..main'), '')
+  assert.equal(w.git(w.a, 'rev-list', '--count', 'origin/main..main'), '2')
+  assert.equal(fs.readFileSync(path.join(w.a, 'f.txt'), 'utf8'), edited(2, 28))
+  assert.equal(fs.readFileSync(path.join(w.a, 'side.txt'), 'utf8'), 'side\n')
+})
+
+test('T4.42 after merge-not-kept, a merge of origin/<trunk> by hand lets the next run through (R76)', (t) => {
+  const w = world(t)
+  newsOnOrigin(w)
+  mergeWithFix(w)
+  assert.equal(w.cli(w.a, ['sync']).json.stop, 'merge-not-kept')
+  w.git(w.a, 'merge', '--no-edit', 'origin/main')
+  const byHand = w.git(w.a, 'rev-parse', 'main')
+
+  assert.equal(w.cli(w.a, ['preflight']).status, 0)
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.ok, true, JSON.stringify(json))
+  assert.equal(json.after, byHand)
+  assert.equal(w.git(w.a, 'show', 'main:fix.txt'), 'fix')
+  assert.equal(w.git(w.a, 'show', 'main:b.txt'), 'b')
+})
+
+test('T4.43 merge-not-kept names the branch the run started on (R76)', (t) => {
+  const w = world(t)
+  newsOnOrigin(w)
+  const merge = mergeWithFix(w)
+  w.git(w.a, 'checkout', '-b', 'feat')
+
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.stop, 'merge-not-kept', JSON.stringify(json))
+  assert.deepEqual(json.detail, { trunk: 'main', before: merge, switchedFrom: 'feat' })
+})
+
+test('T4.44 merge-not-kept: when the trunk cannot be put back, the detail has git\'s reason and the commit to go back to (R76)', (t) => {
+  const w = world(t)
+  newsOnOrigin(w)
+  const merge = mergeWithFix(w)
+  w.failGit(`reset --keep ${merge}`)
+
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.stop, 'merge-not-kept', JSON.stringify(json))
+  assert.deepEqual(json.detail, { trunk: 'main', before: merge, switchedFrom: null, stderr: 'fatal: planted failure\nhint: second line' })
+})
+
+// The trunk has moved by the time the proof runs, so a proof that cannot be made must not leave it there. Without a common ancestor there is no net change
+// to compare.
+test('T4.45 merge-not-kept: a trunk with no common ancestor with origin is put back, since nothing can be proven (R76)', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '--orphan', 'fresh')
+  w.git(w.a, 'rm', '-rf', '.')
+  w.commit(w.a, { file: 'root.txt', content: 'root\n', msg: 'new root' })
+  w.git(w.a, 'branch', '-f', 'main', 'fresh')
+  w.git(w.a, 'checkout', 'main')
+  const merge = mergeWithFix(w)
+
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.stop, 'merge-not-kept', JSON.stringify(json))
+  assert.equal(w.git(w.a, 'rev-parse', 'main'), merge)
+  assert.equal(w.git(w.a, 'status', '--porcelain'), '')
+})
