@@ -1,13 +1,14 @@
 /**
  * Checks the reference docs that code points at: a path of the overview, or of a doc in `docs/subsystems/` or `docs/workflows/`, written out in a comment or a
  * string must be a file, and a section named right after it must be in that doc. Renaming a heading, or deleting a doc, breaks these as surely as a link;
- * `docs-links.test.ts` checks the markdown links, this suite everything that is no link. The files read are those of `SCANNED` and `.claude/*.md`.
+ * `docs-links.test.ts` checks the markdown links, this suite everything that is no link. The files read are those of `SCANNED`,
+ * `ROOT_FILE` and `.claude/*.md`.
  *
  * A section is `#anchor`, which must be a heading's anchor, or `§name`, which must be the start of a heading or of a bold lead-in. A name ends at the first
  * `.` `,` `;` `:` `)`, at a blank line or where its comment ends, so end it there: "§Map lists every doc" is read as a section called that.
  *
  * Not checked: a path put together from parts or by a template, a doc named without its folder, a `§name` that does not follow a path directly ("§Map of the
- * overview"), paths into any other folder of `docs/`, and files at the repo root or under `.github/`.
+ * overview"), paths into any other folder of `docs/`, and `README.md`, whose links are the other suite's.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -22,8 +23,11 @@ function test(name: string, fn: () => void): boolean {
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
-/** The folders whose text files are read, recursively. `.claude/*.md` comes on top. */
-const SCANNED = ['server', 'client', 'shared', 'scripts', 'plugin', 'test'];
+/** The folders whose text files are read, recursively. */
+const SCANNED = ['server', 'client', 'shared', 'scripts', 'plugin', 'test', '.github'];
+
+/** The files read at the repo root. A list of what is read, not of what is skipped, so that `.env`, which holds this machine's secrets, is never opened. */
+const ROOT_FILE = /^(?:\.env\.example|\.(?:git|docker)ignore|\.c8rc\.json|Dockerfile|docker-compose(?:\.\w+)?\.yml|\w+\.config\.ts|(?:package|tsconfig)\.json|pnpm-workspace\.yaml)$/;
 
 /** A path in one file that is right although no doc is there, and why. */
 interface Exception { file: string; path: string; why: string }
@@ -125,6 +129,7 @@ function scannedFiles(root: string): { file: string; content: string }[] {
     }
   };
   SCANNED.forEach(walk);
+  fs.readdirSync(root).filter(name => ROOT_FILE.test(name)).forEach(add);
   for (const name of fs.readdirSync(path.join(root, '.claude'))) if (name.endsWith('.md')) add(`.claude/${name}`);
   return found;
 }
@@ -217,6 +222,15 @@ export function run(): number {
     const files = [{ file: 'test/one.test.ts', content: `'${A}'\n'${B}'` }, { file: 'test/two.test.ts', content: `'${A}'` }];
     assert.deepStrictEqual(deadRefs(files, docsOf({}), [made]), { read: 3, dead: [`test/one.test.ts:2 ${B}`, `test/two.test.ts:1 ${A}`], unused: [] });
     assert.deepStrictEqual(deadRefs(files, docsOf({ [A]: '', [B]: '' }), [made]), { read: 3, dead: [], unused: [made] });
+  }));
+
+  r(test('the root\'s config files and .github/ are read, the machine\'s own .env and secrets/ never', () => {
+    assert.deepStrictEqual(['.env', '.env.local', '.env.example', '.env.example.bak', '.gitignore', 'Dockerfile', 'README.md', 'docker-compose.yml', 'docker-compose.dev.yml',
+      'package.json', 'pnpm-lock.yaml', 'secrets', 'vite.config.ts'].filter(name => ROOT_FILE.test(name)),
+    ['.env.example', '.gitignore', 'Dockerfile', 'docker-compose.yml', 'docker-compose.dev.yml', 'package.json', 'vite.config.ts']);
+    const naming = scannedFiles(findRepoRoot(path.dirname(fileURLToPath(import.meta.url)))).filter(({ content }) => docRefs(content).length > 0).map(({ file }) => file);
+    assert.ok(naming.includes('.env.example'), 'no doc path was read in .env.example');
+    assert.ok(naming.some(file => file.startsWith('.github/')), 'no doc path was read under .github/');
   }));
 
   r(test('every doc path in the code names a doc, and every section after one is in it', () => {
