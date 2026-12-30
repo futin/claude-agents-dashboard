@@ -82,12 +82,17 @@ export function lockPartCalls(src: string): string[] {
 
 /**
  * Whether `call` passes a literal options object with a `timeout` that is a number literal above 0 and `killSignal: 'SIGKILL'`. Node takes a timeout of 0 or
- * `undefined` as no limit, and the value of a variable or a shorthand cannot be read here, so each of those is a fault.
+ * `undefined` as no limit, and the value of a variable or a shorthand cannot be read here, so each of those is a fault. So is a limit with a spread, a quoted
+ * key or a computed key after it: the later property wins, and it may be another `timeout` or `killSignal`.
  */
 function hardLimit(call: ts.CallExpression): boolean {
   return call.arguments.some(arg => {
     if (!ts.isObjectLiteralExpression(arg)) return false;
-    const props = new Map(arg.properties.map(prop => [prop.name && ts.isIdentifier(prop.name) ? prop.name.text : '', prop]));
+    const props = new Map<string, ts.ObjectLiteralElementLike>();
+    for (const prop of arg.properties) {
+      if (prop.name && ts.isIdentifier(prop.name)) props.set(prop.name.text, prop);
+      else props.clear();
+    }
     const limit = props.get('timeout');
     const kill = props.get('killSignal');
     return limit !== undefined && ts.isPropertyAssignment(limit) && ts.isNumericLiteral(limit.initializer) && Number(limit.initializer.text) > 0
@@ -242,6 +247,18 @@ export function run(): number {
       const bad = `execFileSync('ps', ['-A'], { ${limit}, killSignal: 'SIGKILL' })`;
       assert.deepStrictEqual(launchScan(`${imported}const out = ${bad};`), { async: [], unbounded: [bad] }, bad);
     }
+  })) p++; else f++;
+
+  if (test('mirror: a spread, a quoted key or a computed key after the limit is caught, since it can replace it; a spread before the limit is not', () => {
+    const imported = "import { execFileSync } from 'node:child_process';\n";
+    const limit = "timeout: 2000, killSignal: 'SIGKILL'";
+    for (const later of ['...{ timeout: 0 }', '...opts', "'timeout': 0", '[key]: 0']) {
+      const bad = `execFileSync('ps', [], { ${limit}, ${later} })`;
+      assert.deepStrictEqual(launchScan(`${imported}const out = ${bad};`), { async: [], unbounded: [bad] }, bad);
+    }
+    const between = "execFileSync('ps', [], { timeout: 2000, ...opts, killSignal: 'SIGKILL' })";
+    assert.deepStrictEqual(launchScan(`${imported}${between};`).unbounded, [between]);
+    assert.deepStrictEqual(launchScan(`${imported}execFileSync('ps', [], { ...opts, ${limit} });`).unbounded, []);
   })) p++; else f++;
 
   if (test('mirror: an async launch is caught under any name it is bound to, called or handed on; a type, a comment and another object\'s method are not', () => {

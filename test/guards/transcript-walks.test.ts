@@ -33,19 +33,19 @@ function stripComments(src: string): string {
   return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 }
 
-/** Top-level argument count of the call whose `(` sits at `open` in `src`; parentheses, brackets and braces nest. */
+/** Top-level argument count of the call whose `(` sits at `open` in `src`; parentheses, brackets and braces nest, and a trailing comma adds none. */
 function argCount(src: string, open: number): number {
-  let depth = 0, commas = 0, any = false;
+  let depth = 0, commas = 0, any = false; // `any`: something other than space since the last top-level comma
   for (let i = open + 1; i < src.length; i++) {
     const c = src[i];
-    if (c === '(' || c === '[' || c === '{') depth++;
+    if (c === '(' || c === '[' || c === '{') { depth++; any = true; }
     else if (c === ')' || c === ']' || c === '}') {
-      if (depth === 0) return any ? commas + 1 : 0;
+      if (depth === 0) return any ? commas + 1 : commas;
       depth--;
-    } else if (c === ',' && depth === 0) commas++;
+    } else if (c === ',' && depth === 0) { commas++; any = false; }
     else if (!/\s/.test(c)) any = true;
   }
-  return any ? commas + 1 : 0;
+  return any ? commas + 1 : commas;
 }
 
 /**
@@ -94,6 +94,10 @@ export function run(): number {
     ['a findTranscript with no refs counts', `const t = findTranscript(projectsRoot(), w.id);`, ['a.ts']],
     ['a findTranscript with refs does not count', `const t = findTranscript(root, id, sharedListing(root, now));`, []],
     ['a nested call with commas inside an argument still counts as two', `findTranscript(join(a, b), pick(x, y))`, ['a.ts']],
+    ['a trailing comma is not a third argument of findTranscript', `findTranscript(\n  root,\n  id,\n);`, ['a.ts']],
+    ['a trailing comma is not a third argument of lastMessageMs', `lastMessageMs(root, id,);`, ['a.ts']],
+    ['a trailing comma after refs does not count', `findTranscript(\n  root,\n  id,\n  refs,\n);`, []],
+    ['an empty array as refs does not count', `findTranscript(root, id, []);`, []],
     ['one bare findTranscript among refs-passing ones counts', `findTranscript(r, id, refs); findTranscript(r, id);`, ['a.ts']],
   ];
   for (const [name, src, want] of cases) {
