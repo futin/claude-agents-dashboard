@@ -4058,6 +4058,43 @@ function worktreeLines(applyState) {
   return lines
 }
 
+// R80: the folders in the two worktree directories that git has no worktree at, for the user to look at; nothing here is ever removed. A folder that holds a
+// worktree deeper down (`feat/live`) is not one. Paths are compared by the native real path, which also gives the case that is on disk: a worktree added under
+// another spelling of its folder must not read as left over. A list that git cannot give says nothing about any folder, so it leaves no section.
+function notWorktreeLines(ctx) {
+  const listed = git(ctx.root, ['worktree', 'list', '--porcelain'], { env: ctx.env })
+  if (listed.status !== 0) return []
+  const realPath = (p) => {
+    try {
+      return fs.realpathSync.native(p)
+    } catch {
+      return null
+    }
+  }
+  const registered = listed.stdout
+    .split('\n')
+    .filter((line) => line.startsWith('worktree '))
+    .map((line) => line.slice('worktree '.length))
+    .map((wtPath) => realPath(wtPath) ?? wtPath)
+
+  const lines = []
+  for (const parent of [path.join(ctx.root, '.worktrees'), path.join(ctx.root, '.claude', 'worktrees')]) {
+    let entries
+    try {
+      entries = fs.readdirSync(parent, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    // A symlink is no directory to `isDirectory`, so it is left out with the files.
+    for (const entry of entries.filter((e) => e.isDirectory())) {
+      const dir = path.join(parent, entry.name)
+      const real = realPath(dir)
+      if (real && !registered.some((wt) => wt === real || wt.startsWith(real + path.sep))) lines.push(`- ${dir}`)
+    }
+  }
+  return lines.sort()
+}
+
 // §12 "Warnings": preflight's, verify's and apply's own warnings (R36), the survey's about its issue lookup (R66), plus three the report adds itself from
 // context those phases don't carry a dedicated warning for: a downgraded repo (R6, so a reader
 // isn't left wondering why nothing was pushed), an unverified run (no checks discovered at all,
@@ -4137,6 +4174,7 @@ function report(ctx) {
     ['Stashes', stashLines(applyState)],
     ['Not asked', (surveyState?.unasked ?? []).map((line) => `- ${line}`)],
     ['Worktrees', worktreeLines(applyState)],
+    ['Not worktrees', notWorktreeLines(ctx)],
     ['Warnings', warnings],
   ]
 
