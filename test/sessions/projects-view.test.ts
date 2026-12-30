@@ -18,7 +18,7 @@ function test(name: string, fn: () => void): boolean {
 
 const ref = (name: string, path = `/Users/u/Projects/${name}`): ProjectRef => ({ dirName: name, name, path, lastActiveMs: 1 });
 const pin = (name: string, path: string | null = `/Users/u/Projects/${name}`): PinRow => ({ dirName: name, name, path, lastActiveMs: 1, listed: true });
-const pins = (over: Partial<PinsResponse>): PinsResponse => ({ pinned: [], recent: [], older: [], home: '/Users/u', ...over } as PinsResponse);
+const pins = (over: Partial<PinsResponse>): PinsResponse => ({ pinned: [], recent: [], older: [], home: '/Users/u', persisted: true, ...over } as PinsResponse);
 
 export function run(): number {
   let p = 0, f = 0;

@@ -165,6 +165,8 @@ control (the type is a column now, not a collapsible header) and the
   `POST /api/pins/order`, which `setPinOrder` accepts only as an exact permutation of the stored pins — anything else is a 409, so a tab that missed a pin
   or an unpin elsewhere can neither drop nor resurrect one by reordering. A dead pin must be in the order like any other. There is no membership check
   against the enumerated projects, unlike pinning: a permutation of the stored list cannot add a dir, which is the property that check protects.
+  A pin, unpin or reorder that could not be written to disk still answers 200 and stands until the restart; `PinsResponse.persisted` is then false, and the page
+  that sent it follows the change through and shows a note (`pinWriteOutcome`, `lib/pinWrite.ts`, #1012).
 - **The Management › Projects page** (`management/ProjectsView.tsx`) draws on the app ground under its own band, "Management · Projects", which carries the
   "every device" scope pill (the pins are server-stored) and says a pin keeps a project in the launch sheet however long ago its last session was. Under the
   band a toolbar holds a Tiles | Columns | Lists `.seg` switcher and one filter box (Enter pins the first offered match and clears the box), then two groups:

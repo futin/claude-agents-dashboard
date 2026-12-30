@@ -2,7 +2,8 @@
  * Settings › Shared rendered in a browser with `/api/settings` stubbed: when the server's settings could not be read, every server-backed row draws no
  * control (so nothing shows a default the server may not hold, and no save can be sent), and one warning says why (#750). And the Remote answers switch: a
  * refused or failed flip says why under its row, whether or not the settings were read, and a refusal both writes of that card hold is drawn once (#859).
- * Every other card draws the refusal of its own saves, and coming back to the page reads settings again that could not be read (#952).
+ * Every other card draws the refusal of its own saves, and coming back to the page reads settings again that could not be read (#952). A settings file that
+ * could not be written is said once at the top of the page, and in the card whose save did not reach the disk (#1012).
  */
 import assert from 'node:assert';
 
@@ -257,6 +258,34 @@ export async function run(): Promise<number> {
       await m.unmount();
     }
   }));
+
+  const TOP_DISK = "The last change couldn't be written to disk";
+  const CARD_DISK = "Couldn't be written to disk — this holds until the server restarts.";
+
+  tally(await test('a first read with persisted: false: one line at the top of the page and none in a card; persisted: true draws neither (#1012)', async () => {
+    for (const persisted of [false, true]) {
+      dom.onFetch(url => (url.startsWith('/api/settings') ? json({ ...snapshot, persisted }) : json({}, 404)));
+      const m = await mount();
+      assert.deepStrictEqual(drawnIn(m.container, TOP_DISK), persisted ? [] : [undefined], 'outside every card');
+      assert.strictEqual(warnings(m.container, 'written to disk').length, persisted ? 0 : 1);
+      await m.unmount();
+    }
+  }));
+
+  for (const [title, send] of CARDS) {
+    tally(await test(`a save in ${title} answered persisted: false says so in that card and at the top; one that lands clears both (#1012)`, async () => {
+      let persisted = false;
+      routes(() => json({ ...snapshot, persisted }), true);
+      const m = await mount();
+      await send(m.container);
+      assert.deepStrictEqual(drawnIn(m.container, CARD_DISK), [title]);
+      assert.strictEqual(warnings(m.container, TOP_DISK).length, 1);
+      persisted = true;
+      await flip('Only when I\'m away')(m.container);
+      assert.strictEqual(warnings(m.container, 'written to disk').length, 0);
+      await m.unmount();
+    }));
+  }
 
   /** The page with a handle on the setting the rail's tree writes, so a case can switch between Shared and Local without remounting. */
   const mountWithTabs = async () => {

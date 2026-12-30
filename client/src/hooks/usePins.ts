@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAnswerToken } from './useAnswerToken';
 import { postWrite } from '../lib/postWrite';
-import { pinWriteOutcome, settleReorder } from '../lib/pinWrite';
+import { pinChange, pinWriteOutcome, settleReorder, type PinChange } from '../lib/pinWrite';
 import { applyPinOrder } from '../lib/pins';
 import { boundedFetch } from '../lib/pollSeq';
 import type { PinOrderRequest, PinWriteRequest, PinsResponse } from '../../../shared/types';
@@ -17,14 +17,14 @@ export interface PinsControl {
   /** The dirName whose pin/unpin is in flight, `'order'` while a reorder is, else null. Real dirNames start with `-`, so the two never collide. */
   busy: string | null;
   /**
-   * Pin or unpin one project. Resolves null on success, else the reason to show
-   * inline — the server's own message, or a fixed one for a network failure.
-   * Never throws. The text can also mean the write stood but the list could not be re-read, so the rows lag until a reload.
+   * Pin or unpin one project. Never throws. `text` is what to show inline, null when all went well: the server's own message, or a fixed one for a network
+   * failure. A text does not mean the change was refused; `stands` says that. It stands with a text when it is not on disk, the rows then showing it, or when
+   * the list could not be re-read, and then the rows lag until a reload.
    */
-  setPin: (dirName: string, pinned: boolean) => Promise<string | null>;
+  setPin: (dirName: string, pinned: boolean) => Promise<PinChange>;
   /**
    * Save the whole pin list in a new order. The rows take that order at once, before the request, and roll back if it is refused; a write that saved but
-   * could not re-read the list keeps them. Same resolution as `setPin`: null on success, else the text to show. Never throws.
+   * could not re-read the list keeps them. Resolves with the text to show, null when the order is on disk. Never throws.
    */
   reorder: (order: string[]) => Promise<string | null>;
 }
@@ -61,16 +61,15 @@ export function usePins(): PinsControl {
     return () => { readSeq.current++; };
   }, [reload]);
 
-  const setPin = useCallback(async (dirName: string, pinned: boolean): Promise<string | null> => {
+  const setPin = useCallback(async (dirName: string, pinned: boolean): Promise<PinChange> => {
     setBusy(dirName);
     try {
       const outcome = pinWriteOutcome(await postWrite('/api/pins', { token, body: { dirName, pinned } satisfies PinWriteRequest }));
       if (outcome.kind === 'fresh') {
         setPins(outcome.pins);
         setFailed(false);
-        return null;
       }
-      return outcome.text;
+      return pinChange(outcome);
     } finally {
       setBusy(null);
     }

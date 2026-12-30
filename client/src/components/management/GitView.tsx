@@ -66,9 +66,9 @@ export default function GitView() {
     busy: pins.busy,
     run: (dirName: string) => {
       if (pins.busy !== null) return;
-      void pins.setPin(dirName, false).then(note => {
-        setUnpinNote(note);
-        if (note === null) stats.refresh();
+      void pins.setPin(dirName, false).then(({ stands, text }) => {
+        setUnpinNote(text);
+        if (stands) stats.refresh();
       });
     },
   };

@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { NETWORK_TEXT, pinWriteOutcome, SAVED_NO_LIST_TEXT, TOKEN_TEXT } from '../../client/src/lib/pinWrite.js';
+import { NETWORK_TEXT, NOT_ON_DISK_TEXT, pinWriteOutcome, SAVED_NO_LIST_TEXT, TOKEN_TEXT } from '../../client/src/lib/pinWrite.js';
 import type { WriteResult } from '../../client/src/lib/postWrite.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
 import type { PinsResponse } from '../../shared/types.js';
@@ -14,13 +14,22 @@ function reply(status: number, body: unknown, refusal: WriteResult['refusal'] = 
   return { status, ok: status >= 200 && status < 300, refusal, body };
 }
 
-const PAYLOAD: PinsResponse = { pinned: [], recent: [], older: [], home: '' };
+const PAYLOAD: PinsResponse = { pinned: [], recent: [], older: [], home: '', persisted: true };
 
 export function run(): number {
   console.log('\n=== pin write outcome (client/src/lib/pinWrite.ts) ===\n');
   const results = [
     test('a 200 with the payload is fresh, the payload passed through', () => {
       assert.deepStrictEqual(pinWriteOutcome(reply(200, PAYLOAD)), { kind: 'fresh', pins: PAYLOAD });
+    }),
+    test('a 200 from an older server, whose payload has no persisted field, is fresh with no text', () => {
+      const { persisted: _, ...older } = PAYLOAD;
+      assert.deepStrictEqual(pinWriteOutcome(reply(200, older)), { kind: 'fresh', pins: older });
+    }),
+    test('a 200 with persisted: false is fresh with the reply as the rows, and says it is not on disk (#1012)', () => {
+      const body = { ...PAYLOAD, home: '/h', persisted: false };
+      assert.deepStrictEqual(pinWriteOutcome(reply(200, body)), { kind: 'fresh', pins: body, text: NOT_ON_DISK_TEXT });
+      assert.strictEqual(NOT_ON_DISK_TEXT, "Couldn't be written to disk — this change holds until the server restarts.");
     }),
     test('a 200 without the payload is saved, with the saved-no-list text', () => {
       assert.deepStrictEqual(pinWriteOutcome(reply(200, {})), { kind: 'saved', text: SAVED_NO_LIST_TEXT });

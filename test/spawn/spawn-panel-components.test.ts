@@ -358,6 +358,24 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('a pin that stands but is not on disk selects the project, closes the picker and shows the note until another project is picked (#1012)', async () => {
+      const old = ref('-o', 'oldie');
+      const NOTE = "Couldn't be written to disk";
+      const pinned = [{ dirName: '-o', name: 'oldie', path: '/home/me/oldie', lastActiveMs: 1, listed: true }];
+      serve({ projects: [...PROJECTS, old], older: [old], pin: () => ({ pinned, recent: [], older: [], home: '/home/me', persisted: false }) });
+      const { m } = await mount();
+      await click($(m.container, '.sp-more'));
+      assert.ok(!m.container.textContent?.includes(NOTE));
+      await click($(m.container, '.pin-pick .qp-term'));
+      assert.strictEqual(selects(m)[0].value, '-o');
+      assert.strictEqual(configReads, 2, 'the index was read again');
+      assert.ok(m.container.querySelector('.pin-pick') === null, 'the picker is closed');
+      assert.ok(m.container.textContent?.includes(NOTE), 'the note is shown');
+      await pick(selects(m)[0], '-a');
+      assert.ok(!m.container.textContent?.includes(NOTE), 'gone with the pick');
+      await m.unmount();
+    }));
+
     const labels = (m: Mounted) => [...m.container.querySelectorAll('.spawn-body .sp-label')].map(l => l.textContent);
     const accountField = (m: Mounted) => [...m.container.querySelectorAll<HTMLElement>('.sp-field')].find(x => x.querySelector('.sp-label')?.textContent === 'account');
     const accountSelect = (m: Mounted) => $<HTMLSelectElement>(accountField(m)!, '.sp-select select');

@@ -1,16 +1,17 @@
 /** Management › Projects mounted in a browser with `/api/pins` stubbed: "Loading…" while the read is out, and a failed read saying so with a Retry that
- * brings the rows (#859). */
+ * brings the rows (#859). A pin or unpin that stands but is not on disk moves the row and says so (#1012). */
 import assert from 'node:assert';
 
 import { act, createElement as h } from 'react';
 
-import { $, click, installDom, json, render, settle, test, type Dom } from '../client-dom.js';
-import { pins } from '../visual/fixtures/pins.js';
+import { $, click, installDom, json, render, settle, test, typeInto, type Dom } from '../client-dom.js';
+import { pins, pinsWithGone } from '../visual/fixtures/pins.js';
 
 export async function run(): Promise<number> {
   console.log('\n=== projects view component ===\n');
   const dom: Dom = installDom();
   const { default: ProjectsView } = await import('../../client/src/components/management/ProjectsView.js');
+  const { NOT_ON_DISK_TEXT } = await import('../../client/src/lib/pinWrite.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
 
@@ -40,6 +41,30 @@ export async function run(): Promise<number> {
       assert.ok($(m.container, '.pj-gone').textContent?.startsWith(chip), unlisted);
       await m.unmount();
     }
+  }));
+
+  tally(await test('a pin answered persisted: false moves the row, clears the filter as a clean pin does and shows the note under it (#1012)', async () => {
+    const offer = pins.older[0]!;
+    const row = { dirName: offer.dirName, name: offer.name, path: offer.path, lastActiveMs: offer.lastActiveMs, listed: true };
+    dom.onFetch((_url, init) => (init?.method === 'POST' ? json({ ...pins, pinned: [...pins.pinned, row], older: [], persisted: false }) : json(pins)));
+    const m = await render(h(ProjectsView));
+    const filter = $<HTMLInputElement>(m.container, '.pj-toolbar input');
+    await typeInto(filter, offer.name);
+    await click([...m.container.querySelectorAll('button')].find(b => b.textContent === 'Pin')!);
+    assert.strictEqual(filter.value, '');
+    assert.strictEqual([...m.container.querySelectorAll('button')].filter(b => b.textContent === 'Unpin').length, pins.pinned.length + 1);
+    assert.strictEqual($(m.container, '.pin-sub.err').textContent, NOT_ON_DISK_TEXT);
+    await m.unmount();
+  }));
+
+  tally(await test('unpinning a gone project answered persisted: false leaves no row to hold the note, so it shows beside the Pinned heading (#1012)', async () => {
+    dom.onFetch((_url, init) => json(init?.method === 'POST' ? { ...pins, persisted: false } : pinsWithGone));
+    const m = await render(h(ProjectsView));
+    const unpins = [...m.container.querySelectorAll('button')].filter(b => b.textContent === 'Unpin');
+    await click(unpins.at(-1)!);
+    assert.ok(!m.container.textContent?.includes('old-scripts'), 'the row is gone');
+    assert.strictEqual($(m.container, '.pin-saved.err').textContent, NOT_ON_DISK_TEXT);
+    await m.unmount();
   }));
 
   await dom.restore();

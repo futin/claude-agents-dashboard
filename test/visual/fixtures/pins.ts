@@ -14,7 +14,8 @@ export const pins: PinsResponse = {
   pinned: projectRefs.map(p => ({ dirName: p.dirName, name: p.name, path: p.path, lastActiveMs: p.lastActiveMs, listed: true })),
   recent: [],
   older: [{ dirName: '-Users-dev-code-atlas-docs', name: 'atlas-docs', path: `${HOME}/code/atlas-docs`, lastActiveMs: ago(9 * DAY + 40 * MIN) }],
-  home: HOME
+  home: HOME,
+  persisted: true
 };
 
 /** `pins` plus a pinned project whose folder is gone, so Projects draws the `Folder gone` chip. Git-stats lists the same dir as `missing`. */

@@ -11,7 +11,7 @@ interface Props {
   home: string;
   /** The dirName whose request is in flight — its button reads `Pinning…`, the rest wait. */
   busy: string | null;
-  /** Resolves null on success, else the reason to show under that row. */
+  /** Resolves null once the pin stands, else the reason to show under that row. */
   onPin: (dirName: string) => Promise<string | null>;
 }
 
