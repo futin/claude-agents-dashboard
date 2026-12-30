@@ -4,7 +4,7 @@ import assert from 'node:assert';
 
 import { act, createElement as h } from 'react';
 
-import { $, click, installDom, json, render, settle, test, typeInto, type Dom } from '../client-dom.js';
+import { $, click, installDom, json, keyDown, render, settle, test, typeInto, type Dom } from '../client-dom.js';
 import { pins, pinsWithGone } from '../visual/fixtures/pins.js';
 
 export async function run(): Promise<number> {
@@ -64,6 +64,42 @@ export async function run(): Promise<number> {
     await click(unpins.at(-1)!);
     assert.ok(!m.container.textContent?.includes('old-scripts'), 'the row is gone');
     assert.strictEqual($(m.container, '.pin-saved.err').textContent, NOT_ON_DISK_TEXT);
+    await m.unmount();
+  }));
+
+  tally(await test('a not-on-disk note goes once a reorder reaches the disk, and stays when the reorder does not (#1012)', async () => {
+    const offer = pins.older[0]!;
+    const row = { dirName: offer.dirName, name: offer.name, path: offer.path, lastActiveMs: offer.lastActiveMs, listed: true };
+    const after = { ...pins, pinned: [...pins.pinned, row], older: [] };
+    let order: () => Response = () => json({ error: 'Nope.' }, 500);
+    dom.onFetch((url, init) => (init?.method !== 'POST' ? json(pins) : url === '/api/pins/order' ? order() : json({ ...after, persisted: false })));
+    const m = await render(h(ProjectsView));
+    const notes = () => [...m.container.querySelectorAll('.pin-sub.err')].map(e => e.textContent);
+    await typeInto($<HTMLInputElement>(m.container, '.pj-toolbar input'), offer.name);
+    await click([...m.container.querySelectorAll('button')].find(b => b.textContent === 'Pin')!);
+    assert.deepStrictEqual(notes(), [NOT_ON_DISK_TEXT]);
+
+    await keyDown($(m.container, '.pin-grip'), 'ArrowDown');
+    await settle();
+    assert.ok(notes().includes(NOT_ON_DISK_TEXT), 'a refused reorder wrote nothing, so the note is still true');
+
+    order = () => json({ ...after, persisted: true });
+    await keyDown($(m.container, '.pin-grip'), 'ArrowDown');
+    await settle();
+    assert.deepStrictEqual(notes(), []);
+    assert.strictEqual($(m.container, '.pin-saved').className, 'pin-saved');
+    await m.unmount();
+  }));
+
+  tally(await test('a gone project\'s unpin note beside the heading gives way to Saved once a reorder reaches the disk (#1012)', async () => {
+    dom.onFetch((url, init) => json(init?.method !== 'POST' ? pinsWithGone : { ...pins, persisted: url === '/api/pins/order' }));
+    const m = await render(h(ProjectsView));
+    await click([...m.container.querySelectorAll('button')].filter(b => b.textContent === 'Unpin').at(-1)!);
+    assert.strictEqual($(m.container, '.pin-saved.err').textContent, NOT_ON_DISK_TEXT);
+    await keyDown($(m.container, '.pin-grip'), 'ArrowDown');
+    await settle();
+    assert.strictEqual($(m.container, '.pin-saved').className, 'pin-saved');
+    assert.strictEqual($(m.container, '.pin-saved').textContent, 'Saved');
     await m.unmount();
   }));
 

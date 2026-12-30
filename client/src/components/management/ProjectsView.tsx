@@ -60,8 +60,15 @@ export default function ProjectsView() {
   const [query, setQuery] = useState('');
   const [error, setError] = useState<{ dirName: string; text: string } | null>(null);
   const filterBlank = query.trim() === '';
+  /** The order write stores every pin, so once it is on disk an earlier pin's note is no longer true. One that is not on disk leaves the note standing. */
+  async function saveOrder(order: string[]): Promise<string | null> {
+    const text = await reorder(order);
+    if (text === null) setError(null);
+    return text;
+  }
+
   // The gap the drop line centres in: Lists rows abut, Tiles and Columns sit 6px apart.
-  const moves = usePinReorder(pins?.pinned ?? NO_PINS, busy, reorder, filterBlank, layout === 'lists' ? 0 : 6);
+  const moves = usePinReorder(pins?.pinned ?? NO_PINS, busy, saveOrder, filterBlank, layout === 'lists' ? 0 : 6);
 
   async function act(dirName: string, pinned: boolean, clearQuery: boolean): Promise<void> {
     if (busy) return;
