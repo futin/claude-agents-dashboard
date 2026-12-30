@@ -231,7 +231,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   }, []);
   // One follow-up for the reply window and the resume box: a window that ends takes its panel away, never the text (#889).
   const [followUp, setFollowUp] = useState('');
-  // Its take too: minimising the window, or its end, takes the mic off the screen and must not take what was said (#1013). `PROMPT_CAP` is the same number.
+  // Its take too: minimising the window, or its end, takes the mic off the screen and must not take what was said (#1013).
+  // The resume box stops at `PROMPT_CAP`, the same number today: lower that alone and a take overfills it.
   const dictation = useDictation(t => setFollowUp(cur => appendTranscript(cur, t, MESSAGE_TEXT_CAP)));
   const [composers, setComposers] = useState({ message: false, resume: false });
   const onComposer = useMemo(() => {
@@ -461,8 +462,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
 
               {/* One absolutely-positioned layer for every pinned thing, rather
                   than five: the panels keep stacking in normal flow inside it
-                  (MessagePanel's "gone" note over ResumePanel is the hand-off
-                  spawn.md documents), and the layer — not each panel — is what
+                  (MessagePanel's "gone" note stands over ResumePanel, the way on
+                  once a reply window closes), and the layer — not each panel — is what
                   caps at the stack's height and scrolls from there. */}
               <div className="chat-pinned" ref={pinnedRef}>
                 {/* Terminal permission dialog — a sign, not a control (it can only be

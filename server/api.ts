@@ -469,7 +469,7 @@ export async function serveTranscribe(
   if (refuseWrite(config, req, res)) return;
   if (!(await probeTranscribe(config))) return sendJson(res, 404, { error: 'no transcription engine' });
   // Cheap pre-buffer peek: refuse a second caller before its audio is ever
-  // read into memory, rather than after (see docs/subsystems/dictation.md).
+  // read into memory, rather than after.
   // This is an optimisation, not the authority — the `busy` mapping below,
   // driven by `transcribe()`'s own `inFlight` check, still has to stay:
   // `inFlight` only flips true once `transcribe()` starts, after the body
@@ -964,7 +964,7 @@ export async function serveRemoteAnswerToggle(
   if (!state) return sendJson(res, 409, { error: 'disabled by REMOTE_ANSWER=false' });
   // Switching off releases the waits we already hold — their terminal dialogs
   // appear within a second instead of sitting out the full window. One switch,
-  // both stores: a held plan is as remote as a held question.
+  // all three stores: a held plan or reply window is as remote as a held question.
   const released = body.enabled ? 0 : dismissAll() + dismissAllPlans() + dismissAllMessages();
   sendJson(res, 200, { ...state, released } satisfies RemoteAnswerToggleResponse);
 }
@@ -1382,7 +1382,7 @@ export async function serveNotifyTest(
  * that can see a session started from a terminal, by a second dashboard, or
  * before the last restart). Two more see the desktop app, whose `claude` child carries no id in its argv: its live registry records
  * (`desktopLiveSessionIds`, 409 `session is open in the desktop app`) and, for the seconds before the app writes one, the hand-over mark in
- * `desktop.ts` (409 `already resuming`). The chain is `resumeTarget` (server/lib/resume-target.ts); see docs/subsystems/spawn.md.
+ * `desktop.ts` (409 `already resuming`). The chain is `resumeTarget` (server/lib/resume-target.ts); see docs/subsystems/spawn-resume.md §Two writers.
  */
 export async function serveSpawn(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!getState(config).remoteAnswer) return sendJson(res, 404, { error: 'remote answers disabled' });

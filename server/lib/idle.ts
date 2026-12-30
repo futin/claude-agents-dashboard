@@ -48,10 +48,10 @@ export type IdleReading = number | null | Promise<number | null>;
 /**
  * Are they at the keyboard right now? Pure — the reading is the caller's to make.
  *
- * Three callers, one rule: `backAtDesk()` (`idle.ts`) releases held waits on it,
- * `shouldNotify`'s `requireAfk` clause suppresses a push on its inverse, and
- * `maybeSend` routes to the desk topic on it. It lived inline in the first two
- * and the third would have been a third copy.
+ * Two callers, one rule: `backAtDesk()` below releases held waits on it, and
+ * `routeTo` in `notify.ts` picks the desk topic on it. The `requireAfk` clause
+ * there (`afkClausePasses`) does not call this: it makes the same comparison
+ * itself, so change both.
  *
  * `thresholdSecs === 0` is false, not "always at the desk": zero disables the
  * idle gate everywhere else in the app, so it disables these too. A null reading

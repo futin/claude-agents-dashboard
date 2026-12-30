@@ -22,7 +22,7 @@
  * See `docs/subsystems/permission-notify.md`.
  */
 
-/** Backstop reaper. Long, because the primary clear is the transcript check. */
+/** Backstop reaper. Long, because the primary clear is the transcript check: a real prompt can sit for an hour, and past this its row loses `Allow?`. */
 export const PERMISSION_TTL_MS = 30 * 60_000;
 /** Cap on the hook-supplied message ("Claude needs your permission to use Bash"). */
 export const MESSAGE_CAP = 200;

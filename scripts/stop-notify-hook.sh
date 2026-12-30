@@ -1,7 +1,7 @@
 #!/bin/bash
 # stop-notify-hook.sh — Stop hook: report a finished turn, and, when you are
 # away, hold the turn open so a follow-up typed in the dashboard can continue
-# the model (docs/subsystems/remote-message.md).
+# the model (docs/subsystems/remote-message.md). One script for both on purpose: a second Stop hook would race this one's notify POST and push twice.
 #
 # Two paths out of every run (the token-renewal turn, CLAUDE_DASHBOARD_REFRESH, takes neither — see below):
 #   at the desk / feature off → POST /api/notify/event (the old fire-and-forget

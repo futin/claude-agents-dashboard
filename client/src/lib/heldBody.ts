@@ -2,8 +2,8 @@
  * heldBody.ts — which timeline body the chat drawer folds while a pinned panel shows the same thing.
  *
  * A held AskUserQuestion (or ExitPlanMode) renders twice: the pinned panel draws it from the pending store, and the tool_use record lands in the
- * transcript about a second into the hold, so the 3s tail draws it again as a `.cmsg-plan` body. The panel carries the controls, so it stays the full
- * rendering and the timeline copy folds until the hold ends (`docs/subsystems/remote-answer.md`).
+ * transcript about a second into the hold (probe, Claude Code 2.1.302, 2026-10-19), so the 3s tail draws it again as a `.cmsg-plan` body. The panel
+ * carries the controls, so it stays the full rendering and the timeline copy folds until the hold ends.
  */
 
 import type { ChatMessage } from '../../../shared/types';

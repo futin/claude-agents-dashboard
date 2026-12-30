@@ -1,6 +1,6 @@
 /**
  * Guards the launch panel's keep-open rule (#434): the scrim, Escape and Back refuse while a launch is pending OR a typed prompt or a
- * dictated take would be lost; ✕ refuses only mid-launch, the request's own guard (`docs/subsystems/spawn.md`). Source assertions, because this suite has no DOM; what the
+ * dictated take would be lost; ✕ refuses only mid-launch, the request's own guard. Source assertions, because this suite has no DOM; what the
  * exits do is tested mounted, in spawn-panel-components.test.ts.
  */
 import assert from 'node:assert';

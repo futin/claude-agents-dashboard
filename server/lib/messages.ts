@@ -110,7 +110,7 @@ export function messageSessionIds(): Set<string> {
 /**
  * Deliver the user's follow-up (or `dismiss: true` to let the session stop
  * now). Synchronous by design, same as `pending.answer`: two tabs racing means
- * the first wins and the second sees `not-found`, with no locking.
+ * the first wins and the second sees `not-found`, with no locking. Blank text is `malformed`: a bare send gives the model nothing to continue with.
  */
 export function answer(sessionId: string, body: unknown): MessageOutcome {
   const entry = store.get(sessionId);
@@ -145,7 +145,7 @@ export function cancel(sessionId: string, messageId: string): void {
 /**
  * Release every hold — the sessions stop normally. Used when the remote-answer
  * toggle switches off, alongside the question and plan `dismissAll()`s.
- * Returns how many were released.
+ * Returns how many were released. Headless holds go too: the switch means "stop accepting remote input", and they are not excused from that.
  */
 export function dismissAll(): number {
   const waiting = store.values();
@@ -164,9 +164,9 @@ export function resetStore(): void {
  * Release every terminal-backed hold if the user is back at the keyboard.
  * Returns how many. Headless holds are skipped: coming back to the desk gives
  * their sessions no terminal to type into, so the dashboard window stays the
- * only channel and stays open until answered, dismissed, or timed out. That
- * exemption is what makes this sweep differ from `pending.ts`/`plans.ts`, which
- * release everything.
+ * only channel and stays open until answered, dismissed, or timed out.
+ * `pending.ts` has the same exemption. `plans.ts` has none and needs none: a
+ * session the dashboard starts has no plan tools (`buildSpawnArgs`).
  *
  * The fail directions (unreadable idle, `idleSecs === 0`) live in
  * {@link backAtDesk}, shared with the other two stores.
