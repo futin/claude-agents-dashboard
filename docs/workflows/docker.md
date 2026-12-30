@@ -134,5 +134,5 @@ namespace — so the tailnet hostname is the only useful value.
     - server/lib/config.ts
     - server/lib/usage-alerts.ts
   kind: workflow
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
 -->

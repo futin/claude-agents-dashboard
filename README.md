@@ -91,7 +91,7 @@ in the app's **Settings** tab instead and need no restart.
 
 ### Acting on sessions from anywhere
 
-Answers, plan verdicts, messages and dictation are session write paths. All of them sit behind one write gate — this machine, a trusted tailnet, or
+Answers, plan verdicts, messages and dictation all sit behind one write gate — this machine, a trusted tailnet, or
 `ANSWER_TOKEN` — and the **Remote answers** toggle on the Board card turns them all off at once ([remote access](docs/subsystems/remote-access.md)).
 
 - **[Remote answers](docs/subsystems/remote-answer.md)** — answer a session's `AskUserQuestion` from your phone; the pick is delivered into the live
@@ -112,8 +112,8 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 - **[New session](docs/subsystems/spawn.md)** — the Board card's **+ New session** button starts a brand-new session from the dashboard: pick a recent
   (or pinned) project, write or dictate the prompt, choose model and effort, tap `Launch`. The server
   spawns a detached, headless `claude -p` in that project's directory and the row shows up a poll later, ordinary from then on.
-  - **Resume:** once its turn is over, a session started this way offers a **resume** composer in its chat drawer that relaunches the same session id, so
-    the same transcript continues and the same row wakes up.
+  - **Resume:** once its turn is over, and as long as its folder still exists, a session started this way offers a **resume** composer in its chat drawer
+    that relaunches the same session id, so the same transcript continues and the same row wakes up.
   - **Stop:** while the server still holds a handle on the child, the expanded row and the drawer's sidecar carry a two-tap **stop** control
     (`Stop session` → `Really stop?`, with `Force stop` if the graceful signal doesn't land).
   - **Desktop app:** on macOS with the Claude desktop app, the launch form also offers **Desktop**: a short first turn runs headless, then the session
@@ -145,7 +145,7 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
   - **History:** the recorded 5h and weekly utilization over the last N days.
 - **[Several accounts](docs/subsystems/accounts.md)** — with more than one Claude login on the machine, pick the account a session starts on, and continue one
   that stopped at a usage limit on another. The header chip becomes a switcher with every account's limits that also filters Sessions, each row carries its
-  account's badge, and the Usage tab compares them. Sign in and name accounts under Settings › Shared; nothing switches by itself.
+  account's badge, and the Usage tab compares them. Sign in, name and remove accounts under Settings › Shared; nothing switches by itself.
 
 <details>
 <summary>Usage › Forecast screenshot</summary>
@@ -229,14 +229,13 @@ claude plugin install claude-agents-dashboard@claude-agents-dashboard-marketplac
 - **`/kaizen`** — a post-mortem of a finished session. It appends one lesson line to `~/.claude/session-analytics-log.md`, which is what the **Analytics**
   tab reads; without it the tab stays empty.
 - **`/git-sync`** — the repo's git chores in one pass: commit what's lying around behind a secret scan, sync and verify the trunk, push it, and prune
-  branches proven merged. The trunk is pushed once it verifies; every deletion, branch push and stash change is asked first.
+  branches proven merged. Deletions, branch pushes and stash changes are asked first, unless a flag settles them; with nobody there, only merged work is pruned.
 
 The plugin also carries `plugin/lib/run-routine.mjs`, the wrapper every [routine](docs/subsystems/routines.md) runs: reconcile points launchd and cron at the
 installed copy, so Routines need the install too.
 
 The installed copy is a cached snapshot of GitHub's `main`, not a link to this checkout, so a skill edit in `plugin/` reaches a session only once it is
-committed and pushed and `pnpm plugin:sync` has run. The script compares `plugin/` with the installed copy, refuses a tree GitHub does not have (off
-`main`, uncommitted, unpushed or behind), reinstalls, and re-checks the result; restart Claude Code afterwards.
+committed and pushed and `pnpm plugin:sync` has run, which refuses a tree that is off `main`, uncommitted or unpushed. Restart Claude Code afterwards.
 
 ## How it works
 
@@ -250,10 +249,10 @@ for settings and opt-in usage recording, and the accounts list in `~/.claude/das
 - **Outbound calls:** exactly two kinds — the ntfy push (only when you configure a topic) and the usage-bar read from Anthropic's API (`SHOW_USAGE=false`
   turns it off). Besides those, the server runs local programs, none of them a third kind of call:
   - always, or as soon as the matching view or card is open: `ps` and `lsof` for session liveness on every scan; `security` for the keychain token and
-    `claude` for a token refresh while the usage bar is on; `git` behind the Git view; `gh pr view` behind the PR card; the
-    browser auto-open on `pnpm start`; `launchctl` or `crontab`, `pgrep`, `ps` and `sysctl` to install routines on start and check their runs;
+    `claude` for a token refresh while the usage bar is on; `git` behind the Git view and What's new; `gh pr view` behind the PR card; the
+    browser auto-open on `pnpm start`; `launchctl` or `crontab`, and `pgrep`, to install routines under `ROUTINES_OWNER=true`; `ps` and `sysctl` to check runs;
   - only on a setting or a press: `git fetch` on the pinned repos when you turn the Git fetch timer on, the fetch and push behind Pull and Push, `claude`
-    for spawns, routines and account sign-ins, `claude plugin list --json` for a launch that asks for the plugin trim,
+    for spawns, routines, account sign-ins and removals, `claude plugin list --json` for a launch that asks for the plugin trim,
     `ffmpeg` plus whisper for dictation, `ioreg` for the at-desk check behind pushes and held answers (macOS), and
     `open` for Open folder and the desktop-app hand-over.
 - **Writes:** the app never writes to transcripts. Every write endpoint — answers, messages, launches, git actions — is refused unless the request comes
@@ -291,10 +290,8 @@ tests on each one, and `feat` / `fix` / `perf` merges roll into the nightly rele
 
 ## Documentation
 
-[`docs/overview.md`](docs/overview.md) is the entry point — domains, data flow, principles, and the map of every doc; the HTTP routes are in
-`server/index.ts`, and each module's header comment describes its file. Per-subsystem deep
-dives (mechanism + invariants) live in [`docs/subsystems/`](docs/subsystems/); runnable procedures (configuration, Docker, the hook installer, the
-remote-answers hook, push-notification and dictation setup, CI and releases) in [`docs/workflows/`](docs/workflows/).
+[`docs/overview.md`](docs/overview.md) is the entry point — domains, data flow, principles, and a map of every doc in [`docs/subsystems/`](docs/subsystems/) and
+[`docs/workflows/`](docs/workflows/). The HTTP routes are in `server/index.ts`, and each module's header comment describes its file.
 
 ## Not included (yet)
 
@@ -307,5 +304,5 @@ remote-answers hook, push-notification and dictation setup, CI and releases) in 
     - scripts/
     - package.json
   kind: readme
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
 -->
