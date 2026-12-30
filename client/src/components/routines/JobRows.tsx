@@ -222,7 +222,10 @@ export default function JobRows({ text, onText, toolName, onToolName, onNoDay, e
   /** The name in the Add tool box, not in the text until it is added. The drawer holds it, so it outlives the row and this view. */
   toolName: string;
   onToolName(next: string): void;
-  /** Told whether the open Schedule row stands on Weekly with no day picked, and `false` on unmount. Must keep its identity across renders. */
+  /**
+   * Told whether the open Schedule row stands on Weekly with no day picked, and `false` on unmount. Only while it is open: a closed row shows the file's value
+   * again, so nothing is left unfinished. Must keep its identity across renders.
+   */
   onNoDay(noDay: boolean): void;
   errors: JobError[];
   readOnly: boolean;

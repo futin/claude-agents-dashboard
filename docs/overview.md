@@ -20,16 +20,9 @@ nothing here: `kill-guard.sh`, a `PreToolUse`/`Bash` guard that refuses unanchor
 
 ## Data flow
 
-1. The client polls `GET /api/sessions` every 3 seconds (the Settings tab retunes this, and
-   attaches the row count and time windows as query params).
-2. `server/lib/scan.ts` enumerates transcripts across `~/.claude/projects`, ranks them by
-   recency, and calls `server/lib/transcript.ts` to tail-read the last 256 KB of each —
-   enough to derive tokens, model, context window, current activity, and status.
-3. Detail views fetch lazily: subagents (`/api/sessions/:id`), chat pages
-   (`/api/sessions/:id/chat`), Claude config, analytics reports.
-
-No database, no cache layer beyond in-memory maps, no build step for the server (it runs
-via `tsx`, dev and prod alike).
+No database, no cache beyond in-memory maps, and no build step for the server: `tsx` runs it, in dev and prod alike. The client polls, and a row comes from
+the last 256 KB of its transcript, never a full parse per poll; only the task list needs the whole file, read once and then followed by its appended bytes.
+Everything else is fetched when its view opens.
 
 ## Principles
 
@@ -71,22 +64,10 @@ via `tsx`, dev and prod alike).
   validated and resolved against enumerated sets (`listTranscripts` and the shared listing, `findTranscript`'s directory names,
   `collectServablePaths`); anything else is a 400/404.
 
-## Repo layout
-
-- `server/` — the Node backend, run by `tsx` in dev and prod: `index.ts` dispatches, `api.ts` handles, `lib/` holds everything else.
-- `client/` — the Vite + React app: `src/components/` the views, `src/hooks/` the polls and writes, `src/lib/` their pure rules.
-- `shared/` — `types.ts`, the API contract, plus the five zero-dep modules both sides run (above).
-- `test/` — node-assert suites in feature folders, `test/guards/` for the source guards, `test/visual/` for `pnpm test:visual`.
-- `plugin/` — the installable Claude Code plugin, with the generated `plugin/lib/*.mjs`; `.claude-plugin/marketplace.json` points at it.
-- `scripts/` — the hook scripts `pnpm hooks:install` links, and the sources of the other `pnpm` scripts in `package.json`.
-
-Each server module's header comment says what it does and the rules it keeps; most client modules carry one too. This file maps the domains and the docs:
-read the module's header, then the owning doc from §Map.
-
 ## Map
 
-Every subsystem and workflow doc, one line each — read the relevant one before changing
-that area:
+Every subsystem and workflow doc, one line each — read the relevant one before changing that area. An area with no doc is read from the code: each server
+module's header comment says what it does and the rules it keeps, and most client modules carry one too. A doc holds contracts, decisions and operational facts.
 
 - [session-status](subsystems/session-status.md) — the status machine: how a row's status is derived, and the signals it reads
 - [session-scan](subsystems/session-scan.md) — which files become rows, and the listing, stat and tail caches behind the scan

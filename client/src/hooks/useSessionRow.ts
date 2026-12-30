@@ -11,10 +11,10 @@ const url = (id: string): string => `/api/sessions/${encodeURIComponent(id)}/row
 
 /**
  * Keeps a drawer's fetched session row live: while `id` is set, re-fetches its row every `refreshMs` and applies each answer through `nextSessionRow`,
- * so a turn ending or a permission prompt reaches the drawer's Resume composer and banner. Same `pollSeq` rule as the other polls; a failed tick keeps
- * the last row. Null `id` polls nothing. Shared by Routines' `useSessionRow` and the Sessions drawer's fallback row (`liveFallbackId`). Scheduled by
- * `startVisiblePoll` like the other drawer polls, so a hidden tab stops it and a returning one polls at once; no poll on start, since both callers fetched
- * the row themselves first.
+ * so a turn ending reaches the drawer's Resume composer. A Stop control and a permission banner never show here: `serveSessionRow` builds the row without
+ * `stopStates` or the permission waits. Same `pollSeq` rule as the other polls; a failed tick keeps the last row. Null `id` polls nothing. Shared by
+ * Routines' `useSessionRow` and the Sessions drawer's fallback row (`liveFallbackId`). Scheduled by `startVisiblePoll` like the other drawer polls, so a
+ * hidden tab stops it and a returning one polls at once; no poll on start, since both callers fetched the row themselves first.
  */
 export function useLiveSessionRow(id: string | null, setRow: Dispatch<SetStateAction<Session | null>>): void {
   const { settings: { refreshMs } } = useSettings();

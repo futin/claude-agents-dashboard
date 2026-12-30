@@ -1,6 +1,6 @@
 /**
  * routine-reconcile.ts — files in, OS jobs out (spec `docs/superpowers/specs/2026-10-19-scheduled-workflows-design.md` §Reconcile). The desired set is every
- * valid, enabled job file naming this machine; the installed set is this feature's launchd plists (mac) or the lines of its crontab marker block (wsl).
+ * valid, enabled job file in the folder; the installed set is this feature's launchd plists (mac) or the lines of its crontab marker block (wsl).
  * `planReconcile` diffs them without writing; `applyReconcile` applies the diff, one reconcile at a time. Every `launchctl`, `crontab` and `pgrep` goes
  * through the runner seam, and only labels and lines carrying this feature's prefix or markers are ever written or removed.
  */
@@ -102,7 +102,7 @@ function intervalDict(iv: CalendarInterval, indent: string): string {
 export function renderPlist(job: RoutineJob, env: Record<string, string>, paths: ReconcilePaths): string {
   const parsed = parseCron(job.cron);
   const intervals = parsed.ok ? toCalendarIntervals(parsed.cron) : null;
-  // The validator refuses both cases for any file naming mac, so a job reaching here with either is a caller bug, not a file error.
+  // The validator refuses both cases on mac, so a job reaching here with either is a caller bug, not a file error.
   if (!intervals) throw new Error(`${job.name}: cron has no launchd form`);
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
