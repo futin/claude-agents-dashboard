@@ -158,7 +158,7 @@ ${box(612, 88, 150, 46, ['transcribing'])}
     svg: `<svg viewBox="0 0 780 344" role="img" xmlns="http://www.w3.org/2000/svg">
     <title>Unmounting stops the tracks, which makes the stream inactive, which stops the recorder and fires stop</title>${DEFS}
     <g stroke="var(--line)" stroke-width="1.5" fill="var(--panel)">
-${box(15, 12, 150, 40, ['MessagePanel'])}
+${box(15, 12, 150, 40, ['ChatDrawer'])}
 ${box(205, 12, 150, 40, ['useDictation'])}
 ${box(395, 12, 150, 40, ['MediaStream'])}
 ${box(585, 12, 150, 40, ['MediaRecorder'])}
@@ -184,7 +184,7 @@ ${box(585, 12, 150, 40, ['MediaRecorder'])}
     </g>
 
     <g fill="var(--muted)" font-size="11" text-anchor="middle">
-      <text x="185" y="82">unmount, idle sweep</text>
+      <text x="185" y="82">unmount, drawer closed</text>
       <text x="375" y="167">stopTracks()</text>
       <text x="565" y="202">stream inactive</text>
       <text x="470" y="237">fires stop</text>

@@ -1,12 +1,10 @@
-import { useEffect } from 'react';
-
-import { useDictation } from '../hooks/useDictation';
+import type { DictationState } from '../hooks/useDictation';
 import { useTranscribeAvailable } from '../hooks/useTranscribeAvailable';
 import { fmtElapsed } from '../lib/dictation';
 
 /**
- * Tap-to-record mic for a text composer. Hands transcribed text to `onText`;
- * knows nothing about what the text is for.
+ * Tap-to-record mic for a text composer: the control only. The take is `dictation`, held by whoever holds the text it fills, so it goes on when this button
+ * leaves the screen (#1013).
  *
  * Two suppressed states, and the difference matters. No engine installed → not
  * rendered at all, because an explanation would be noise on every panel. No
@@ -14,24 +12,12 @@ import { fmtElapsed } from '../lib/dictation';
  * phone-over-plain-http case this feature exists for, and a silently dead
  * button is the worst outcome there.
  */
-export default function MicButton(
-  { onText, onTake, disabled = false }: {
-    onText: (text: string) => void;
-    /**
-     * Told whether a take is being recorded or transcribed, and `false` on unmount. Unmounting drops the take, so the overlay around the composer must
-     * hold its stray exits shut meanwhile (#945); required, so that a new composer cannot forget it.
-     */
-    onTake: (live: boolean) => void;
-    disabled?: boolean;
-  }
-) {
+export default function MicButton({ dictation, disabled = false }: { dictation: DictationState; disabled?: boolean }) {
   const available = useTranscribeAvailable();
-  const { phase, elapsed, error, toggle } = useDictation(onText);
-  // Not while the permission prompt is up: nothing has been said yet.
-  const live = phase === 'recording' || phase === 'transcribing';
-  useEffect(() => { onTake(live); return () => onTake(false); }, [live, onTake]);
+  const { phase, elapsed, error, toggle } = dictation;
 
-  if (!available) return null;
+  // A take that is on proves the engine, so its stop button does not wait for a new button's own answer.
+  if (!available && phase === 'idle' && !error) return null;
 
   const secure = typeof window !== 'undefined' && window.isSecureContext;
   if (!secure) {

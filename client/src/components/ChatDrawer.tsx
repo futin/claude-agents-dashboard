@@ -8,11 +8,14 @@ import PlanPanel from './PlanPanel';
 import MessagePanel from './MessagePanel';
 import { ContinueOn } from './ContinueOn';
 import ResumePanel from './ResumePanel';
+import TakeRow from './TakeRow';
 import UnsentNote from './UnsentNote';
 import { TasksCard } from './TasksCard';
 import { PrCard } from './PrCard';
 import { SessionStopControl } from './sessions/SessionStopControl';
 import { useContinueOffer } from '../hooks/useContinueOffer';
+import { useDictation } from '../hooks/useDictation';
+import { useGone } from '../hooks/useGone';
 import { useOverlayExit } from '../hooks/useOverlayExit';
 import { useSessionChat } from '../hooks/useSessionChat';
 import { useSessionSpend } from '../hooks/useSessionSpend';
@@ -32,6 +35,8 @@ import {
 } from '../lib/resume';
 import { heldBodyUuid } from '../lib/heldBody';
 import { replyDraftHeld } from '../lib/pendingReply';
+import { appendTranscript } from '../lib/dictation';
+import { MESSAGE_TEXT_CAP } from '../lib/textCaps';
 import { latestNextStep, latestSuggestion } from '../lib/composer';
 import { formatInterval } from '../lib/settings';
 import { folderPill, surfacePill } from '../lib/surface';
@@ -226,6 +231,17 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   }, []);
   // One follow-up for the reply window and the resume box: a window that ends takes its panel away, never the text (#889).
   const [followUp, setFollowUp] = useState('');
+  // Its take too: minimising the window, or its end, takes the mic off the screen and must not take what was said (#1013). `PROMPT_CAP` is the same number.
+  const dictation = useDictation(t => setFollowUp(cur => appendTranscript(cur, t, MESSAGE_TEXT_CAP)));
+  const [composers, setComposers] = useState({ message: false, resume: false });
+  const onComposer = useMemo(() => {
+    const report = (k: 'message' | 'resume') => (shown: boolean) => setComposers(cur => (cur[k] === shown ? cur : { ...cur, [k]: shown }));
+    return { message: report('message'), resume: report('resume') };
+  }, []);
+  const composerShown = composers.message || composers.resume;
+  const { clearError: clearTakeError } = dictation;
+  // An error the composer showed has been read. One that comes with no composer on screen is still to be, so it waits in the row for discard.
+  useLayoutEffect(() => { if (!composerShown) clearTakeError(); }, [composerShown, clearTakeError]);
   /** Follow-ups a next-step tap replaced in the box. Kept here for the same reason. */
   const [asides, setAsides] = useState<readonly string[]>([]);
   const onAside = (text: string) => setAsides(cur => [...cur, text]);
@@ -235,15 +251,16 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   // The follow-up counts on its own: a panel reports it only while its box shows, and the note above is there when none does.
   const followUpNow = useRef(followUp);
   followUpNow.current = followUp;
-  const holdsText = (): boolean => keepOpen.current || followUpNow.current.trim() !== '';
+  const takeNow = useRef(dictation.live);
+  takeNow.current = dictation.live;
+  const holdsText = (): boolean => keepOpen.current || takeNow.current || followUpNow.current.trim() !== '';
   const strayExit = useOverlayExit(onClose, holdsText);
   // Another session's chat unmounts this one, and a copy is started with a fixed line, not with what waits here (#889). Asked when the start is answered, so
   // text typed meanwhile counts.
   // A start can also be answered after this chat was closed: by then another one may be open, with its own text, and this drawer knows nothing of it.
-  const closed = useRef(false);
-  useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
+  const gone = useGone();
   const openCopy = onOpenSession && ((id: string): boolean => {
-    if (closed.current || holdsText()) return false;
+    if (gone() || holdsText()) return false;
     onOpenSession(id);
     return true;
   });
@@ -465,13 +482,14 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
 
                 {asides.length > 0 && <UnsentNote texts={asides} onDiscard={() => setAsides([])} />}
                 {strandedFollowUp && <UnsentNote texts={[followUp]} onDiscard={() => setFollowUp('')} />}
+                {!composerShown && (dictation.phase !== 'idle' || dictation.error) && <TakeRow dictation={dictation} />}
 
                 {/* And for a turn-end reply window. One-entry-per-session per store and
                     a session parks on one thing at a time, so at most one of the three
                     panels renders. */}
                 <MessagePanel
                   state={message} text={followUp} setText={setFollowUp} onAside={onAside} suggestion={suggestion} nextStep={nextStep}
-                  onDraft={onDraft.message}
+                  dictation={dictation} onComposer={onComposer.message} onDraft={onDraft.message}
                 />
 
                 {/* The opposite case: a dashboard session whose turn is OVER — window
@@ -482,7 +500,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                 {canResume && (
                   <ResumePanel
                     session={session} text={followUp} setText={setFollowUp} onAside={onAside} suggestion={suggestion} nextStep={nextStep}
-                    continueOn={offer} onDraft={onDraft.resume}
+                    continueOn={offer} dictation={dictation} onComposer={onComposer.resume} onDraft={onDraft.resume}
                   />
                 )}
 

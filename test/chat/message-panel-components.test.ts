@@ -28,12 +28,18 @@ export async function run(): Promise<number> {
   console.log('\n=== message panel component ===\n');
   const dom: Dom = installDom();
   const { default: Panel } = await import('../../client/src/components/MessagePanel.js');
+  const { useDictation } = await import('../../client/src/hooks/useDictation.js');
+  const { appendTranscript } = await import('../../client/src/lib/dictation.js');
+  /** What the panel said about its composer being on screen. */
+  const composer: boolean[] = [];
+  const onComposer = (shown: boolean) => { composer.push(shown); };
   /** Typed texts a next-step tap set aside, which `ChatDrawer` shows in a note. */
   const asides: string[] = [];
   /** Holds the box's text, as `ChatDrawer` does. */
-  function MessagePanel(props: Omit<Parameters<typeof Panel>[0], 'text' | 'setText' | 'onAside'>) {
+  function MessagePanel(props: Omit<Parameters<typeof Panel>[0], 'text' | 'setText' | 'onAside' | 'dictation' | 'onComposer'>) {
     const [text, setText] = useState('');
-    return h(Panel, { ...props, text, setText, onAside: t => asides.push(t) });
+    const dictation = useDictation(t => setText(cur => appendTranscript(cur, t, 4000)));
+    return h(Panel, { ...props, text, setText, dictation, onComposer, onAside: t => asides.push(t) });
   }
   const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
   const { OWN_REPLY_PLACEHOLDER } = await import('../../client/src/components/ComposerSuggestion.js');
@@ -231,6 +237,26 @@ export async function run(): Promise<number> {
       assert.strictEqual(drafts.at(-1), true);
       await m.unmount();
       assert.strictEqual(drafts.at(-1), false);
+    }));
+
+    tally(await test('onComposer follows the composer: off when minimised, gone, sent, without a window and on unmount', async () => {
+      composer.length = 0;
+      const st = makeState({ pending: win('m1', 60) }).state;
+      const m = await render(h(MessagePanel, { state: st, suggestion: null }));
+      const now = () => composer.at(-1);
+      assert.strictEqual(now(), true);
+      await click($(m.container, '.qp-min'));
+      assert.strictEqual(now(), false, 'minimised');
+      await click($(m.container, '.qp-minrow'));
+      assert.strictEqual(now(), true, 'expanded');
+      for (const over of [{ phase: 'gone' }, { phase: 'sent' }, { pending: null }] as Partial<PendingMessageState>[]) {
+        await m.rerender(h(MessagePanel, { state: { ...st, ...over }, suggestion: null }));
+        assert.strictEqual(now(), false, JSON.stringify(over));
+        await m.rerender(h(MessagePanel, { state: st, suggestion: null }));
+        assert.strictEqual(now(), true, 'back');
+      }
+      await m.unmount();
+      assert.strictEqual(now(), false, 'unmounted');
     }));
 
     tally(await test('an accepted send empties the box, but not of words typed since; a send that is not accepted leaves it', async () => {

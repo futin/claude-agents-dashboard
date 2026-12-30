@@ -50,7 +50,7 @@ below show what it buys and what it costs.
    applies the same rule to `getUserMedia` rejections.
 3. [The recorder lifecycle, and the two races hiding in it](./guide/recorder-lifecycle.md) —
    state vs. refs, one interval driving two features, and the two distinct windows in
-   which a panel can die underneath a live microphone.
+   which a drawer can close underneath a live microphone.
 
 ## Not yet covered
 

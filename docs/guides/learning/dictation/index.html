@@ -112,7 +112,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 2rem 0; }
 <ul>
 <li><a href="#recorder-lifecycle--state-vs-refs">State vs. refs</a></li>
 <li><a href="#recorder-lifecycle--one-interval-drives-two-features">One interval drives two features</a></li>
-<li><a href="#recorder-lifecycle--race-one-the-panel-closes-while-the-permission-prompt-is-open">Race one: the panel closes while the permission prompt is open</a></li>
+<li><a href="#recorder-lifecycle--race-one-the-drawer-closes-while-the-permission-prompt-is-open">Race one: the drawer closes while the permission prompt is open</a></li>
 <li><a href="#recorder-lifecycle--race-two-onstop-fires-because-you-cleaned-up">Race two: <code>onstop</code> fires <em>because</em> you cleaned up</a></li>
 <li><a href="#recorder-lifecycle--the-hook-does-not-know-a-textarea-exists">The hook does not know a textarea exists</a></li>
 </ul></li>
@@ -208,7 +208,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 2rem 0; }
 <ol>
 <li><a href="#why-local-whisper">Why local whisper at all</a> — the privacy constraint that is the parent of every piece of subprocess machinery in the backend.</li>
 <li><a href="#render-gate">The render gate: three states, and the middle one is the whole lesson</a> — hidden vs. disabled-and-labelled vs. live, plus the runtime error taxonomy that applies the same rule to <code>getUserMedia</code> rejections.</li>
-<li><a href="#recorder-lifecycle">The recorder lifecycle, and the two races hiding in it</a> — state vs. refs, one interval driving two features, and the two distinct windows in which a panel can die underneath a live microphone.</li>
+<li><a href="#recorder-lifecycle">The recorder lifecycle, and the two races hiding in it</a> — state vs. refs, one interval driving two features, and the two distinct windows in which a drawer can close underneath a live microphone.</li>
 </ol>
 <h3 id="readme--not-yet-covered">Not yet covered</h3>
 <p>This guide was recorded part-way through the session, so four concepts from the subsystem have no chapter yet. They are listed here rather than silently omitted:</p>
@@ -270,14 +270,12 @@ hr { border: none; border-top: 1px solid var(--line); margin: 2rem 0; }
 <h2 id="render-gate">The render gate: three states, and the middle one is the whole lesson</h2>
 <p class="backlink"><a href="#readme">← back to contents</a></p>
 <p><strong>What it does.</strong> <code>MicButton</code> can render three different ways before a single byte of audio exists — nothing at all, a dead-but-labelled button, or the working mic:</p>
-<div class="codewrap"><pre><code>// client/src/components/MicButton.tsx:28-43
+<div class="codewrap"><pre><code>// client/src/components/MicButton.tsx:16-29
   const available = useTranscribeAvailable();
-  const { phase, elapsed, error, toggle } = useDictation(onText);
-  // Not while the permission prompt is up: nothing has been said yet.
-  const live = phase === 'recording' || phase === 'transcribing';
-  useEffect(() =&gt; { onTake(live); return () =&gt; onTake(false); }, [live, onTake]);
+  const { phase, elapsed, error, toggle } = dictation;
 
-  if (!available) return null;
+  // A take that is on proves the engine, so its stop button does not wait for a new button's own answer.
+  if (!available &amp;&amp; phase === 'idle' &amp;&amp; !error) return null;
 
   const secure = typeof window !== 'undefined' &amp;&amp; window.isSecureContext;
   if (!secure) {
@@ -386,7 +384,7 @@ export function micErrorMessage(err: unknown): string {
 <section>
 <h2 id="recorder-lifecycle">The recorder lifecycle, and the two races hiding in it</h2>
 <p class="backlink"><a href="#readme">← back to contents</a></p>
-<p><strong>The mental model for this file:</strong> <code>useDictation</code> is a small state machine wrapped around one browser object that has its own, <em>different</em> state machine — and the two can be torn down by a third party (the panel unmounting) at any moment. Most of what looks like extra code is there because those three clocks do not agree.</p>
+<p><strong>The mental model for this file:</strong> <code>useDictation</code> is a small state machine wrapped around one browser object that has its own, <em>different</em> state machine — and the two can be torn down by a third party (the drawer unmounting) at any moment. Most of what looks like extra code is there because those three clocks do not agree.</p>
 <div class="diagram"><svg viewBox="0 0 820 300" role="img" xmlns="http://www.w3.org/2000/svg">
     <title>idle to requesting to recording to transcribing, with a rejection path and an unmount exit</title>
     <defs>
@@ -441,7 +439,7 @@ export function micErrorMessage(err: unknown): string {
   </svg></div>
 <p class="caption">Two of the four transitions out of <code>requesting</code> are failure paths — one of them has no user in it.</p>
 <h3 id="recorder-lifecycle--state-vs-refs">State vs. refs</h3>
-<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:29-38  (comment elided)
+<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:33-42  (comment elided)
   const [phase, setPhase] = useState&lt;DictationPhase&gt;('idle');
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState('');
@@ -453,7 +451,7 @@ export function micErrorMessage(err: unknown): string {
 <p><code>phase</code> and <code>elapsed</code> are state because they <em>are</em> the UI — <code>🎙</code> versus <code>0:07</code> versus <code>…</code>. <code>recorderRef</code> and <code>streamRef</code> are refs because nothing renders them; they are resources with a <code>.stop()</code> that must be callable from a cleanup function.</p>
 <p><strong>The bad alternative</strong> — <code>const [recorder, setRecorder] = useState&lt;MediaRecorder|null&gt;(null)</code> — is a common first draft and it fails twice. It re-renders the whole panel every time you obtain an object nobody displays; and worse, an unmount cleanup that closes over <code>recorder</code> sees whatever value existed <em>when that effect last ran</em>. You end up calling <code>.stop()</code> on a stale object, or on <code>null</code>, while the real recorder keeps the mic light on.</p>
 <h3 id="recorder-lifecycle--one-interval-drives-two-features">One interval drives two features</h3>
-<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:47-57
+<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:51-61
   useEffect(() =&gt; {
     if (phase !== 'recording') return;
     setElapsed(0);
@@ -468,9 +466,9 @@ export function micErrorMessage(err: unknown): string {
 <p>Two features share this one timer: the visible <code>0:07</code> counter, and the hard 120-second cap that keeps a forgotten recording from running until the tab dies.</p>
 <p><strong>The bad alternative</strong> is the obvious one — a <code>setInterval</code> for the display plus a separate <code>setTimeout(stop, 120_000)</code> for the cap. It reads cleaner, one timer per job. But now two clocks measure the same span, and they <em>will</em> disagree: <code>setInterval</code> drifts under load and is throttled hard in a backgrounded tab, <code>setTimeout</code> drifts differently. The user watches the counter reach <code>1:58</code> and the recording cuts, or it passes <code>2:04</code> and keeps going. Neither is broken exactly — but the number on screen has stopped governing the cap, so you can no longer debug one by looking at the other.</p>
 <p>Deriving both from a single <code>Date.now()</code> baseline means the cap fires <em>because</em> the displayed number hit 120. There is one clock, and it is the one you can see. Note also that <code>started</code> is captured once rather than counting ticks: throttled or dropped ticks make the counter jump, but never make it lie.</p>
-<h3 id="recorder-lifecycle--race-one-the-panel-closes-while-the-permission-prompt-is-open">Race one: the panel closes while the permission prompt is open</h3>
-<p>This hook lives inside <code>MicButton</code>, which three panels mount: <code>ResumePanel</code> and <code>SpawnPanel</code> (each composing a prompt) and <code>MessagePanel</code>, the turn-end reply window. The race below is <code>MessagePanel</code>'s, because per <a href="../../../subsystems/remote-message.md"><code>docs/subsystems/remote-message.md</code> <span class="ext">↗</span></a> that panel has an <strong>idle sweep that tears it down on its own</strong>, with nobody clicking anything. So: you tap the mic, iOS puts up "Allow microphone?", you hesitate, and the panel dies underneath the dialog.</p>
-<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:104-116  (comment elided)
+<h3 id="recorder-lifecycle--race-one-the-drawer-closes-while-the-permission-prompt-is-open">Race one: the drawer closes while the permission prompt is open</h3>
+<p>This hook is called by the two components that hold the text a take fills: <code>ChatDrawer</code> (the follow-up its <code>MessagePanel</code> and <code>ResumePanel</code> both show) and <code>SpawnPanel</code> (the prompt). <code>MicButton</code> only draws it, so a panel that goes away leaves the take running. The drawer going away does not, and the permission prompt alone does not hold the drawer open, since nothing has been said yet. So: you tap the mic, iOS puts up "Allow microphone?", you hesitate, and go Back out of the chat with the dialog still up.</p>
+<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:108-119  (comment elided)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!liveRef.current) {
@@ -482,7 +480,7 @@ export function micErrorMessage(err: unknown): string {
       const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);</code></pre></div>
 <p>You then tap "Allow" — and <code>getUserMedia</code> resolves, handing a <strong>live microphone stream to a component that no longer exists</strong>. Nothing will ever clean it up, because the cleanup already ran, before this stream existed. The mic indicator stays lit until the tab dies. The check right after the <code>await</code> is the fix: not live, so stop the tracks here and arm nothing.</p>
 <h4 id="recorder-lifecycle--why-a-ref-and-not-the-usual-let-live">Why a ref, and not the usual <code>let live</code></h4>
-<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:35-37
+<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:39-41
   // Same liveness idiom as useRemoteAnswer.ts's `let live`, adapted to a ref:
   // `start` is a memoized callback that outlives any one effect run, so the
   // flag has to survive in something a later effect can still flip off.</code></pre></div>
@@ -490,7 +488,7 @@ export function micErrorMessage(err: unknown): string {
 <p>A rule of thumb worth keeping: <strong><code>let live</code> when the async work begins and ends inside one effect; a ref when the async work is started by something that outlives the effect.</strong></p>
 <h3 id="recorder-lifecycle--race-two-onstop-fires-because-you-cleaned-up">Race two: <code>onstop</code> fires <em>because</em> you cleaned up</h3>
 <p>This one is genuinely surprising the first time.</p>
-<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:64-70
+<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:68-74
   useEffect(() =&gt; {
     liveRef.current = true;
     return () =&gt; {
@@ -499,13 +497,13 @@ export function micErrorMessage(err: unknown): string {
     };
   }, [stopTracks]);</code></pre></div>
 <p>The unmount cleanup stops the stream's tracks. Reasonable. But per the MediaStream Recording spec, ending all of a stream's tracks makes the stream <strong>inactive</strong>, and an inactive stream <strong>stops the recorder</strong>, which <strong>fires its <code>stop</code> event</strong>. So the cleanup does not merely release the mic — it triggers the recorder's own stop handler on the way out:</p>
-<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:119-122
+<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:122-125
       rec.onstop = () =&gt; {
         stopTracks();
         void upload(new Blob(chunks, { type: rec.mimeType || mimeType || 'audio/mp4' }));
       };</code></pre></div>
 <p>Which calls <code>upload</code>. Which is why <code>upload</code> opens with the second liveness check:</p>
-<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:80-81
+<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:84-85
     if (!liveRef.current) return;
     setPhase('transcribing');</code></pre></div>
 <div class="diagram"><svg viewBox="0 0 780 344" role="img" xmlns="http://www.w3.org/2000/svg">
@@ -519,7 +517,7 @@ export function micErrorMessage(err: unknown): string {
     <g stroke="var(--line)" stroke-width="1.5" fill="var(--panel)">
       <rect x="15" y="12" width="150" height="40" rx="6"/>
       <g class="boxlabel">
-        <text x="90" y="37">MessagePanel</text>
+        <text x="90" y="37">ChatDrawer</text>
       </g>
       <rect x="205" y="12" width="150" height="40" rx="6"/>
       <g class="boxlabel">
@@ -555,7 +553,7 @@ export function micErrorMessage(err: unknown): string {
     </g>
 
     <g fill="var(--muted)" font-size="11" text-anchor="middle">
-      <text x="185" y="82">unmount, idle sweep</text>
+      <text x="185" y="82">unmount, drawer closed</text>
       <text x="375" y="167">stopTracks()</text>
       <text x="565" y="202">stream inactive</text>
       <text x="470" y="237">fires stop</text>
@@ -566,13 +564,13 @@ export function micErrorMessage(err: unknown): string {
     </g>
   </svg></div>
 <p class="caption">The cleanup is what fires <code>onstop</code> — the guard exists so the correct behaviour is survivable.</p>
-<p>Without that check the app would POST a clip of up to 8MB, occupy the server's <strong>single-flight transcription slot</strong> — only one whisper run exists at a time, and everyone else gets a 429 — burn several seconds of CPU, and hand the transcript to a <code>setPhase</code> on a component nobody is looking at. You would be starving a real user's dictation to transcribe audio for a dead panel.</p>
+<p>Without that check the app would POST a clip of up to 8MB, occupy the server's <strong>single-flight transcription slot</strong> — only one whisper run exists at a time, and everyone else gets a 429 — burn several seconds of CPU, and hand the transcript to a <code>setPhase</code> on a component nobody is looking at. You would be starving a real user's dictation to transcribe audio for a closed drawer.</p>
 <p><strong>The bad alternative</strong> here is not "no check". It is the tempting-looking fix of <em>not stopping tracks in the cleanup</em>, since that is what sets the cascade off. Do not. On iOS a stream you never explicitly stop leaves the orange mic dot lit and holds the microphone against other apps. The hook comment is blunt about it: a mic indicator still lit after you stopped reads as a bug, and on iOS it is one.</p>
 <p>So the cascade is the <em>correct</em> behaviour, and the guard exists to make correct behaviour survivable. Two checks, two genuinely different windows: <code>start</code>'s covers a stream <strong>still resolving</strong>, <code>upload</code>'s covers a recording <strong>already running</strong>. Neither subsumes the other.</p>
 <h3 id="recorder-lifecycle--the-hook-does-not-know-a-textarea-exists">The hook does not know a textarea exists</h3>
-<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:28
+<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:32
 export function useDictation(onText: (text: string) =&gt; void): DictationState {</code></pre></div>
-<p>The transcript leaves through a callback. <code>useDictation</code> never imports <code>MessagePanel</code>, never touches a value or a setter, and never learns that the text becomes a Claude Code reply. <code>MessagePanel</code> folds it in with <code>appendTranscript</code>, and so do <code>ResumePanel</code> and <code>SpawnPanel</code>. <code>MicButton</code> is equally ignorant — it hands text to <code>onText</code> and knows nothing about what the text is for.</p>
+<p>The transcript leaves through a callback. <code>useDictation</code> never imports <code>ChatDrawer</code>, never touches a value or a setter, and never learns that the text becomes a Claude Code reply. <code>ChatDrawer</code> folds it in with <code>appendTranscript</code>, and so does <code>SpawnPanel</code>. <code>MicButton</code> is equally ignorant — it draws the take and knows nothing about what the text is for.</p>
 <p><strong>The bad alternative</strong> is passing the textarea's <code>value</code>/<code>setValue</code> pair into the hook. Fewer moving parts today. But then the hook owns the append-versus-replace policy, the 4000-character cap, and the never-auto-send rule — three decisions that belong to the composer, not to the microphone. And <code>appendTranscript</code> would stop being a pure function testable with node-assert and no DOM, which is exactly how this repo tests client code; <a href="../../../../client/src/lib/dictation.ts"><code>client/src/lib/dictation.ts</code> <span class="ext">↗</span></a> says so in its own header comment.</p>
 <p>The seam pays off concretely: the mic drops into any composer, and the interesting logic — mime picking, error copy, elapsed formatting, transcript folding — sits in a 75-line pure module with zero browser API in it.</p>
 <hr>

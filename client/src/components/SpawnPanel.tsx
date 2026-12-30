@@ -4,6 +4,7 @@ import TokenPrompt from './TokenPrompt';
 import MicButton from './MicButton';
 import PinPicker from './PinPicker';
 import { useAccounts } from '../hooks/useAccounts';
+import { useDictation } from '../hooks/useDictation';
 import { useOverlayExit } from '../hooks/useOverlayExit';
 import { useConfigsIndex } from '../hooks/useConfigs';
 import { usePins } from '../hooks/usePins';
@@ -147,8 +148,8 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
 
   // The scrim, Escape and Back are stray exits: they also leave a typed prompt or a take being dictated into it standing, so only ✕ and Cancel discard one.
   // The name field alone does not count.
-  const [taking, setTaking] = useState(false);
-  const keepOpen = pending || taking || prompt.trim() !== '';
+  const dictation = useDictation(t => setPrompt(cur => appendTranscript(cur, t, PROMPT_CAP)));
+  const keepOpen = pending || dictation.live || prompt.trim() !== '';
   const strayExit = useOverlayExit(onClose, () => keepOpen);
 
   /** A pin that stands closes the picker, row and all, so a text that came with it shows here, under the project it selected. */
@@ -395,7 +396,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
         </div>
 
         <div className="spawn-foot">
-          <MicButton disabled={pending} onTake={setTaking} onText={t => setPrompt(cur => appendTranscript(cur, t, PROMPT_CAP))} />
+          <MicButton dictation={dictation} disabled={pending} />
           <span className="spacer" />
           <button type="button" className="qp-term" disabled={pending} onClick={close}>
             Cancel

@@ -549,6 +549,28 @@ export async function run(): Promise<number> {
       await m.unmount();
       await macrotask();
     }));
+
+    tally(await test('Cancel during a take, which closes the form, stops the microphone and uploads nothing', async () => {
+      resetTranscribeCache();
+      serve();
+      const devices = navigator.mediaDevices;
+      let stopped = 0;
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() { stopped++; } }] }) } });
+      try {
+        const { m, closes } = await mount();
+        await macrotask();
+        await click($(m.container, '.spawn-foot .qp-mic'));
+        assert.strictEqual($(m.container, '.spawn-foot .qp-mic').className, 'qp-mic rec');
+        await click($(m.container, '.spawn-foot .qp-term'));
+        assert.strictEqual(closes.length, 1);
+        await m.unmount(); // what the owner does on `onClose`
+        assert.strictEqual(stopped, 1);
+        assert.ok(!dom.calls.some(c => c.url === '/api/transcribe'));
+        await macrotask();
+      } finally {
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: devices });
+      }
+    }));
   } finally {
     if (savedRecorder) Object.defineProperty(g, 'MediaRecorder', savedRecorder);
     else delete g.MediaRecorder;

@@ -43,6 +43,13 @@ code, but a phone user who never sees it has no way to learn dictation exists, o
 doesn't work *here*. A visibly dead button that names the fix is the honest failure mode —
 the alternative is a support question that starts with "the mic never showed up."
 
+`MicButton` is the control only. The take behind it is `useDictation`'s, called by the component that holds the text it fills: `ChatDrawer` for the follow-up,
+`SpawnPanel` for the prompt. So a take outlives the composer it was started in, as the typed text does (#1013). Minimising the reply window, its end, a sent
+reply and the resume box going away each take the mic off the screen, and none of them drops what was said. Exactly one mic shows while a take is on: the
+button in the composer's action row, or, where no composer is drawn, the same button in a small row over the pinned panels (`TakeRow`). The panels tell the
+drawer which it is through `onComposer`. A take that fails while the row shows it says why there until **discard**. One that ends in text leaves it in the
+follow-up, so the next composer or the "This text was not sent." note has it.
+
 ### When the mic is refused after the gate
 
 A secure context only buys the right to *ask*. `getUserMedia` can still reject, and the
@@ -111,10 +118,10 @@ tap → MediaRecorder → POST /api/transcribe → ffmpeg (→ 16kHz mono wav) �
 
 ## Append, never send: the transcript is a draft, not an instruction
 
-`onText` hands the transcript to `MessagePanel`, which folds it in with
-`appendTranscript` — space-joined onto whatever is already typed, truncated to the
-textarea's cap rather than silently overflowing it. The cap is a required argument: each composer passes its own box's (`MESSAGE_TEXT_CAP` here,
-`PROMPT_CAP` in `ResumePanel` and `SpawnPanel`), so dictation never overfills a smaller box. It never touches **send**.
+`onText` hands the transcript to the component that holds the text, `ChatDrawer` or `SpawnPanel`, which folds it in with
+`appendTranscript` — space-joined onto whatever is already typed, truncated to the cap it is given rather than silently overflowing the box.
+`SpawnPanel` passes its own box's `PROMPT_CAP`. `ChatDrawer` holds one text for the reply and resume boxes and passes `MESSAGE_TEXT_CAP` for both; the
+resume box itself stops at `PROMPT_CAP`, the same 4000 today, so lowering `PROMPT_CAP` alone would let a take overfill that box. It never touches **send**.
 
 Two reasons, and either alone would be enough. First, `base.en` mangles code identifiers
 often enough that unreviewed dictated text reaching the model is a worse outcome than
@@ -230,14 +237,14 @@ every other dictation read 429 until both spawns ran out their 30s timeouts. The
 off `res`, not `req`: a request's own `close` fires once its body has been read, so it would
 abort every transcription.
 
-Closing the composer counts as going away too (#862): `useDictation` aborts its upload when it unmounts, which closes the connection. Before that the request
+Closing the chat drawer or the launch panel counts as going away too (#862): `useDictation` aborts its upload when it unmounts, which closes the connection. Before that the request
 ran on for a transcript nobody would see, and the next recording got a 429 until it ended.
 
 The guard is cheap, and the app is single-user, so this is all it needs; see [accepted
 limits](#accepted-limits) for what it does not bound.
 
-A stray exit does not close the composer mid-take (#945). While a take is recorded or transcribed `MicButton` says so through its required `onTake`, and the
-chat drawer and the launch panel then refuse Escape, the backdrop and Back, as they do for typed text
+A stray exit does not close either mid-take (#945). While a take is recorded or transcribed (the hook's `live`), with a composer on screen or without, the
+chat drawer and the launch panel refuse Escape, the backdrop and Back, as they do for typed text
 ([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)). ✕ and Cancel still close and drop the take. The permission prompt alone holds nothing, since
 nothing has been said yet.
 
@@ -295,6 +302,8 @@ token as the minimum. The mitigations above are what stand behind the gate.
     - client/src/hooks/useDictation.ts
     - client/src/hooks/useTranscribeAvailable.ts
     - client/src/components/MicButton.tsx
+    - client/src/components/TakeRow.tsx
+    - client/src/components/ChatDrawer.tsx
     - client/src/lib/dictation.ts
     - client/src/components/MessagePanel.tsx
     - client/src/components/ResumePanel.tsx
