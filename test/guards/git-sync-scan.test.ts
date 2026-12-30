@@ -21,6 +21,9 @@ function test(name: string, fn: () => void): boolean {
 /** Calls where what follows `'--'` is a worktree directory or a branch name, never a pathspec. `checkout <trunk> --` passes nothing after it. */
 const NOT_A_PATHSPEC = [/'worktree', 'remove'/, /'branch', '(?:-D|--no-track)'/];
 
+/** The one pattern that is meant as one: every `.gitattributes` in the tree (`usesLfs`). It is fixed text, so no file name can bring magic into it. */
+const FIXED_PATTERN = /'--', '\*\.gitattributes'\]/;
+
 const stripComments = (src: string): string => src.replace(/(^|[^:])\/\/.*$/gm, '$1');
 
 /** Each git call in `src` whose command is `commit`: the top-level function that makes it, and whether `scanStaged` is called before it there. */
@@ -53,7 +56,7 @@ export function pathCalls(src: string): string[] {
   return out;
 }
 
-const readsPathspec = (call: string): boolean => !NOT_A_PATHSPEC.some(re => re.test(call));
+const readsPathspec = (call: string): boolean => ![...NOT_A_PATHSPEC, FIXED_PATTERN].some(re => re.test(call));
 const isLiteral = (call: string): boolean => call.includes("'--literal-pathspecs'");
 
 export function run(): number {
@@ -67,10 +70,10 @@ export function run(): number {
       assert.deepStrictEqual(calls.filter(c => !isLiteral(c)), []);
     }),
     test('the scan sees an inline call, a pushed argument and a spread, and skips the calls that take no pathspec', () => {
-      const bad = ["git(r, ['diff', '--', p])", "args.push('--', f(p))", "gitOk(r, ['add', '--', ...paths], { env: e() })"];
+      const bad = ["git(r, ['diff', '--', p])", "git(r, ['grep', '--', '*.gitattributes', p])", "args.push('--', f(p))", "gitOk(r, ['add', '--', ...paths], { env: e() })"];
       for (const call of bad) assert.deepStrictEqual(pathCalls(call).filter(readsPathspec).filter(c => !isLiteral(c)).length, 1, call);
       const fine = ["git(r, ['checkout', trunk, '--'])", "git(r, ['worktree', 'remove', '--', wt.path])", "git(r, ['branch', '-D', '--', name])",
-        "git(r, ['--literal-pathspecs', 'diff', '--', p])", "// git(r, ['diff', '--', p])"];
+        "git(r, ['--literal-pathspecs', 'diff', '--', p])", "git(r, ['grep', '--', '*.gitattributes'])", "// git(r, ['diff', '--', p])"];
       for (const call of fine) assert.deepStrictEqual(pathCalls(call).filter(readsPathspec).filter(c => !isLiteral(c)), [], call);
     }),
     test('the one commit git-sync makes is scanned first, in the function that makes it', () => {

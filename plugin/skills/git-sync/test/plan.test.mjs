@@ -398,7 +398,7 @@ test('T8.12b an unstarted branch in a clean worktree is out of the merged set, a
   const s = surveyOf(w)
   assert.equal(recordOf(s, 'fresh').bucket, 'merged')
   assert.equal(recordOf(s, 'fresh').unstarted, true)
-  assert.equal(recordOf(s, 'fresh').reason, 'no commits of its own yet (M1)')
+  assert.equal(recordOf(s, 'fresh').reason, 'merged, but may have no commits of its own yet (M1)')
   assert.deepEqual(s.mergedSet, [])
   assert.ok(byId(s, `worktree:${realWt(w, 'fresh')}`))
   assert.deepEqual(s.unattended, {})
@@ -553,7 +553,7 @@ for (const [proof, land] of Object.entries(LANDINGS)) {
 
     fs.writeFileSync(path.join(wt, 'new.txt'), 'not committed yet\n')
     const s = surveyOf(w)
-    assert.equal(recordOf(s, 'next').reason, `no commits of its own yet (${proof})`)
+    assert.equal(recordOf(s, 'next').reason, `merged, but may have no commits of its own yet (${proof})`)
     assert.deepEqual(s.unattended, { merged: 'all' })
     assert.deepEqual(buildPlan(s, s.unattended).map((a) => `${a.kind}:${a.target}`), ['delete-local:feature'])
   })
@@ -731,6 +731,31 @@ test('T8.12j a branch pushed with no commits and checked out from origin is unst
   assert.deepEqual(s.mergedSet, [])
 })
 
+// #1002: the texts used to say `has no commits yet` here, about a commit that is on the trunk.
+test('T8.12n a branch committed on the other machine, merged there and checked out here: neither text claims that it has no commits', (t) => {
+  const w = world(t)
+  w.rules([])
+  w.git(w.b, 'checkout', '-b', 'feat')
+  w.commit(w.b, { file: 'feat.txt', content: 'feat\n', msg: 'work on feat' })
+  w.git(w.b, 'push', '-u', 'origin', 'feat')
+  const wt = path.join(w.root, 'wt feat')
+  w.git(w.a, 'fetch', 'origin')
+  w.git(w.a, 'worktree', 'add', wt, 'feat')
+  fs.writeFileSync(path.join(wt, 'new.txt'), 'not committed yet\n')
+  w.git(w.b, 'checkout', 'main')
+  w.git(w.b, 'merge', '--ff-only', 'feat')
+  w.git(w.b, 'push', 'origin', 'main')
+  w.git(w.a, 'pull', '--ff-only')
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'feat').unstarted, true)
+  assert.equal(recordOf(s, 'feat').reason, 'merged, but may have no commits of its own yet (M1)')
+  const [, remove] = byId(s, `worktree:${realWt(w, 'feat')}`).options
+  assert.equal(
+    remove.description,
+    '1 changed or ignored file will be lost; branch feat, which is merged but may have no commits of its own yet, is deleted with it',
+  )
+})
+
 test('T8.12l a branch the trunk was pulled straight past is landed work: its tip is on the trunk, though it never was the local trunk tip', (t) => {
   const w = world(t)
   w.rules([])
@@ -763,13 +788,13 @@ test('T8.12m a branch that landed and then followed an unpushed trunk is unstart
   assert.equal(recordOf(s, 'fresh').unstarted, true)
 })
 
-test('T8.12f a picked Remove still takes an unstarted branch with its worktree, and the question says it has no commits yet', (t) => {
+test('T8.12f a picked Remove still takes an unstarted branch with its worktree, and the question says it may have no commits yet', (t) => {
   const w = world(t)
   w.rules([])
   freshWorktree(w, { dirty: true })
   const s = surveyOf(w)
   const [, remove] = byId(s, `worktree:${realWt(w, 'fresh')}`).options
-  assert.equal(remove.description, '1 changed or ignored file will be lost; branch fresh, which has no commits yet, is deleted with it')
+  assert.equal(remove.description, '1 changed or ignored file will be lost; branch fresh, which is merged but may have no commits of its own yet, is deleted with it')
   const actions = buildPlan(s, { worktrees: { [realWt(w, 'fresh')]: 'remove' } })
   assert.deepEqual(actions.map((a) => [a.kind, a.target, a.force]), [['remove-worktree', realWt(w, 'fresh'), true], ['delete-local', 'fresh', undefined]])
 })
