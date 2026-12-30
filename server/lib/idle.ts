@@ -10,8 +10,8 @@
  * until their deadlines.
  *
  * The stores keep their own `sweepIdle()`: what is releasable (headless holds
- * are exempt in `messages.ts`) and what status it settles as are per-store, but
- * the reading and the fail directions are not.
+ * are exempt in `messages.ts` and `pending.ts`) and what status it settles as
+ * are per-store, but the reading and the fail directions are not.
  *
  * See `docs/subsystems/remote-answer.md`.
  */

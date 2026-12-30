@@ -69,7 +69,7 @@ wrong when you're away.
 
 Condition 3 exists because `/api/health` is untokened: the banner once promised remote answering for twelve hours in which every write came back 403. With the
 token file missing the hook prints a short notice naming the file instead. `tokenRequired` means *this caller* would need the token, so a hook on loopback
-never trips it.
+never trips it; one that reaches a dashboard in Docker counts as LAN and can.
 
 When all hold it injects six rules; the text is the heredoc at the end of the script, and the script's header says why rules 1, 5 and 6 exist. Rule 1, put each
 decision that is the user's through `AskUserQuestion`, is conditional on the tool being available **and** carries a named fallback. Both halves are load-bearing:

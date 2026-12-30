@@ -166,7 +166,8 @@ export function resetStore(): void {
  * their sessions no terminal to type into, so the dashboard window stays the
  * only channel and stays open until answered, dismissed, or timed out.
  * `pending.ts` has the same exemption. `plans.ts` has none and needs none: a
- * session the dashboard starts has no plan tools (`buildSpawnArgs`).
+ * session the dashboard starts has no plan tools (`buildSpawnArgs` disallows
+ * them, and a desktop launch's first turn runs without a permission prompt tool).
  *
  * The fail directions (unreadable idle, `idleSecs === 0`) live in
  * {@link backAtDesk}, shared with the other two stores.
