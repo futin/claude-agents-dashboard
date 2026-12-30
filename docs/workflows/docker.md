@@ -14,6 +14,8 @@ pnpm dev:docker
 
 `pnpm dev:docker` expands to `docker compose -f docker-compose.dev.yml up --build` with
 `HOST_LAN_IP` and `CLAUDE_CREDENTIALS_JSON` pre-filled from the two helper scripts.
+The dev image always uses 5174 inside, whatever `WEB_PORT` your `.env` sets; for another host port, change the left number of the `5174:5174` line under
+`ports:` in `docker-compose.dev.yml`.
 
 ## Writes need `ANSWER_TOKEN`
 

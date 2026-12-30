@@ -101,8 +101,8 @@ export async function run(): Promise<number> {
 
   // bug-4: a shipped template that restates a default is a second copy of that
   // default, and copies drift. `.env.example` says to copy it verbatim and
-  // docker-compose.yml ships its `environment:` block as-is, so every literal
-  // either one sets must already BE the default — otherwise using them as
+  // the compose files ship their `environment:` blocks as-is, so every literal
+  // any of them sets must already BE the default — otherwise using them as
   // instructed silently changes behaviour. Guards the class, not one knob.
   const assertMatchesDefaults = (label: string, active: Record<string, string>) => {
     const keys = Object.keys(active);
@@ -121,20 +121,38 @@ export async function run(): Promise<number> {
     assertMatchesDefaults('.env.example', parseEnv(text));
   })) p++; else f++;
 
-  if (test('docker-compose.yml environment literals match DEFAULTS', () => {
-    const text = fs.readFileSync(new URL('../../docker-compose.yml', import.meta.url), 'utf8');
-    const active: Record<string, string> = {};
+  /** The items of every `<key>:` list in a compose file, comments and quotes stripped. */
+  const composeList = (text: string, key: string): string[] => {
+    const items: string[] = [];
+    let inside = false;
     text.split('\n').forEach(line => {
-      // `- KEY=value` only. Commented lines, bare `- KEY` pass-throughs and
-      // `${...}` interpolations name no literal, so there is nothing to drift.
-      const m = /^\s*-\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
-      if (!m || line.trimStart().startsWith('#')) return;
-      const value = m[2].trim();
-      if (value.includes('${') || value === '') return;
-      active[m[1]] = value;
+      const bare = line.replace(/(^|\s)#.*$/, '').trim();
+      if (bare === '') return;
+      if (!bare.startsWith('-')) inside = bare === `${key}:`;
+      else if (inside) items.push(bare.slice(1).trim().replace(/^(['"])(.*)\1$/, '$2'));
     });
-    assertMatchesDefaults('docker-compose.yml', active);
-  })) p++; else f++;
+    return items;
+  };
+
+  // A published container port nothing listens on is a page that never answers, and the dev image reads the repo's `.env`, so a port the compose file does
+  // not set itself can move under it (#1063).
+  for (const file of ['docker-compose.yml', 'docker-compose.dev.yml']) {
+    if (test(`${file}: environment literals match DEFAULTS, and every published container port is one the file sets`, () => {
+      const text = fs.readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
+      const active: Record<string, string> = {};
+      composeList(text, 'environment').forEach(item => {
+        // `KEY=value` only. Bare `KEY` pass-throughs and `${...}` interpolations name no literal, so there is nothing to drift.
+        const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.+)$/.exec(item);
+        if (m && !m[2].includes('${')) active[m[1]] = m[2];
+      });
+      assertMatchesDefaults(file, active);
+
+      const published = composeList(text, 'ports').map(item => item.split(':').pop() ?? '');
+      assert.ok(published.length > 0, `${file} publishes no port`);
+      const set = [active.PORT, active.WEB_PORT];
+      published.forEach(port => assert.ok(set.includes(port), `${file} publishes container port ${port}, which is neither its PORT nor its WEB_PORT`));
+    })) p++; else f++;
+  }
 
   if (test('loadConfig: skipProcScan defaults to Docker detection, SKIP_PROC_SCAN overrides', () => {
     const wasEnv = process.env.SKIP_PROC_SCAN;

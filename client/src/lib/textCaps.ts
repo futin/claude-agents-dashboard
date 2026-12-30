@@ -1,6 +1,6 @@
 /**
- * The composers' length caps, each the server's own cap on the text it receives. Duplicated rather than imported: the only thing crossing the FE/BE
- * boundary is the typed JSON in `shared/types.ts`, and one integer is not worth a runtime import. Pinned to the server values by
+ * The composers' length caps, each the server's own cap on the text it receives. Duplicated rather than imported: the originals live in `server/`,
+ * which the client may not import. Pinned to the server values by
  * `test/guards/client-server-caps.test.ts`, so a server cap that moves turns that suite red instead of leaving a box that accepts text the server slices.
  */
 
