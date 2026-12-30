@@ -73,8 +73,10 @@ away from the keyboard) all agree. The clauses are AND-ed, and `requireAfk` come
 ### The predicate is not the only AFK gate
 
 `requireAfk` off does **not** make every event unconditional, and the difference is invisible
-from that module. `question` and `plan` reach `maybeSend` only because a hook POSTed, and each hook runs its *own* idle check first. At the desk the hook hands
-the dialog to the terminal, so the predicate is never evaluated.
+from that module. `question` and `plan` reach `maybeSend` only because a hook POSTed, and each hook runs its *own* idle check first. In a session with a terminal
+or an app, at the desk, the hook hands the dialog over there and the predicate is never evaluated. A session this server started has no dialog: its question
+is [held at the desk too](remote-answer.md#sessions-with-no-dialog) and does reach the predicate, where `requireAfk` can still keep the push back. Its plan
+gets no such exception.
 
 | Event | Idle gate in its hook | `requireAfk` off ⇒ always pushes? |
 |---|---|---|
