@@ -565,7 +565,8 @@ function subagentUnfinished(file: string, nowMs: number): boolean {
   if (held !== undefined) return held;
   subagentReads++;
   const sub = readTranscript(file, { memo: false });
-  const unfinished = !!sub && sub.hasMessages && !sub.turnComplete;
+  if (!sub) return false; // a failed read is no verdict: the next call reads again
+  const unfinished = sub.hasMessages && !sub.turnComplete;
   subagentVerdicts.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, unfinished });
   return unfinished;
 }

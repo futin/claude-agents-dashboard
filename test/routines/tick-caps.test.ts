@@ -16,6 +16,7 @@ import {
   decideTickCapped, foldTickCaps, readTickReadings, resetTickCapsMemory, setTickCapsFile, setTickCapsOwner, setTickHome, TICK_FRESH_MS
 } from '../../server/lib/tick-caps.js';
 import type { TickCapLedger, TickReading } from '../../server/lib/tick-caps.js';
+import { emfile, failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -276,6 +277,32 @@ export function run(): number {
     writeDecide(home, ROOT, decide(3, 3, new Date(NOW).toISOString())); // still capped, and a changed file, so the pass runs
     foldTickCaps(conf(), NOW + MIN);
     assert.strictEqual(sent.length, 0);
+  })) p++; else f++;
+
+  if (shell('shell: a project whose file cannot be read keeps its episode, so it is not pushed again (#949)', ({ sent, home, file }) => {
+    writeDecide(home, ROOT, decide(3));
+    foldTickCaps(conf(), NOW);
+    const other = '/Users/x/other';
+    writeDecide(home, other, decide(3)); // a changed home, so the next pass runs
+    const broken = failReads(q => q.startsWith(path.join(home, encodeURIComponent(ROOT))));
+    try { foldTickCaps(conf(), NOW + MIN); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0, 'no read failed');
+    assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).projects).sort(), [other, ROOT]);
+    assert.strictEqual(sent.length, 2, 'one for each project');
+    foldTickCaps(conf(), NOW + 2 * MIN);
+    assert.strictEqual(sent.length, 2);
+  })) p++; else f++;
+
+  if (shell('shell: a tick home that cannot be listed ends the pass and keeps every episode (#949)', ({ sent, home, file }) => {
+    writeDecide(home, ROOT, decide(3));
+    foldTickCaps(conf(), NOW);
+    const before = fs.readFileSync(file, 'utf8');
+    const orig = fs.readdirSync;
+    (fs as any).readdirSync = (q: any, ...rest: any[]) => { if (q === home) throw emfile(home); return (orig as any)(q, ...rest); };
+    try { foldTickCaps(conf(), NOW + MIN); } finally { (fs as any).readdirSync = orig; }
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
+    foldTickCaps(conf(), NOW + 2 * MIN);
+    assert.strictEqual(sent.length, 1);
   })) p++; else f++;
 
   console.log(`  ${p} passed, ${f} failed`);

@@ -208,7 +208,8 @@ app, through its `claude://resume` link, and `SpawnResponse` is the union `{surf
   known to be launchable, so a refused request never holds a place the next one needs. `resumeTarget` is the headless resume's check chain extracted and
   shared, plus one more 409 at its end (below); a hand-over additionally checks the mark, see next.
 - **Availability.** `desktopAvailable()` is true on macOS (`process.platform === 'darwin'`) **and** a `stat` of `/Applications/Claude.app` succeeding,
-  memoised for the process; it deliberately avoids `open -Ra`, so the probe launches nothing. Off macOS, or without the app, the route answers 501
+  a yes memoised for the process and a no asked again, so an app installed later is found without a restart; it deliberately avoids `open -Ra`, so the
+  probe launches nothing. Off macOS, or without the app, the route answers 501
   `desktop app unavailable`, and `HealthResponse.desktopAvailable` is false so the launch form never offers the surface. The probe is capability only,
   like `spawnAvailable`: the remote-answer toggle and the write gate cover a desktop launch too, because they decide who may make this Mac do things.
 - **The rail** (`server/lib/desktop.ts`): at most `DESKTOP_RAIL_MAX` (4) `claude://` links inside `DESKTOP_WINDOW_MS` (5000), in memory, counting both

@@ -12,6 +12,7 @@ import path from 'node:path';
 import type { Config } from './config.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { sendTickCappedEvent, tickCanSend } from './notify.js';
+import { readFault } from './read-fault.js';
 import { routineStateRoot } from './routine-config.js';
 import { isOwner } from './routine-store.js';
 
@@ -97,21 +98,33 @@ function tickHome(): string {
 
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
+/** Every project's last `decide`, {@link scanTickReadings}'s `readings` alone. */
+export function readTickReadings(home: string = tickHome()): TickReading[] {
+  return scanTickReadings(home).readings;
+}
+
 /**
  * Every project's last `decide`, validated the way backlog-manager's `readLastDecide` (`server/src/tick/tick.service.ts`) does. A missing home, a missing
- * file or a malformed one skips that project; nothing here throws.
+ * file or a malformed one skips that project; nothing here throws. `unread` names the roots whose file could not be read, and is null when the home itself
+ * could not be: neither says that a project is no longer capped.
  */
-export function readTickReadings(home: string = tickHome()): TickReading[] {
+function scanTickReadings(home: string): { readings: TickReading[]; unread: string[] | null } {
   let dirs: string[];
   try {
     dirs = fs.readdirSync(home);
-  } catch {
-    return [];
+  } catch (e) {
+    return { readings: [], unread: readFault(e) === 'missing' ? [] : null };
   }
+  const unread: string[] = [];
   const out: TickReading[] = [];
   for (const dir of dirs) {
+    let root: string;
     try {
-      const root = decodeURIComponent(dir); // `tick.mjs` names each dir `encodeURIComponent(root)`
+      root = decodeURIComponent(dir); // `tick.mjs` names each dir `encodeURIComponent(root)`
+    } catch {
+      continue;
+    }
+    try {
       const raw: unknown = JSON.parse(fs.readFileSync(path.join(home, dir, 'last-decide.json'), 'utf8'));
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
       const { at, caps } = raw as { at?: unknown; caps?: unknown };
@@ -119,11 +132,12 @@ export function readTickReadings(home: string = tickHome()): TickReading[] {
       const { planReview, maxPlans } = caps as { planReview?: unknown; maxPlans?: unknown };
       if (!isCount(planReview) || !isCount(maxPlans)) continue;
       out.push({ root, name: path.basename(root), at, planReview, maxPlans });
-    } catch {
-      /* undecodable name, no file, not JSON: skip this project */
+    } catch (e) {
+      if (readFault(e) === 'failed') unread.push(root);
+      /* no file, not JSON: skip this project */
     }
   }
-  return out;
+  return { readings: out, unread };
 }
 
 /* -------------------------------------------------- the I/O shell */
@@ -211,7 +225,8 @@ function writeLedger(file: string, ledger: TickCapLedger): boolean {
 
 /**
  * One pass over every project's last `decide`. Only the routines owner pushes, so two dashboards on one machine never both send. A pass with no
- * `last-decide.json` changed since the last one reads nothing more; never throws, since it runs inside the routine push fold.
+ * `last-decide.json` changed since the last one reads nothing more; never throws, since it runs inside the routine push fold. A project whose file could not
+ * be read keeps its ledger entry, or the next pass would push the same episode again, and the pass does not count as one that saw every file.
  */
 export function foldTickCaps(config: Config, now: number = Date.now()): void {
   try {
@@ -220,11 +235,17 @@ export function foldTickCaps(config: Config, now: number = Date.now()): void {
     const seen = decideStats(home);
     if (seen === lastSeen) return;
 
+    const { readings, unread } = scanTickReadings(home);
+    if (unread === null) return;
     const file = ledgerFile(config);
     const before = readLedger(file);
-    const { ledger, pushes } = decideTickCapped(before, readTickReadings(home), tickCanSend(config), now);
+    const { ledger, pushes } = decideTickCapped(before, readings, tickCanSend(config), now);
+    for (const root of unread) {
+      const held = before.projects[root];
+      if (held) ledger.projects[root] = held;
+    }
     memory = ledger;
-    lastSeen = seen;
+    if (unread.length === 0) lastSeen = seen;
     // Claim before send; a failed write keeps the claim in memory and still sends.
     if (JSON.stringify(ledger) !== JSON.stringify(before)) writeFailed = !writeLedger(file, ledger);
     for (const p of pushes) sendTickCappedEvent(p, config);

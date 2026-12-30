@@ -14,6 +14,7 @@ import path from 'node:path';
 
 import { putNewest } from './bounded-map.js';
 import { LATE, hear, pollQueue } from './drive-queue.js';
+import { readFault } from './read-fault.js';
 
 /** `<repo>/.claude/worktrees/<name>` (Claude Code) and `<repo>/.worktrees/<name>` (backlog-orchestrate). */
 const WORKTREE_PATH_RE = /^(.*?)\/(?:\.claude\/worktrees|\.worktrees)\/[^/]+\/?$/;
@@ -30,6 +31,7 @@ const unheard = new Set<string>();
  * The worktree's own `.git` file is authoritative: `gitdir: <common>/worktrees/<name>`, absolute or relative to the worktree
  * ({@link linkedWorktreeGitdir}). Once the worktree is removed that file is gone with it, and the path shape is the only evidence left — so a deleted
  * worktree still shows its repo. Memoised per path: a live session's launch dir does not change repo, and the scan asks every poll.
+ * Not when `.git` could not be read: the answer is then for that one call (#949).
  * A removed worktree whose name was dropped past {@link REPO_NAMES_MAX} is named by its path shape from then on, as after a restart.
  * A path the warm has not heard about is named by its shape too, for now.
  */
@@ -37,15 +39,16 @@ export function repoNameFor(projectPath: string | null): string | null {
   if (!projectPath) return null;
   const hit = memo.get(projectPath);
   if (hit === undefined && unheard.has(projectPath)) return fromPathShape(projectPath);
-  const name = hit !== undefined ? hit : repoOfGitdir(linkedWorktreeGitdir(projectPath)) ?? fromPathShape(projectPath);
-  putNewest(memo, projectPath, name, REPO_NAMES_MAX);
+  const gitdir = hit === undefined ? readGitdir(projectPath) : null;
+  const name = hit !== undefined ? hit : repoOf(gitdir) ?? fromPathShape(projectPath);
+  if (gitdir !== undefined) putNewest(memo, projectPath, name, REPO_NAMES_MAX);
   return name;
 }
 
 /**
  * Fill the memo for `paths` the way {@link repoNameFor} would, asynchronously and through the poll's queue (`drive-queue.ts`), so that the synchronous scan
- * after it reads no `.git`. A read that fails only after the queue's time is a drive going away, not a folder without a `.git`: it is not remembered, and the
- * next warm asks again.
+ * after it reads no `.git`. A read that failed ({@link readFault}), or that ended without a file only after the queue's time, as on a drive going away, does not
+ * say that the folder has no `.git`: it is not remembered, and the next warm asks again.
  */
 export async function warmRepoNames(paths: Iterable<string>, queue = pollQueue, read = readDotGitAsync): Promise<void> {
   const cold = [...new Set(paths)].filter(p => !memo.has(p));
@@ -53,12 +56,18 @@ export async function warmRepoNames(paths: Iterable<string>, queue = pollQueue, 
   await queue.settle(Promise.all(cold.map(p => {
     unheard.add(p);
     return queue.ask(`repo:${p}`, async () => {
-      const text = await hear(() => read(path.join(p, '.git')), queue.waitMs);
+      const text = await hear(() => read(path.join(p, '.git')).catch(notRead), queue.waitMs);
       if (text === LATE) return;
-      putNewest(memo, p, repoOfGitdir(gitdirIn(p, text)) ?? fromPathShape(p), REPO_NAMES_MAX);
+      putNewest(memo, p, repoOf(gitdirIn(p, text)) ?? fromPathShape(p), REPO_NAMES_MAX);
       unheard.delete(p);
     });
   })));
+}
+
+/** A read that failed is no answer, however soon it came (#949); every other error goes on. */
+function notRead(e: unknown): typeof LATE {
+  if (readFault(e) === 'failed') return LATE;
+  throw e;
 }
 
 /** The text of a `.git` file, or null for a `.git` dir. Rejects when there is none. */
@@ -72,11 +81,16 @@ async function readDotGitAsync(dotGit: string): Promise<string | null> {
  * without a `gitdir:` line, and a submodule's `gitdir: ../.git/modules/x`. Pure `fs`, no `git` subprocess.
  */
 export function linkedWorktreeGitdir(dir: string): string | null {
+  return readGitdir(dir) ?? null;
+}
+
+/** {@link linkedWorktreeGitdir}, with undefined for a `.git` that could not be read. */
+function readGitdir(dir: string): string | null | undefined {
   const dotGit = path.join(dir, '.git');
   try {
     return fs.statSync(dotGit).isFile() ? gitdirIn(dir, fs.readFileSync(dotGit, 'utf8')) : null;
-  } catch {
-    return null;
+  } catch (e) {
+    return readFault(e) === 'failed' ? undefined : null;
   }
 }
 
@@ -88,7 +102,7 @@ function gitdirIn(dir: string, text: string | null): string | null {
 }
 
 /** The repo a worktree's gitdir belongs to: `<common>`'s parent when `<common>` is a `.git` dir, else `<common>` with one trailing `.git` dropped. */
-function repoOfGitdir(gitdir: string | null): string | null {
+function repoOf(gitdir: string | null | undefined): string | null {
   if (!gitdir) return null;
   const common = path.dirname(path.dirname(gitdir));
   const base = path.basename(common);

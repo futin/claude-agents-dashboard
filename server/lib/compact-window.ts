@@ -31,22 +31,23 @@
  * gets the value current at that first sight. The pins are bounded (#662): a
  * transcript `readTranscript` finds gone drops its pin, and past `FROZEN_MAX`
  * the least recently read pin is evicted — an evicted transcript re-resolves on
- * its next read exactly as one first seen after a restart does.
+ * its next read exactly as one first seen after a restart does. An answer that rests on a failed read makes no pin (#949): the next poll resolves again.
  *
  * Every file is cached by `mtimeMs` + `size`: one `stat` per file per poll in
  * the steady state. Past `SETTINGS_FILES_MAX` the least recently used file is
  * dropped and read again when it is next asked for (#948). A missing, unreadable or malformed file contributes nothing
- * and never throws.
+ * and never throws; one that could not be read is not cached either.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { listLoginFolders } from './account-folders.js';
-import { launchesOf } from './account-launches.js';
+import { scanLoginFolders } from './account-folders.js';
+import { readLaunches } from './account-launches.js';
 import { putNewest } from './bounded-map.js';
 import { LATE, hear, pollQueue } from './drive-queue.js';
 import { claudeHome } from './paths.js';
+import { readFault } from './read-fault.js';
 
 /** Claude Code clamps an env-supplied window up to this floor. */
 export const ENV_WINDOW_FLOOR = 100000;
@@ -75,10 +76,10 @@ let lookups = 0;
 let homeOverride: string | null = null;
 let managedOverride: string | null = null;
 
-/** Parsed JSON object at `file`, or null — re-read only when its stat changes. */
-function readSettings(file: string): Record<string, any> | null {
+/** Parsed JSON object at `file`, null when it has none, undefined when it could not be read — re-read only when its stat changes. */
+function readSettings(file: string): Record<string, any> | null | undefined {
   let st: fs.Stats;
-  try { st = fs.statSync(file); } catch { cache.delete(file); return null; }
+  try { st = fs.statSync(file); } catch (e) { cache.delete(file); return readFault(e) === 'missing' ? null : undefined; }
   const hit = cache.get(file);
   if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
     putNewest(cache, file, hit, settingsFilesMax);
@@ -89,7 +90,10 @@ function readSettings(file: string): Record<string, any> | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) value = parsed;
-  } catch { /* unreadable or malformed — contributes nothing */ }
+  } catch (e) {
+    if (readFault(e) !== 'unusable') return undefined;
+    /* malformed — contributes nothing */
+  }
   putNewest(cache, file, { mtimeMs: st.mtimeMs, size: st.size, value }, settingsFilesMax);
   return value;
 }
@@ -99,19 +103,21 @@ function positiveInt(v: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-/** What a session's settings files say about compaction, before a model is known. */
-interface Snapshot { disabled: boolean; env: number | null; top: number | null; perModel: Record<string, number> }
+/** What a session's settings files say about compaction, before a model is known. `failed`: one of them could not be read. */
+interface Snapshot { disabled: boolean; env: number | null; top: number | null; perModel: Record<string, number>; failed: boolean }
 
 /** The folder the server itself reads. */
 function ownFolder(homeDir?: string): string {
   return claudeHome(homeDir || homeOverride || undefined);
 }
 
-/** The login folder a session on `account` runs in; without an account there is nothing to look up. */
-function folderOf(account: string | null): string {
-  if (account === null) return ownFolder();
+/** The login folder a session on `account` runs in; without an account there is nothing to look up. Not `sure` when a login folder could not be read: it may hold this account too, and come first. */
+function folderOf(account: string | null): { dir: string; sure: boolean } {
+  if (account === null) return { dir: ownFolder(), sure: true };
   lookups++;
-  return listLoginFolders(homeOverride ?? undefined).find(f => f.accountUuid === account)?.dir ?? ownFolder();
+  const { folders, complete } = scanLoginFolders(homeOverride ?? undefined);
+  const dir = folders.find(f => f.accountUuid === account)?.dir;
+  return { dir: dir ?? ownFolder(), sure: complete };
 }
 
 function snapshot(projectDir: string | null, folder: string): Snapshot {
@@ -124,8 +130,10 @@ function snapshot(projectDir: string | null, folder: string): Snapshot {
   const merged: Record<string, any> = {};
   const env: Record<string, unknown> = {};
   const perModel: Record<string, number> = {};
+  let failed = false;
   for (const file of files) {
     const s = readSettings(file);
+    if (s === undefined) failed = true;
     if (!s) continue;
     Object.assign(merged, s);
     if (s.env && typeof s.env === 'object' && !Array.isArray(s.env)) Object.assign(env, s.env);
@@ -142,6 +150,7 @@ function snapshot(projectDir: string | null, folder: string): Snapshot {
     env: positiveInt(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW),
     top: typeof merged.autoCompactWindow === 'number' ? positiveInt(merged.autoCompactWindow) : null,
     perModel,
+    failed,
   };
 }
 
@@ -178,17 +187,21 @@ export function sessionCompactWindow(projectDir: string | null, homeDir?: string
  *
  * @param size  the transcript's current size
  * @param owner the account the transcript names itself
+ * @param whole false when the transcript could not be read whole, so `projectDir` and `owner` may be missing: the answer is then not pinned
  */
 export function frozenCompactWindow(
-  filePath: string, size: number, projectDir: string | null, modelId?: string | null, owner?: string | null
+  filePath: string, size: number, projectDir: string | null, modelId?: string | null, owner?: string | null, whole = true
 ): number | null {
-  const account = launchesOf(path.basename(filePath, '.jsonl'), homeOverride ?? undefined).at(-1)?.accountUuid ?? owner ?? null;
+  const launches = readLaunches(path.basename(filePath, '.jsonl'), homeOverride ?? undefined);
   const hit = frozen.get(filePath);
   const kept = hit && size >= hit.size ? hit : null;
-  const dir = kept && kept.account === account ? kept.dir : folderOf(account);
+  // An unread launch log does not say that the session moved, so a pin stays; without one the answer goes by the owner, for this call.
+  const account = launches === undefined && kept ? kept.account : launches?.at(-1)?.accountUuid ?? owner ?? null;
+  const looked = kept && kept.account === account ? { dir: kept.dir, sure: true } : folderOf(account);
+  const dir = looked.dir, sure = looked.sure && launches !== undefined;
   if (kept && kept.dir === dir) {
     kept.size = size;
-    kept.account = account;
+    if (sure && whole) kept.account = account;
     frozen.delete(filePath);
     frozen.set(filePath, kept);
     return windowFor(kept.value, modelId);
@@ -196,6 +209,10 @@ export function frozenCompactWindow(
   // Not pinned: once the drive answers, the project's own settings count.
   if (projectDir && unheard.has(projectDir)) return windowFor(snapshot(null, dir), modelId);
   const value = snapshot(projectDir, dir);
+  if (value.failed || !sure || !whole) {
+    if (!kept) frozen.delete(filePath);
+    return windowFor(value, modelId);
+  }
   frozen.delete(filePath);
   frozen.set(filePath, { size, value, account, dir });
   while (frozen.size > frozenMax) frozen.delete(frozen.keys().next().value as string);

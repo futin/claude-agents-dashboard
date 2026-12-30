@@ -19,6 +19,7 @@ import { overridePinsPayload } from '../../server/api.js';
 import { encodeProjectDir, resetProjectCwdsCache, warmProjectCwds } from '../../server/lib/management.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { getPinnedProjects, resetSettings, setPinned } from '../../server/lib/settings.js';
+import { failReads } from '../fs-bytes.js';
 import type { PinsResponse, ProjectRef } from '../../shared/types.js';
 
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
@@ -386,6 +387,27 @@ export async function run(): Promise<number> {
       const reply = await answered(post(h, { dirName, pinned: true }));
       assert.equal(reply.status, 200);
       assert.deepStrictEqual((reply.json as unknown as PinsResponse).pinned.map(row => row.dirName), [dirName]);
+    });
+  }));
+
+  check(await testAsync('both pin routes answer 503 while the settings file cannot be read, and leave the file alone (#949)', async () => {
+    await withPins(ENV, async h => {
+      const { dirName } = plantProject(h, 'old', 5);
+      const file = path.join(h.home, '.dashboard-settings.json');
+      const stored = JSON.stringify({ pinnedProjects: ['-a', '-b'] });
+      fs.writeFileSync(file, stored);
+      const broken = failReads(p => p === file);
+      try {
+        for (const reply of [await answered(post(h, { dirName, pinned: true })), await answered(postOrder(h, { order: ['-b', '-a'] }))]) {
+          assert.equal(reply.status, 503);
+          assert.deepStrictEqual(reply.json, { error: 'cannot read the settings file' });
+        }
+      } finally {
+        broken.restore();
+      }
+      assert.equal(fs.readFileSync(file, 'utf8'), stored);
+      assert.equal((await answered(postOrder(h, { order: ['-b', '-a'] }))).status, 200);
+      assert.deepStrictEqual(getPinnedProjects(), ['-b', '-a']);
     });
   }));
 

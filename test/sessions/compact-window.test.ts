@@ -6,6 +6,7 @@ import path from 'node:path';
 import { recordLaunch } from '../../server/lib/account-launches.js';
 import * as cw from '../../server/lib/compact-window.js';
 import { readTranscript } from '../../server/lib/transcript.js';
+import { failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -374,6 +375,53 @@ export function run(): number {
       assert.strictEqual(cw.compactWindowStats().lookups, 1, 'the new account is remembered');
       assert.strictEqual(cw.frozenCompactWindow(file, 40, s.project, null, SECOND), 200000);
       assert.strictEqual(cw.frozenCompactWindow(file, 50, s.project, null, MAIN), 300000, 'moved back: a new start, so the file as it is now');
+    });
+  })) p++; else f++;
+
+  if (test('one account signed in to two folders: while the first cannot be read, the second’s window is not pinned (#949)', () => {
+    const s = twoLogins();
+    write(path.join(s.second, '.claude.json'), { oauthAccount: { accountUuid: MAIN, emailAddress: 'x@example.com' } });
+    onHome(s.home, () => {
+      const file = s.transcript('s1', MAIN);
+      const broken = failReads(q => q === path.join(s.home, '.claude.json'));
+      try { assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, MAIN), 200000); } finally { broken.restore(); }
+      assert.ok(broken.failures() > 0);
+      assert.strictEqual(cw.compactWindowStats().frozen, 0);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, MAIN), 400000);
+      assert.strictEqual(cw.compactWindowStats().frozen, 1);
+    });
+  })) p++; else f++;
+
+  if (test('a transcript that was not read whole makes no pin and moves none (#949)', () => {
+    const s = twoLogins();
+    write(path.join(s.project, '.claude', 'settings.json'), { autoCompactWindow: 250000 });
+    onHome(s.home, () => {
+      const file = s.transcript('s1', null);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, null, null, null, false), 400000, 'the launch folder is missing, so its file is');
+      assert.strictEqual(cw.compactWindowStats().frozen, 0);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, SECOND), 250000);
+      const { lookups } = cw.compactWindowStats();
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, null, null, null, false), 400000);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, SECOND), 250000);
+      assert.strictEqual(cw.compactWindowStats().lookups, lookups, 'still pinned to the second account');
+    });
+  })) p++; else f++;
+
+  if (test('while the launch log cannot be read a moved session keeps its pin, and one without a pin gets none (#949)', () => {
+    const s = twoLogins();
+    recordLaunch({ sessionId: 's1', accountUuid: SECOND, atMs: 1000 }, s.home);
+    recordLaunch({ sessionId: 's2', accountUuid: SECOND, atMs: 1000 }, s.home);
+    onHome(s.home, () => {
+      const [pinned, other] = [s.transcript('s1', MAIN), s.transcript('s2', MAIN)];
+      const read = (file: string) => cw.frozenCompactWindow(file, 10, s.project, null, MAIN);
+      assert.strictEqual(read(pinned), 200000);
+      write(path.join(s.second, 'settings.json'), { autoCompactWindow: 350000 });
+      recordLaunch({ sessionId: 'x', accountUuid: MAIN, atMs: 2000 }, s.home); // changed, so the held parse no longer answers
+      const broken = failReads(q => q.endsWith('account-launches.jsonl'));
+      try { assert.deepStrictEqual([read(pinned), read(other)], [200000, 400000]); } finally { broken.restore(); }
+      assert.ok(broken.failures() > 0);
+      assert.strictEqual(cw.compactWindowStats().frozen, 1);
+      assert.deepStrictEqual([read(pinned), read(other)], [200000, 350000]);
     });
   })) p++; else f++;
 

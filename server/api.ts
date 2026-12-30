@@ -64,7 +64,7 @@ import {
 import { notifyPermission } from './lib/permissions.js';
 import { failurePhrase, maybeSend, sendTest } from './lib/notify.js';
 import { getState, setEnabled } from './lib/remoteState.js';
-import { GIT_FETCH_SECS, getPinnedProjects, getSettings, recordingState, setPinOrder, setPinned, setSettings } from './lib/settings.js';
+import { GIT_FETCH_SECS, getPinnedProjects, getSettings, recordingState, setPinOrder, setPinned, setSettings, SettingsUnreadableError } from './lib/settings.js';
 import { fetchAll, markGitWatched } from './lib/git-fetch.js';
 import {
   desktopAvailable, handOverInFlight, openDesktopUrl, releaseDesktopLaunch, reserveDesktopLaunch, resumeUrl
@@ -915,6 +915,17 @@ export function serveUsageHistory(
   }
 }
 
+/** What a settings save returned, or undefined once a 503 has gone out because the file could not be read. The save changed nothing then. */
+function trySave<T>(res: ServerResponse, save: () => T): T | undefined {
+  try {
+    return save();
+  } catch (e) {
+    if (!(e instanceof SettingsUnreadableError)) throw e;
+    sendJson(res, 503, { error: e.message });
+    return undefined;
+  }
+}
+
 /**
  * `POST /api/settings` — change them from the Settings page. A gate-only write,
  * like the other config writes; 400 rather than a silent no-op when the body
@@ -925,7 +936,8 @@ export async function serveSettingsWrite(
 ): Promise<void> {
   if (refuseWrite(config, req, res)) return;
   const body = await readJsonBody(req);
-  const next = setSettings(body);
+  const next = trySave(res, () => setSettings(body));
+  if (next === undefined) return;
   if (!next) {
     return sendBadBody(res, {
       error: `expected {idleSecs?: number, answerSecs?: number, notify?: NotifyPolicy, recordUsageHistory?: boolean, gitFetchSecs?: ${GIT_FETCH_SECS.join('|')}, trustTailnet?: boolean, launchSurfaceDefault?: 'dashboard'|'desktop', suggestionSource?: 'off'|'echo'|'marker'}`
@@ -1898,7 +1910,9 @@ export async function servePinsWrite(config: Config, req: IncomingMessage, res: 
     }
     if (!known) return sendJson(res, 404, { error: 'no such project' });
   }
-  if (setPinned(dirName, pinned) === null) return sendJson(res, 409, { error: 'pin limit reached' });
+  const pins = trySave(res, () => setPinned(dirName, pinned));
+  if (pins === undefined) return;
+  if (pins === null) return sendJson(res, 409, { error: 'pin limit reached' });
   await snapshotPins(config);
   await sendPinsSaved(config, res);
 }
@@ -1914,7 +1928,9 @@ export async function servePinsOrder(config: Config, req: IncomingMessage, res: 
   if (!body || !Array.isArray(body.order) || !body.order.every(d => typeof d === 'string')) {
     return sendBadBody(res, { error: 'expected {order: string[]}' });
   }
-  if (setPinOrder(body.order) === null) return sendJson(res, 409, { error: 'pins changed — reload' });
+  const pins = trySave(res, () => setPinOrder(body.order));
+  if (pins === undefined) return;
+  if (pins === null) return sendJson(res, 409, { error: 'pins changed — reload' });
   await snapshotPins(config);
   await sendPinsSaved(config, res);
 }

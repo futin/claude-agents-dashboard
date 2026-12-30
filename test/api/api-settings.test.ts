@@ -10,6 +10,7 @@ import path from 'node:path';
 
 import { testAsync, withServer } from '../api-harness.js';
 import type { Harness } from '../api-harness.js';
+import { failReads } from '../fs-bytes.js';
 import { SETTINGS_FILE, getSettings, resetSettings } from '../../server/lib/settings.js';
 
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
@@ -18,6 +19,13 @@ const GATED = ENV + `ANSWER_TOKEN=${TOKEN}\n`;
 
 function post(h: Harness, body: unknown, headers: Record<string, string> = {}) {
   return h.req('/api/settings', { method: 'POST', body: JSON.stringify(body), headers });
+}
+
+/** A handler that throws never answers, and the harness request has no timeout: this turns that into one failed case. */
+function answered<T>(reply: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const hung = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('no response within 2000ms')), 2000); });
+  return Promise.race([reply, hung]).finally(() => clearTimeout(timer));
 }
 
 /** Each case starts from default settings and leaves them that way. */
@@ -121,6 +129,27 @@ export async function run(): Promise<number> {
       assert.equal((await h.req('/api/health')).json?.launchSurfaceDefault, 'dashboard');
       await post(h, { launchSurfaceDefault: 'desktop' });
       assert.equal((await h.req('/api/health')).json?.launchSurfaceDefault, 'desktop');
+    });
+  }));
+
+  check(await testAsync('POST /api/settings while the settings file cannot be read is 503 and leaves the file alone; afterwards it is 200 (#949)', async () => {
+    await withSettings(ENV, async h => {
+      const file = path.join(h.home, SETTINGS_FILE);
+      const stored = JSON.stringify({ idleSecs: 300 });
+      fs.writeFileSync(file, stored);
+      const broken = failReads(p => p === file);
+      try {
+        const reply = await answered(post(h, { answerSecs: 120 }));
+        assert.equal(reply.status, 503);
+        assert.deepEqual(reply.json, { error: 'cannot read the settings file' });
+        assert.equal((await post(h, { idleSecs: 'soon' })).status, 400, 'a bad body is still the caller’s mistake');
+      } finally {
+        broken.restore();
+      }
+      assert.equal(fs.readFileSync(file, 'utf8'), stored);
+      const reply = await post(h, { answerSecs: 120 });
+      assert.equal(reply.status, 200);
+      assert.deepEqual([reply.json?.answerSecs, reply.json?.idleSecs], [120, 300]);
     });
   }));
 

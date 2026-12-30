@@ -10,26 +10,28 @@ import path from 'node:path';
 
 import { recordLaunch } from '../../server/lib/account-launches.js';
 import { knownAccounts, setDefaultAccount } from '../../server/lib/account-store.js';
-import { accountStateDir, takeOverUsageFiles } from '../../server/lib/account-state.js';
-import { accountUsage, refreshAllAccounts, startAccountRecording } from '../../server/lib/account-usage.js';
+import { accountStateDir, takenOverBy, takeOverUsageFiles } from '../../server/lib/account-state.js';
+import { accountProfile, accountUsage, refreshAllAccounts, servedUsageDir, startAccountRecording } from '../../server/lib/account-usage.js';
 import { setSettings } from '../../server/lib/settings.js';
 import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
 import { emptyState, HISTORY_FILE, PROFILE_FILE, readRecentSamples, stopUsageRecording } from '../../server/lib/usage-history.js';
 import { LEDGER_FILE, ledgerCursorOffsets, readLedgerSince } from '../../server/lib/usage-ledger.js';
 import { A, B, bed, settled, type Bed } from '../account-bed.js';
 import { PROJECT_DIR, testAsync } from '../api-harness.js';
+import { failReads } from '../fs-bytes.js';
 
 const FILES = [HISTORY_FILE, PROFILE_FILE, LEDGER_FILE];
 const C = 'cccccccc-3333-4333-8333-333333333333';
 const pause = (ms = 5): Promise<void> => new Promise(r => setTimeout(r, ms));
 
-/** A state folder of its own for the takeover cases, which need no server. */
+/** A state folder of its own, which is also the home, for the takeover cases, which need no server. */
 async function stateDir(fn: (dir: string) => void): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'account-state-'));
-  const prev = process.env.DASHBOARD_STATE_DIR;
-  process.env.DASHBOARD_STATE_DIR = dir;
+  const names = ['DASHBOARD_STATE_DIR', 'HOME'] as const;
+  const before = names.map(n => process.env[n]);
+  for (const n of names) process.env[n] = dir;
   try { fn(dir); } finally {
-    if (prev === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prev;
+    names.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; });
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -118,6 +120,184 @@ export async function run(): Promise<number> {
     takeOverUsageFiles(B);
     for (const f of FILES) assert.deepEqual([readIn(accountStateDir(A), f), readIn(dir, f)], [`old ${f}`, null]);
     assert.ok(!fs.existsSync(accountStateDir(B)));
+  })));
+
+  check(await testAsync('takeover: nothing moves while the main login or the marker cannot be read, and the next call does it (#949)', () => stateDir(dir => {
+    const identity = path.join(dir, '.claude.json');
+    fs.writeFileSync(identity, JSON.stringify({ oauthAccount: { accountUuid: A } }));
+    plant(dir, 'old');
+    // The main login was not read, so another one passes for it. There is no marker yet, and out of descriptors opening one that is not there fails too.
+    let broken = failReads(q => q === identity || q.endsWith('taken-over.json'));
+    try { assert.deepEqual([takeOverUsageFiles(B), takeOverUsageFiles(null)], [false, false]); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0);
+    assert.equal(takeOverUsageFiles(B), false, 'read now, and B is not the main one: whoever asked had read it badly');
+    assert.deepEqual([fs.existsSync(path.join(dir, 'accounts')), readIn(dir, LEDGER_FILE)], [false, `old ${LEDGER_FILE}`]);
+    assert.equal(takeOverUsageFiles(A), true);
+    assert.equal(readIn(accountStateDir(A), LEDGER_FILE), `old ${LEDGER_FILE}`);
+
+    plant(dir, 'again');
+    broken = failReads(q => q.endsWith('taken-over.json'));
+    try { assert.equal(takeOverUsageFiles(B), true, 'the marker is there, so the files have gone'); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0);
+    assert.deepEqual([fs.existsSync(accountStateDir(B)), readIn(dir, LEDGER_FILE), takenOverBy()], [false, `again ${LEDGER_FILE}`, A]);
+  })));
+
+  check(await testAsync('takeover: a login folder that is not the main one holds nothing up, and with nothing to move nothing waits (#949)', () => stateDir(dir => {
+    const identity = path.join(dir, '.claude.json');
+    const other = path.join(dir, '.claude-x', '.claude.json');
+    fs.mkdirSync(path.dirname(other));
+    for (const [file, accountUuid] of [[identity, A], [other, B]] as const) fs.writeFileSync(file, JSON.stringify({ oauthAccount: { accountUuid } }));
+    let broken = failReads(q => q === identity);
+    try { assert.equal(takeOverUsageFiles(null), true); } finally { broken.restore(); }
+    assert.equal(fs.existsSync(path.join(dir, 'accounts')), false);
+    plant(dir, 'old');
+    fs.appendFileSync(other, '\n'); // changed, so the identity held for it no longer answers
+    broken = failReads(q => q === other);
+    try { assert.equal(takeOverUsageFiles(A), true); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0);
+    assert.equal(readIn(accountStateDir(A), LEDGER_FILE), `old ${LEDGER_FILE}`);
+  })));
+
+  // The server was started inside B's login, so B passes for the main one while A's folder cannot be read.
+  for (const then of ['it is read and is the main one', 'it is gone, so B is the main one']) {
+    check(await testAsync(`a tick while the main login cannot be read records in the old files, and they all move once ${then} (#949)`, () => bed(async b => {
+      const profile = emptyState();
+      profile.buckets[33]!.lifetimeObservedMin = 1234;
+      fs.writeFileSync(path.join(b.h.home, PROFILE_FILE), JSON.stringify(profile));
+      fs.writeFileSync(path.join(b.h.home, HISTORY_FILE), '');
+      setSettings({ recordUsageHistory: true });
+      const prev = process.env.CLAUDE_CONFIG_DIR;
+      process.env.CLAUDE_CONFIG_DIR = b.folderB;
+      fs.mkdirSync(path.join(b.h.home, '.claude', 'projects'), { recursive: true });
+      fs.symlinkSync(path.join(b.h.home, '.claude', 'projects'), path.join(b.folderB, 'projects'));
+      const identity = path.join(b.h.home, '.claude.json');
+      fs.appendFileSync(identity, '\n'); // changed, so the identity held for it no longer answers
+      const broken = failReads(q => q === identity);
+      try {
+        await tick(); // seeds the ledger
+        write(b, 's', [spent('m1', 5)]);
+        await tick();
+        assert.ok(broken.failures() > 0);
+        assert.equal(fs.existsSync(path.join(b.h.home, 'accounts')), false, 'nothing begun that would keep the old files out');
+        assert.deepEqual([servedUsageDir(B), servedUsageDir()], [undefined, undefined], 'read where it is');
+        assert.equal(readLedgerSince(0, b.h.home).at(-1)?.tok['claude-opus-5']?.in, 5);
+        assert.equal(accountProfile(B).buckets[33]!.lifetimeObservedMin, 1234);
+        broken.restore();
+        const main = then.startsWith('it is read') ? A : B;
+        if (main === B) b.signOut('.claude');
+        await tick();
+        b.answers['tok-a'] = b.answers['tok-b'] = { fiveHour: 3, sevenDay: 50 }; // a new reading, so there is one to write
+        await tick();
+        assert.equal(takenOverBy(), main);
+        assert.ok(ledger(main).includes(5));
+        assert.deepEqual(FILES.filter(name => fs.existsSync(path.join(b.h.home, name))), [], 'nothing goes on in the old place');
+        assert.equal(readRecentSamples(accountStateDir(main)).at(-1)?.utilization, 3, 'recorded in its own folder from there on');
+        assert.equal(JSON.parse(readIn(accountStateDir(main), PROFILE_FILE)!).buckets[33].lifetimeObservedMin, 1234, 'and not saved over');
+        assert.equal(accountProfile(main).buckets[33]!.lifetimeObservedMin, 1234);
+        assert.equal(servedUsageDir(main), accountStateDir(main));
+      } finally {
+        broken.restore();
+        if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+      }
+    })));
+  }
+
+  check(await testAsync('takeover: one that cannot write its marker leaves every file where it was and says so, and the next call does it (#949)', () => stateDir(dir => {
+    plant(dir, 'old');
+    overrideAtomicRename(() => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); });
+    try { assert.equal(takeOverUsageFiles(A), false); } finally { overrideAtomicRename(null); }
+    for (const f of FILES) assert.deepEqual([readIn(accountStateDir(A), f), readIn(dir, f)], [null, `old ${f}`]);
+    assert.equal(takeOverUsageFiles(A), true);
+    for (const f of FILES) assert.deepEqual([readIn(accountStateDir(A), f), readIn(dir, f)], [`old ${f}`, null]);
+  })));
+
+  check(await testAsync('takeover: one that fails between two files puts the moved one back, so nobody records half in each place (#949)', () => stateDir(dir => {
+    plant(dir, 'old');
+    const real = fs.renameSync;
+    (fs as any).renameSync = (from: string, to: string) => {
+      if (from === path.join(dir, PROFILE_FILE)) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+      return real(from, to);
+    };
+    try { assert.equal(takeOverUsageFiles(A), false); } finally { (fs as any).renameSync = real; }
+    for (const f of FILES) assert.deepEqual([readIn(accountStateDir(A), f), readIn(dir, f)], [null, `old ${f}`]);
+
+    const broken = failReads(q => q.endsWith('taken-over.json'));
+    try { assert.equal(takeOverUsageFiles(A), false, 'a marker that cannot be read, and files no account has yet: still waiting'); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0);
+    assert.equal(takeOverUsageFiles(A), true);
+    for (const f of FILES) assert.deepEqual([readIn(accountStateDir(A), f), readIn(dir, f)], [`old ${f}`, null]);
+  })));
+
+  check(await testAsync('takeover: waits too while the folder in CLAUDE_CONFIG_DIR cannot be read and may be the main one, but not beside a login in ~/.claude (#949)', () => stateDir(dir => {
+    const own = path.join(dir, 'elsewhere');
+    const identity = path.join(own, '.claude.json');
+    fs.mkdirSync(path.join(own, 'projects'), { recursive: true });
+    fs.writeFileSync(identity, JSON.stringify({ oauthAccount: { accountUuid: A } }));
+    plant(dir, 'old');
+    const prev = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = own;
+    const unread = (main: string | null): boolean => {
+      fs.appendFileSync(identity, '\n'); // changed, so the identity held for it no longer answers
+      const broken = failReads(q => q === identity);
+      try { return takeOverUsageFiles(main); } finally { broken.restore(); assert.ok(broken.failures() > 0); }
+    };
+    try {
+      assert.equal(unread(null), false, 'it keeps its sessions apart, so it is the main one');
+      fs.rmdirSync(path.join(own, 'projects'));
+      assert.equal(unread(null), false, 'no login in ~/.claude, so it would be');
+      fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: B } }));
+      fs.mkdirSync(path.join(dir, '.claude', 'projects'), { recursive: true });
+      fs.symlinkSync(path.join(dir, '.claude', 'projects'), path.join(own, 'projects'));
+      assert.equal(unread(B), true, 'the login in ~/.claude is the main one, whatever the other says');
+      assert.equal(readIn(accountStateDir(B), LEDGER_FILE), `old ${LEDGER_FILE}`);
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+    }
+  })));
+
+  for (const when of ['fetches', 'walks the transcripts']) {
+    check(await testAsync(`a move that ends while a tick ${when}: its line goes where the ledger is by then (#949)`, () => bed(async b => {
+      setSettings({ recordUsageHistory: true });
+      fs.writeFileSync(path.join(b.h.home, HISTORY_FILE), '');
+      write(b, 's', [ownedBy(A)]);
+      const identity = path.join(b.h.home, '.claude.json');
+      fs.appendFileSync(identity, '\n'); // changed, so the identity held for it no longer answers
+      const broken = failReads(q => q === identity);
+      const real = fs.openSync;
+      try {
+        await tick(); // seeds the ledger
+        write(b, 's', [spent('m1', 5)]);
+        await pause();
+        const move = (): void => { broken.restore(); assert.equal(takeOverUsageFiles(A), true); };
+        if (when === 'fetches') {
+          b.tokens[B] = new Promise(resolve => setTimeout(() => { move(); resolve({ state: 'ok', token: 'tok-b' }); }, 20)) as never;
+        } else {
+          const open = fs.openSync;
+          (fs as any).openSync = (...args: Parameters<typeof fs.openSync>) => {
+            if (String(args[0]).endsWith(`${path.sep}s.jsonl`)) { (fs as any).openSync = open; const fd = open(...args); move(); return fd; }
+            return open(...args);
+          };
+        }
+        await refreshAllAccounts(true);
+        assert.equal(takenOverBy(), A, 'the move did end');
+        assert.ok(ledger(A).includes(5));
+        assert.equal(fs.existsSync(path.join(b.h.home, LEDGER_FILE)), false, 'nothing is left where nobody reads it');
+      } finally {
+        broken.restore();
+        (fs as any).openSync = real;
+      }
+    })));
+  }
+
+  check(await testAsync('while the launch log cannot be read no tokens are charged by guessing: the next tick counts them (#949)', () => recording(async b => {
+    recordLaunch({ sessionId: 'on-a', accountUuid: B, atMs: Date.now() - 1 });
+    write(b, 'on-a', [spent('a1', 10)]);
+    const broken = failReads(q => q.endsWith('account-launches.jsonl'));
+    try { await tick(); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0);
+    assert.deepEqual([ledger(A), ledger(B)], [[], []]);
+    await tick();
+    assert.deepEqual([ledger(A), ledger(B)], [[0], [10]]);
   })));
 
   check(await testAsync('starting the server moves the files; with no account known they stay and keep being used', async () => {

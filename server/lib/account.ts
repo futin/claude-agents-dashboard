@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import type { AccountProfile } from '../../shared/types.js';
 import { identityFile, type LoginFolder } from './account-folders.js';
 import { claudeHome } from './paths.js';
+import { readFault } from './read-fault.js';
 
 /**
  * The plan labels worth printing, keyed by `userRateLimitTier`. A table and not
@@ -113,8 +114,9 @@ export function readAccountProfile(homeDir?: string, folder: LoginFolder | null 
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { oauthAccount?: unknown };
     profile = shapeProfile(parsed.oauthAccount);
-  } catch {
-    // Unreadable or mid-write. Memoised as `null` against this exact mtime+size,
+  } catch (e) {
+    if (readFault(e) !== 'unusable') return null;
+    // Mid-write. Memoised as `null` against this exact mtime+size,
     // so a torn read is not retried every 30s until the file changes again.
     profile = null;
   }

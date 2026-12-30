@@ -9,6 +9,7 @@ import path from 'node:path';
 
 import { accountDataDir } from './account-folders.js';
 import { writableHere } from './account-store.js';
+import { readFault } from './read-fault.js';
 
 export interface LaunchRecord {
   sessionId: string;
@@ -55,8 +56,8 @@ function parseLog(text: string): Map<string, LaunchRecord[]> {
   return out;
 }
 
-/** The launches of one session, oldest first; empty for a session the dashboard never started. */
-export function launchesOf(sessionId: string, homeDir?: string): readonly LaunchRecord[] {
+/** {@link launchesOf}, with undefined for a log that could not be read: the session may then have been launched on any account (#949). */
+export function readLaunches(sessionId: string, homeDir?: string): readonly LaunchRecord[] | undefined {
   const file = logFile(homeDir);
   try {
     const st = fs.statSync(file);
@@ -65,10 +66,20 @@ export function launchesOf(sessionId: string, homeDir?: string): readonly Launch
       reads++;
       cache = { key, bySession: parseLog(fs.readFileSync(file, 'utf8')) };
     }
-  } catch {
-    return NONE; // no log yet, or one we cannot read
+  } catch (e) {
+    return readFault(e) === 'failed' ? undefined : NONE; // NONE: no log yet
   }
   return cache.bySession.get(sessionId) ?? NONE;
+}
+
+/** The launches of one session, oldest first; empty for a session the dashboard never started, and while the log cannot be read. */
+export function launchesOf(sessionId: string, homeDir?: string): readonly LaunchRecord[] {
+  return readLaunches(sessionId, homeDir) ?? NONE;
+}
+
+/** Whether the log can be read now, or there is none. Asked before tokens are charged for good by what it says. */
+export function launchesReadable(homeDir?: string): boolean {
+  return readLaunches('', homeDir) !== undefined;
 }
 
 /** Whether the log ends inside a line, as a crash mid-write leaves it: the next record then needs a line of its own. */

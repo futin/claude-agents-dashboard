@@ -85,8 +85,9 @@ export interface RecordCache<T> {
    * @param tailHit   match found in the tail window, or null
    * @param tailStart byte offset the tail window began at (0 ⇒ whole file read)
    * @param size      file size the tail was read from
+   * @param failed    called when the search below the tail could not read the file: the answer is what was known before, and the caller must not keep it
    */
-  resolve(filePath: string, tailHit: T | null, tailStart: number, size: number): T | null;
+  resolve(filePath: string, tailHit: T | null, tailStart: number, size: number, failed?: () => void): T | null;
   /**
    * This cache's part in a {@link warmRecordCaches} walk over a file of `size` bytes, or null when a tail window from `tailStart` joins up with what is
    * remembered, so that `resolve` will scan nothing.
@@ -205,7 +206,7 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
     return null;
   }
 
-  function resolve(filePath: string, tailHit: T | null, tailStart: number, size: number): T | null {
+  function resolve(filePath: string, tailHit: T | null, tailStart: number, size: number, failed?: () => void): T | null {
     const prev = cache.get(filePath);
     // Shrunk ⇒ rotated or truncated; nothing we remembered describes this file.
     const entry = prev && size >= prev.size ? prev : undefined;
@@ -238,6 +239,7 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
         gapScans++;
         found = scanBack(fd, size, tailStart, Math.max(0, entry.size - RECORD_SLACK));
       } catch {
+        failed?.();
         return entry.value;   // unreadable now — keep what we had
       } finally {
         if (fd !== undefined) {
@@ -263,6 +265,7 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
       fullScans++;
       found = scanBack(fd, size, tailStart);
     } catch {
+      failed?.();
       return null;
     } finally {
       if (fd !== undefined) {

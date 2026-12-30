@@ -25,6 +25,7 @@ import path from 'node:path';
 import { writeFileAtomic } from './atomic-write.js';
 import type { Config } from './config.js';
 import { dashboardStateDir } from './paths.js';
+import { readFault } from './read-fault.js';
 import type { RemoteAnswerState } from '../../shared/types.js';
 
 /** Gitignored, at the repo root (or under `DASHBOARD_STATE_DIR`) — never inside `~/.claude` (read-only under Docker). */
@@ -38,26 +39,31 @@ export function remoteStatePath(): string {
   return path.join(dashboardStateDir(), STATE_FILE);
 }
 
-/** The stored toggle, or null when there's nothing usable on disk. */
-function readStored(): boolean | null {
+/** The stored toggle, null when there's nothing usable on disk, undefined when the file could not be read. */
+function readStored(): boolean | null | undefined {
   try {
     const raw = JSON.parse(fs.readFileSync(remoteStatePath(), 'utf8'));
     return raw && typeof raw === 'object' && typeof raw.enabled === 'boolean' ? raw.enabled : null;
-  } catch {
-    return null; // absent / unreadable / malformed — fall back to the env default
+  } catch (e) {
+    return readFault(e) === 'failed' ? undefined : null; // absent / malformed — fall back to the env default
   }
 }
 
 /**
  * Current state. `available` is the env gate, `enabled` the toggle — the hook is
  * told `remoteAnswer: available && enabled`, which is the only thing it acts on.
+ * While the file cannot be read the toggle answers the env default, and the next call reads again.
  */
 export function getState(config: Config): RemoteAnswerState {
-  if (cached === null) cached = readStored() ?? config.remoteAnswer;
+  if (cached === null) {
+    const stored = readStored();
+    if (stored !== undefined) cached = stored ?? config.remoteAnswer;
+  }
+  const enabled = cached ?? config.remoteAnswer;
   return {
     available: config.remoteAnswer,
-    enabled: cached,
-    remoteAnswer: config.remoteAnswer && cached,
+    enabled,
+    remoteAnswer: config.remoteAnswer && enabled,
     persisted
   };
 }

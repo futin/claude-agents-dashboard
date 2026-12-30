@@ -51,6 +51,7 @@ import path from 'node:path';
 
 import { writeFileAtomic } from './atomic-write.js';
 import { dashboardStateDir } from './paths.js';
+import { readFault } from './read-fault.js';
 import { getSettings } from './settings.js';
 import { HOURS_PER_WEEK, hourOfWeek, localOffsetMinutes } from './usage-forecast.js';
 import type { DutyProfile } from './usage-forecast.js';
@@ -643,6 +644,11 @@ function num(value: unknown, fallback: number): number {
  * misweight every walk, so the length is checked rather than trusted.
  */
 export function loadProfileState(dir?: string): ProfileState {
+  return readProfileState(dir) ?? emptyState();
+}
+
+/** {@link loadProfileState}, but null when the file could not be read: the recorder saves what it holds, so an empty state taken for that would erase the file. */
+function readProfileState(dir?: string): ProfileState | null {
   try {
     const raw = JSON.parse(fs.readFileSync(profilePath(dir), 'utf8')) as Record<string, unknown>;
     const buckets = raw?.buckets;
@@ -663,8 +669,8 @@ export function loadProfileState(dir?: string): ProfileState {
       }),
       observedWeeks: weeks
     };
-  } catch {
-    return emptyState();
+  } catch (e) {
+    return readFault(e) === 'failed' ? null : emptyState();
   }
 }
 
@@ -747,12 +753,14 @@ export function createRecorder(home?: string) {
   /**
    * Record one sample of the 5-hour window: append it if it says anything new,
    * fold the interval since the previous sample into the profile, and save.
+   * While the profile file cannot be read there is nothing to fold into: that
+   * interval is not learned, nothing is saved, and the next tick loads again.
    *
    * Never throws — recording must not be able to break the usage fetch.
    */
   function recordTick(sample: UsageSample, dir: string | undefined = home): void {
     try {
-      if (liveState === null) liveState = loadProfileState(dir);
+      if (liveState === null) liveState = readProfileState(dir);
 
       if (shouldWrite(lastWritten, sample)) {
         appendSample(sample, dir);
@@ -769,11 +777,11 @@ export function createRecorder(home?: string) {
         if (ring[0] && ring[0].endMs <= cutoff) ring = ring.filter((x) => x.endMs > cutoff);
         // The profile must be learned on the same local clock the walk queries;
         // passing 0 here would silently shift every bucket by the UTC offset.
-        liveState = accumulate(liveState, lastSample, sample, localOffsetMinutes(sample.t));
+        if (liveState !== null) liveState = accumulate(liveState, lastSample, sample, localOffsetMinutes(sample.t));
       }
       lastSample = sample;
 
-      if (lastSavedAt === 0 || sample.t - lastSavedAt >= HEARTBEAT_MS) {
+      if (liveState !== null && (lastSavedAt === 0 || sample.t - lastSavedAt >= HEARTBEAT_MS)) {
         if (saveProfileState(liveState, dir)) rotateIfNeeded(dir);
         lastSavedAt = sample.t;
       }
@@ -825,8 +833,8 @@ export function createRecorder(home?: string) {
    * caller derives a `DutyProfile` from it or maps it into the inspector's cells.
    */
   function profileSnapshot(dir: string | undefined = home): ProfileState {
-    if (liveState === null) liveState = loadProfileState(dir);
-    return liveState;
+    if (liveState === null) liveState = readProfileState(dir);
+    return liveState ?? emptyState();
   }
 
   return { resetRecorder, recordTick, observedActiveMs, profileSnapshot };

@@ -8,6 +8,7 @@ import * as cw from '../../server/lib/compact-window.js';
 import * as mi from '../../server/lib/model-identity.js';
 import * as tc from '../../server/lib/title-cache.js';
 import * as tr from '../../server/lib/transcript.js';
+import { failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -990,6 +991,33 @@ export function run(): number {
     fs.rmSync(file);
     assert.strictEqual(tr.readTranscript(file), null);
     assert.strictEqual(tr.firstTurnStats().entries, 0);
+  })) p++; else f++;
+
+  if (test('a read below the tail that fails marks the answer partial, and the next call reads again (#949)', () => {
+    const below = [
+      { type: 'custom-title', customTitle: 'My title' }, { type: 'attachment', attachment: { type: 'model', identity: { modelId: 'claude-opus-5[1m]' } } },
+      { type: 'session-owner', accountUuid: 'u-1' }, asst('end_turn', 20_000, { cwd: '/launch' }), boundary('auto', { preTokens: 150_000 }), summary
+    ];
+    const filler = Array.from({ length: 40 }, () => said('x'.repeat(10_000)));
+    const forget = (): void => { tr.resetTranscriptMemo(); tr.resetOriginCache(); tr.resetFirstTurnCache(); tc.resetTitleCache(); mi.resetModelIdentityCache(); ch.resetCompactHistoryCache(); };
+    // Reads in order: the tail; then title, model, compaction, head — or, with a compaction in the tail, title, model, head, first turn.
+    const plain = fixture([...below, ...filler, asst('end_turn', 60_000, { cwd: '/moved' })]);
+    const compactedLast = fixture([...below, ...filler, asst('end_turn', 190_000, { cwd: '/moved' }), boundary('manual', { preTokens: 190_000, postTokens: 30_000 }), summary]);
+    for (const [name, file] of [['plain', plain], ['compacted', compactedLast]] as const) {
+      forget();
+      const whole = tr.readTranscript(file)!;
+      assert.deepStrictEqual([whole.sessionName, whole.originCwd, whole.owner, whole.partial], ['My title', '/launch', 'u-1', undefined], name);
+      for (let nth = 1; nth <= 4; nth++) {
+        forget();
+        const broken = failReads(q => q === file, nth, 1);
+        let first: tr.ParsedTranscript | null;
+        try { first = tr.readTranscript(file); } finally { broken.restore(); }
+        assert.strictEqual(broken.failures(), 1, `${name}, read ${nth}: nothing failed`);
+        assert.strictEqual(first?.partial, true, `${name}, read ${nth}`);
+        assert.deepStrictEqual(tr.readTranscript(file), whole, `${name}, read ${nth}: kept`);
+      }
+    }
+    forget();
   })) p++; else f++;
 
   if (test('the first turn is found past a 256 KB step, not past 2 MiB, and a miss is not kept', () => {

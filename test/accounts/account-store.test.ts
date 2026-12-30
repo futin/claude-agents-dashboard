@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { knownAccounts, markRemoved, patchAccount, setDefaultAccount } from '../../server/lib/account-store.js';
+import { failListings, failReads } from '../fs-bytes.js';
 import type { AccountPatch } from '../../shared/types.js';
 
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
@@ -525,6 +526,37 @@ export async function run(): Promise<number> {
     const entry = { accountUuid: A, number: 1, addedAtMs: 1, removedAtMs: '5' };
     fs.writeFileSync(fileOf(home), JSON.stringify({ version: 1, defaultAccountUuid: null, accounts: [entry] }));
     assert.equal(knownAccounts({ homeDir: home }).editable, false);
+  })) p++; else f++;
+
+  if (await test('while a login folder cannot be read no new account is saved: neither its number nor "desktop only" may come from a list that lacks a login (#949)', () => {
+    for (const breaks of [
+      (home: string) => failReads(q => q === path.join(home, '.claude.json')),
+      (home: string) => failListings(q => q === home)
+    ]) {
+      const home = twoAccounts();
+      const opts = { homeDir: home, nowMs: 1000, desktopUuids: [A, B] };
+      const broken = breaks(home);
+      try {
+        assert.equal(knownAccounts(opts).accounts.length, 2, 'both still list');
+        assert.deepEqual(patchAccount(B, { name: 'Work' }, opts), { ok: false, error: 'a login folder cannot be read, try again' });
+        assert.deepEqual(patchAccount(C, { name: 'Work' }, opts), { ok: false, error: 'unknown account' });
+      } finally {
+        broken.restore();
+      }
+      assert.ok(broken.failures() > 0);
+      assert.equal(fs.existsSync(fileOf(home)), false);
+      assert.deepEqual(knownAccounts(opts).accounts.map(a => [a.accountUuid, a.number, a.addedAtMs, a.desktopOnly]), [[A, 1, 1000, false], [B, 2, 1000, false]]);
+    }
+  })) p++; else f++;
+
+  if (await test('an account already in the file can be edited while another login folder cannot be read (#949)', () => {
+    const home = twoAccounts();
+    knownAccounts({ homeDir: home });
+    fs.appendFileSync(path.join(home, '.claude.json'), '\n'); // changed, so the identity held for it no longer answers
+    const broken = failReads(q => q === path.join(home, '.claude.json'));
+    try { assert.deepEqual(patchAccount(B, { name: 'Work' }, { homeDir: home }), { ok: true }); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0);
+    assert.equal(nameOf(home, B), 'Work');
   })) p++; else f++;
 
   console.log(`\n  Passed: ${p}   Failed: ${f}`);

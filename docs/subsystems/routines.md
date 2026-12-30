@@ -115,7 +115,8 @@ either key matches, so that cron has no launchd form. `1 * 1`, where cron fires 
 are expanded into a list of `StartCalendarInterval` dicts. The parser, the
 writer and the validator are `shared/routine-file.ts` and `shared/cron.ts`, which the server, the client and the wrapper all run; the wrapper's copies are
 generated (`pnpm plugin:gen` writes `plugin/lib/*.mjs` from the list in `scripts/gen-plugin-lib.ts`, which also carries `shared/markdown-fence.ts`,
-kaizen's eight server modules and the wrapper's `server/lib/account-folders.ts`, and `test/guards/plugin-manifest.test.ts` regenerates and compares, so an
+kaizen's eight server modules and the wrapper's `server/lib/account-folders.ts` with the `read-fault.ts` it imports, and
+`test/guards/plugin-manifest.test.ts` regenerates and compares, so an
 edit to the `.ts` without regenerating fails CI).
 Every reader of a job file's frontmatter — `parseJob`, the drawer's form (`client/src/lib/routineForm.ts`) and the Repos helper (`readForeach`, `setRepos`)
 — finds the fence and a key line through `frontmatterFence` and `frontmatterKeyIndex` in `shared/frontmatter.ts`, so a BOM, CRLF or `foreach : pinned`

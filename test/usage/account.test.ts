@@ -17,6 +17,7 @@ import path from 'node:path';
 import {
   clearAccountCache, planLabel, readAccountProfile, seatLabel, shapeProfile
 } from '../../server/lib/account.js';
+import { failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -160,6 +161,28 @@ export function run(): number {
         else process.env[name] = value;
       }
     }
+  })) p++; else f++;
+
+  if (test('a malformed file is read once for two calls; one that cannot be read is read again (#949)', () => {
+    clearAccountCache();
+    const torn = fixtureHome('{"oauthAccount": {');
+    // Counts the reads and lets every one through.
+    const counted = (home: string): { reads: () => number; restore: () => void } => {
+      let reads = 0;
+      const { restore } = failReads(q => { if (q === path.join(home, '.claude.json')) reads++; return false; });
+      return { reads: () => reads, restore };
+    };
+    const c = counted(torn);
+    try {
+      assert.equal(readAccountProfile(torn), null);
+      assert.equal(readAccountProfile(torn), null);
+    } finally { c.restore(); }
+    assert.equal(c.reads(), 1);
+
+    const home = fixtureHome(JSON.stringify({ oauthAccount: RECORD }));
+    const broken = failReads(q => q === path.join(home, '.claude.json'));
+    try { assert.equal(readAccountProfile(home), null); } finally { broken.restore(); }
+    assert.equal(readAccountProfile(home)?.name, 'Sam Rivers');
   })) p++; else f++;
 
   console.log(`\naccount profile: ${p} passed, ${f} failed`);

@@ -31,7 +31,7 @@ it inside, in `<folder>/.claude.json`.
 - An account seen only in the desktop app's session store has no login folder. It is listed as *Not signed in here*: its sessions carry its badge, but it has
   no limits and nothing can be started on it.
 
-The module also reads `accounts.json`, so the server and the routine wrapper accept the same files. It imports Node built-ins and `paths.ts` only, because it is
+The module also reads `accounts.json`, so the server and the routine wrapper accept the same files. It imports Node built-ins, `paths.ts` and `read-fault.ts` only, because it is
 generated into `plugin/lib/account-folders.mjs`: launchd starts the routine wrapper without the server, and the wrapper has to find the same folders.
 
 ## Shared setup
@@ -57,7 +57,12 @@ The file is per machine, not per checkout or login, so a production and a dev da
 adds entries and takes the [removal](#removing) mark off an account that is signed in again; everything else changes by the user's edit. No entry is ever
 dropped, and an account whose folder disappears stays listed. Several servers write it, so a write takes a lock
 file and starts from a fresh read. Only an edit waits for that lock, for up to 1 s, and it blocks the server meanwhile. Reading the accounts, which every poll
-does, tries it once and never waits: when another server holds it, the accounts are listed as they are and a new one is added by a later read (#862). Neither of two faults is ever "repaired", and in both the accounts cannot be edited:
+does, tries it once and never waits: when another server holds it, the accounts are listed as they are and a new one is added by a later read (#862).
+
+The same goes for a home or login folder that could not be read: no new account is saved until all of them can be, and an edit of one that is not saved yet is refused.
+Its number and `desktopOnly` are for good, and both would come from a list that lacks a login (#949).
+
+Neither of two faults is ever "repaired", and in both the accounts cannot be edited:
 
 - **A file that does not parse**, or is not one the server would have written: the accounts list under default names, and nothing tells which one the user
   chose. With more than one login here a new session that names no account is therefore refused (409), as is every step of a routine, and the readers below
@@ -167,10 +172,14 @@ state folder. `accounts/unknown/` takes the tokens nobody here can place, and th
 
 - **Takeover:** the files recorded before there were accounts move to the main account once, at the first start that knows an account.
   `accounts/taken-over.json` is written first, so a start cut short is finished by the next one, and files an older server writes again later are left alone.
+  While the main login cannot be read, in `~/.claude` or in a `CLAUDE_CONFIG_DIR` folder that would be the main one, or when the move fails (a full disk), the
+  move waits: the main login and the ledger go on in the old files, all of them, and move with them later (#949). `takeOverUsageFiles` alone decides it, and is
+  asked at each use, because any call may finish the move. Another folder that cannot be read holds nothing up.
 - **Signed out without a chosen default**, the readers of the past still find it: the folder the takeover went to stands in for the default account's. Where
   there never was a main login it is the only account's folder; with several and none chosen there is no past to show.
 - **The ledger ticks once per round for all accounts**, after the fetches but at most 10 s later. The transcripts are walked once however many accounts there
-  are, and also when no login is usable, because the tokens were still spent. Each record goes to its account's ledger by the order above. The records a copy
+  are, and also when no login is usable, because the tokens were still spent. While the launch log cannot be read there is no tick, and the next one
+  counts the same tokens over the longer stretch: a line is for good, and only that log knows that a session moved (#949). Each record goes to its account's ledger by the order above. The records a copy
   brought along are skipped, so nothing counts twice.
 - The [5-hour alerts](push-delivery.md#the-usage-events-usage-limit-and-usage-reset) watch every login, and name the account once two are listed.
 

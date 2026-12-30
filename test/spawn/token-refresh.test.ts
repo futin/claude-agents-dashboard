@@ -40,33 +40,26 @@ export async function run(): Promise<number> {
 
   if (await test('shouldAutoRefresh: never attempted → true', () => {
     assert.strictEqual(
-      tr.shouldAutoRefresh({ inFlight: false, lastAttempt: 0, failures: 0, disabled: false }, 1_000),
+      tr.shouldAutoRefresh({ inFlight: false, lastAttempt: 0, failures: 0 }, 1_000),
       true
     );
   })) p++; else f++;
 
   if (await test('shouldAutoRefresh: in-flight → false', () => {
     assert.strictEqual(
-      tr.shouldAutoRefresh({ inFlight: true, lastAttempt: 0, failures: 0, disabled: false }, 1_000),
-      false
-    );
-  })) p++; else f++;
-
-  if (await test('shouldAutoRefresh: disabled (no CLI on this host) → false forever', () => {
-    assert.strictEqual(
-      tr.shouldAutoRefresh({ inFlight: false, lastAttempt: 0, failures: 0, disabled: true }, 9e12),
+      tr.shouldAutoRefresh({ inFlight: true, lastAttempt: 0, failures: 0 }, 1_000),
       false
     );
   })) p++; else f++;
 
   if (await test('shouldAutoRefresh: one failure holds for 5 min, then releases', () => {
-    const g = { inFlight: false, lastAttempt: 1_000_000, failures: 1, disabled: false };
+    const g = { inFlight: false, lastAttempt: 1_000_000, failures: 1 };
     assert.strictEqual(tr.shouldAutoRefresh(g, 1_000_000 + 4 * 60_000), false);
     assert.strictEqual(tr.shouldAutoRefresh(g, 1_000_000 + 5 * 60_000), true);
   })) p++; else f++;
 
   if (await test('shouldAutoRefresh: three failures hold for 20 min', () => {
-    const g = { inFlight: false, lastAttempt: 1_000_000, failures: 3, disabled: false };
+    const g = { inFlight: false, lastAttempt: 1_000_000, failures: 3 };
     assert.strictEqual(tr.shouldAutoRefresh(g, 1_000_000 + 19 * 60_000), false);
     assert.strictEqual(tr.shouldAutoRefresh(g, 1_000_000 + 20 * 60_000), true);
   })) p++; else f++;
@@ -201,17 +194,15 @@ export async function run(): Promise<number> {
     if (!out.ok) {
       assert.strictEqual(out.httpStatus, 502);
       assert.match(out.error, /still/i);
-      assert.notStrictEqual(out.cliMissing, true);
     }
   })) p++; else f++;
 
-  if (await test('ENOENT on both steps → 502 and cliMissing (Docker / no CLI)', async () => {
-    const spawner: tr.Spawner = () => Promise.resolve({ code: null, error: 'claude CLI not found', notFound: true });
+  if (await test('ENOENT on both steps → 502 that says the CLI was not found (Docker / no CLI)', async () => {
+    const spawner: tr.Spawner = () => Promise.resolve({ code: null, error: 'claude CLI not found' });
     const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: () => false });
     assert.strictEqual(out.ok, false);
     if (!out.ok) {
       assert.strictEqual(out.httpStatus, 502);
-      assert.strictEqual(out.cliMissing, true);
       assert.match(out.error, /not found/);
     }
   })) p++; else f++;
@@ -220,18 +211,16 @@ export async function run(): Promise<number> {
     ['auth status', (args: string[]) => args[0] === 'auth'],
     ['the -p turn', (args: string[]) => args[0] === '-p']
   ] as const) {
-    if (await test(`ENOENT on ${step} only → 502 without cliMissing, and autoRenew backs off instead of switching off`, async () => {
+    if (await test(`ENOENT on ${step} only → 502, and autoRenew counts one failure`, async () => {
       const spawner: tr.Spawner = (_c, args) =>
         Promise.resolve(isMissing(args) ? { code: null, error: 'claude CLI not found', notFound: true } : { code: 1, error: 'nope' });
       const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: () => false });
       assert.strictEqual(out.ok, false);
       if (!out.ok) assert.strictEqual(out.httpStatus, 502);
-      assert.ok(!('cliMissing' in out), 'the other step found the CLI');
       tr.resetAutoRenew();
       try {
         await tr.autoRenew({ command: 'claude', spawner, cwd: tmpCwd(), probe: () => false });
-        const { disabled, failures } = tr.autoRenewGate();
-        assert.deepStrictEqual({ disabled, failures }, { disabled: false, failures: 1 });
+        assert.strictEqual(tr.autoRenewGate().failures, 1);
       } finally { tr.resetAutoRenew(); }
     })) p++; else f++;
   }
@@ -308,19 +297,31 @@ export async function run(): Promise<number> {
     assert.strictEqual(tr.autoRenewGate().failures, 0);
   })) p++; else f++;
 
-  if (await test('autoRenew: cliMissing disables it permanently (Docker)', async () => {
+  if (await test('autoRenew: a missing CLI backs off like any failure, hourly at most, and works again once the CLI is back (#949)', async () => {
     tr.resetAutoRenew();
-    let runs = 0;
-    const run = async (): Promise<tr.RefreshOutcome> => {
-      runs++;
-      return { ok: false, httpStatus: 502, error: 'claude CLI not found', cliMissing: true };
+    const MIN = 60_000;
+    let runs = 0, installed = false;
+    // The real runner and, until the CLI is back, the real spawner on a program that is not there: what a missing CLI turns into on the way counts too.
+    const cwd = tmpCwd();
+    const at = async (now: number): Promise<number> => {
+      const run = (): Promise<tr.RefreshOutcome> => { runs++; return tr.runTokenRefresh({ command: '/nonexistent/cad-claude', spawner: installed ? ok0 : undefined, cwd, probe: () => installed }); };
+      await tr.autoRenew({ command: 'claude', probe: () => false, run, now });
+      return runs;
     };
-    await tr.autoRenew({ command: 'claude', probe: () => false, run, now: 1_000_000 });
-    assert.strictEqual(runs, 1);
-    assert.strictEqual(tr.autoRenewGate().disabled, true);
-    // A day later it still refuses — retrying a missing binary is pure waste.
-    await tr.autoRenew({ command: 'claude', probe: () => false, run, now: 1_000_000 + 24 * 3_600_000 });
-    assert.strictEqual(runs, 1);
+    const start = 1_000_000;
+    assert.strictEqual(await at(start), 1);
+    assert.strictEqual(await at(start + 4 * MIN), 1, 'held for five minutes');
+    let last = start + 5 * MIN;
+    assert.strictEqual(await at(last), 2);
+    for (let n = 3; n <= 10; n++) {
+      last += 60 * MIN;
+      assert.strictEqual(await at(last), n);
+    }
+    assert.strictEqual(tr.autoRenewGate().failures, 10);
+    assert.strictEqual(await at(last + 59 * MIN), 10, 'ten failures still hold for an hour');
+    installed = true;
+    assert.strictEqual(await at(last + 60 * MIN), 11);
+    assert.strictEqual(tr.autoRenewGate().failures, 0);
   })) p++; else f++;
 
   if (await test('autoRenew: a 409 is not counted as a failure', async () => {
@@ -332,7 +333,6 @@ export async function run(): Promise<number> {
       now: 1_000_000
     });
     assert.strictEqual(tr.autoRenewGate().failures, 0, 'losing a race is not a failure');
-    assert.strictEqual(tr.autoRenewGate().disabled, false);
   })) p++; else f++;
 
   if (await test('autoRenew: a throwing runner counts as a failure, never escapes', async () => {
@@ -444,7 +444,7 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(await tr.defaultSpawner('sh', ['-c', 'exit 3'], o), { code: 3, error: 'claude exited with code 3' });
     assert.deepStrictEqual(await tr.defaultSpawner('sh', ['-c', 'trap "exit 143" TERM; while :; do sleep 0.05; done'], { ...o, timeout: 100 }),
       { code: null, error: 'claude timed out' }, 'a claude that ends itself on SIGTERM timed out too');
-    assert.deepStrictEqual(await tr.defaultSpawner('/nonexistent/cad-claude', [], o), { code: null, error: 'claude CLI not found', notFound: true });
+    assert.deepStrictEqual(await tr.defaultSpawner('/nonexistent/cad-claude', [], o), { code: null, error: 'claude CLI not found' });
   })) p++; else f++;
 
   if (await test('refreshCwd is a dedicated dir under the given home', () => {

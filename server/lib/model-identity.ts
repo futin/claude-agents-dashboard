@@ -38,9 +38,10 @@ export function resolveModelIdentity(
   filePath: string,
   tailId: string | null,
   tailStart: number,
-  size: number
+  size: number,
+  failed?: () => void
 ): string | null {
-  return identities.resolve(filePath, tailId, tailStart, size);
+  return identities.resolve(filePath, tailId, tailStart, size, failed);
 }
 
 /** Forget the remembered model identity of a transcript that is gone (`readTranscript`, #721). */

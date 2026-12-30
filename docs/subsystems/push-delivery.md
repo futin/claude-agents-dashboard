@@ -92,7 +92,8 @@ routing and the transport, **exempt from `requireAfk`, `requireRemoteAnswer` and
 
 - **Where it reads.** backlog-manager's `tick.mjs decide` writes `<tick home>/<encodeURIComponent(root)>/last-decide.json` (`{ at, verdict, caps }`) on
   every run; the tick home is `$BM_TICK_HOME`, else `~/.backlog-manager/tick` (`tickHome` in `lib/tick-caps.ts`, a hand twin of backlog-manager's). The
-  dashboard only reads it. A missing home or a malformed file skips that project.
+  dashboard only reads it. A missing home or a malformed file skips that project. A file that could not be read (`EMFILE`) leaves the project's ledger entry
+  as it was and is read again at the next pass, so an open episode is not pushed twice (#949).
 - **When it checks.** `foldTickCaps` runs inside the routine push fold (`foldForPush`), so on every write to the run log (which is when a tick routine's run
   ends) and on every Routines poll. A pass stats each `last-decide.json` first and reads nothing when none changed since the last pass; a clock throttle
   would drop the pass at the end of the run that hits the cap, which comes seconds after the pass at its start. Only the routines owner checks, so two dashboards on one machine never both push.

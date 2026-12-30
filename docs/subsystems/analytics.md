@@ -111,7 +111,7 @@ If the transcript has since been deleted, the inspector falls back to lesson-onl
   main transcript's `mtimeMs` and `size` (from that fresh stat), the session id, and every `agent-*.jsonl` / `agent-*.meta.json` in its
   `subagents/` dir as `name:mtimeMs:size` — the dir is in the key because a synchronous Agent call writes its subagent transcript while the main
   transcript sits unchanged. A hit returns the stored `SessionAnalysis`; a miss re-runs it; a `null` is never stored, so an unreadable transcript is
-  retried next request; entries for sessions the call did not look up are dropped. Only the analysis is memoised — `lessonStatus`, `lessonVerdict`
+  retried next request, and neither is an analysis that lacks a subagent file whose read failed (#949); entries for sessions the call did not look up are dropped. Only the analysis is memoised — `lessonStatus`, `lessonVerdict`
   and the rest are rebuilt from the log every call. A miss runs `analyzeSessionAsync`, which folds the main transcript in 1 MB slices with a yield
   between them (`foldLinesInSlices`, #721), so a cold `/api/analytics` over long transcripts never holds the event loop; `analyzeSession` is the
   synchronous twin the tests hold it equal to. Either reads and parses the main transcript once: the agent-launch reducer

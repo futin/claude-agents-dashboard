@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import type { AccountColor, AccountPatch } from '../../shared/types.js';
 import {
-  accountDataDir, accountStoreFile, listLoginFolders, readAccountStore, type LoginFolder, type StoredAccount, type StoredFile
+  accountDataDir, accountStoreFile, listLoginFolders, onePerAccount, readAccountStore, scanLoginFolders, type LoginFolder, type StoredAccount, type StoredFile
 } from './account-folders.js';
 import { writeFileAtomic } from './atomic-write.js';
 
@@ -170,6 +170,12 @@ function addMissing(store: StoredFile, uuids: readonly string[], folders: readon
   return store.accounts.length > before;
 }
 
+/** The first folder of each account, and whether every login folder could be read. */
+function loginFolders(homeDir?: string): { folders: LoginFolder[]; complete: boolean } {
+  const { folders, complete } = scanLoginFolders(homeDir);
+  return { folders: onePerAccount(folders), complete };
+}
+
 const signedInAgain = (a: StoredAccount, folders: readonly LoginFolder[]): boolean =>
   a.removedAtMs !== undefined && folders.some(f => f.accountUuid === a.accountUuid);
 
@@ -184,23 +190,25 @@ const defaultName = (number: number): string => `Account ${number}`;
 
 /**
  * Every account this machine knows, by number, adding an entry for any it sees for the first time and unmarking any removed one that is signed in again. Never
- * throws and never waits: while another process has the lock, a new account is listed unsaved, and a later call saves it.
+ * throws and never waits: while another process has the lock, a new account is listed unsaved, and a later call saves it. The same while a login folder cannot
+ * be read: the number and `desktopOnly` of a new entry are for good, and both would come from a list that lacks a login (#949).
  */
 export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
   const { homeDir, desktopUuids = [] } = opts;
-  let folders = listLoginFolders(homeDir);
+  let { folders, complete } = loginFolders(homeDir);
   const listed = (): string[] => [...folders.map(f => f.accountUuid), ...desktopUuids];
   let store = readAccountStore(homeDir);
   let editable = store !== null && writableHere(accountDataDir(homeDir));
 
-  if (editable && (listed().some(u => !store!.accounts.some(a => a.accountUuid === u)) || store!.accounts.some(a => signedInAgain(a, folders)))) {
+  const isNew = complete && store !== null && listed().some(u => !store!.accounts.some(a => a.accountUuid === u));
+  if (editable && (isNew || store!.accounts.some(a => signedInAgain(a, folders)))) {
     try {
       withLock(homeDir, 0, () => {
         const fresh = readAccountStore(homeDir);
         if (!fresh) return;
         // Listed again under the lock, and the answer below goes by it too: another server may have signed an account out and marked it since the first look.
-        folders = listLoginFolders(homeDir);
-        const added = addMissing(fresh, listed(), folders, opts.nowMs ?? Date.now());
+        ({ folders, complete } = loginFolders(homeDir));
+        const added = complete && addMissing(fresh, listed(), folders, opts.nowMs ?? Date.now());
         const back = bringBack(fresh, folders);
         if (added || back) write(fresh, homeDir);
         store = fresh;
@@ -269,16 +277,24 @@ function applyPatch(store: StoredFile, entry: StoredAccount, patch: AccountPatch
   return { ok: true };
 }
 
-/** One user edit: lock, fresh read, change, write. `edit` sees the store as it is on disk at that moment, with every account that is listed but not saved yet. */
-function editStore(opts: AccountStoreOptions, edit: (store: StoredFile) => AccountEdit): AccountEdit {
+/**
+ * One user edit of account `uuid`: lock, fresh read, change, write. `edit` sees the store as it is on disk at that moment, with every account that is listed but
+ * not saved yet. While a login folder cannot be read those stay unsaved ({@link knownAccounts}), so an edit of one is refused.
+ */
+function editStore(uuid: string, opts: AccountStoreOptions, edit: (store: StoredFile) => AccountEdit): AccountEdit {
   if (!knownAccounts(opts).editable) return NOT_EDITABLE;
   let result: AccountEdit = NOT_EDITABLE;
   try {
     const held = withLock(opts.homeDir, LOCK_WAIT_MS, () => {
       const store = readAccountStore(opts.homeDir);
       if (!store) return;
-      const folders = listLoginFolders(opts.homeDir);
-      addMissing(store, [...folders.map(f => f.accountUuid), ...opts.desktopUuids ?? []], folders, opts.nowMs ?? Date.now());
+      const { folders, complete } = loginFolders(opts.homeDir);
+      const uuids = [...folders.map(f => f.accountUuid), ...opts.desktopUuids ?? []];
+      if (complete) addMissing(store, uuids, folders, opts.nowMs ?? Date.now());
+      else if (uuids.includes(uuid) && !store.accounts.some(a => a.accountUuid === uuid)) {
+        result = { ok: false, error: 'a login folder cannot be read, try again' };
+        return;
+      }
       bringBack(store, folders);
       result = edit(store);
       if (result.ok) write(store, opts.homeDir);
@@ -295,7 +311,7 @@ const kept = (store: StoredFile, uuid: string): StoredAccount | undefined =>
 
 /** Change an account's name, badge or colour. */
 export function patchAccount(uuid: string, patch: AccountPatch, opts: AccountStoreOptions = {}): AccountEdit {
-  return editStore(opts, store => {
+  return editStore(uuid, opts, store => {
     const entry = kept(store, uuid);
     return entry ? applyPatch(store, entry, patch) : { ok: false, error: 'unknown account' };
   });
@@ -303,7 +319,7 @@ export function patchAccount(uuid: string, patch: AccountPatch, opts: AccountSto
 
 /** Choose the account new sessions run on. It has to be signed in here now; it stays the choice if that login later goes away. */
 export function setDefaultAccount(uuid: string, opts: AccountStoreOptions = {}): AccountEdit {
-  return editStore(opts, store => {
+  return editStore(uuid, opts, store => {
     if (!kept(store, uuid)) return { ok: false, error: 'unknown account' };
     if (!listLoginFolders(opts.homeDir).some(f => f.accountUuid === uuid)) return { ok: false, error: 'account is not signed in' };
     store.defaultAccountUuid = uuid;
@@ -313,7 +329,7 @@ export function setDefaultAccount(uuid: string, opts: AccountStoreOptions = {}):
 
 /** Mark a signed-out account as removed. A default choice naming it goes back to "the main account". */
 export function markRemoved(uuid: string, opts: AccountStoreOptions = {}): AccountEdit {
-  return editStore(opts, store => {
+  return editStore(uuid, opts, store => {
     const entry = kept(store, uuid);
     if (!entry) return { ok: false, error: 'unknown account' };
     if (listLoginFolders(opts.homeDir).some(f => f.accountUuid === uuid)) {

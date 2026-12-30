@@ -71,6 +71,8 @@ function contentText(content: unknown): string {
 }
 
 export interface ParsedTranscript {
+  /** Set when a read below the tail window failed, so a field that comes from there may be missing: an answer for this call, never one to keep. */
+  partial?: true;
   /** Context held: the newest usage record's total, or an estimate when a compaction is newer than every usage record ({@link compactedTokens}). */
   tokens: number;
   model: string;
@@ -341,7 +343,8 @@ function resolveOrigin(
   filePath: string,
   tail: TailResult,
   lines: string[],
-  first: number
+  first: number,
+  failed: () => void
 ): { cwd: string | null; owner: string | null } {
   if (!tail.truncated) return { cwd: firstCwd(lines, first), owner: null };
 
@@ -356,7 +359,10 @@ function resolveOrigin(
   }
 
   const head = readHead(filePath, HEAD_BYTES);
-  if (!head) return { cwd: null, owner: null };                 // unreadable now — remember nothing
+  if (!head) {
+    failed();
+    return { cwd: null, owner: null };                          // unreadable now — remember nothing
+  }
   originHeadReads++;
   // A partial trailing line can't parse, so no need to trim the window's end.
   // Past the tail window the head window is long full, so an owner it lacks now it lacks for good.
@@ -421,7 +427,7 @@ export function firstTurnStats(): { entries: number; reads: number } {
 }
 
 /** Context the session's first turn read: its first main-chain assistant record with usage, from the file's start. 0 when there is none, which is not kept. */
-function firstTurnTokens(filePath: string): number {
+function firstTurnTokens(filePath: string, failed: () => void): number {
   const held = firstTurns.get(filePath);
   let found = held ?? 0;
   if (held === undefined) {
@@ -446,6 +452,7 @@ function firstTurnTokens(filePath: string): number {
       }
       if (limit === size) take(carry);
     } catch {
+      failed();
       return 0;
     } finally {
       if (fd !== undefined) {
@@ -465,8 +472,8 @@ function firstTurnTokens(filePath: string): number {
  * and the files attached again: the next real turn read 3.1 times as much (median of 1,182 compactions, 2026-12-24). Adding the usage of the session's
  * first turn, which is mostly those parts, lands within 0.90 to 1.14 of it. Never more than the compaction started from.
  */
-function compactedTokens(filePath: string, postTokens: number, preTokens: number | null): number {
-  return Math.min(postTokens + firstTurnTokens(filePath), preTokens ?? Infinity);
+function compactedTokens(filePath: string, postTokens: number, preTokens: number | null, failed: () => void): number {
+  return Math.min(postTokens + firstTurnTokens(filePath, failed), preTokens ?? Infinity);
 }
 
 /**
@@ -625,7 +632,7 @@ function forgetTranscript(filePath: string): void {
 
 /**
  * Read a transcript and return usage, metadata, and current activity. An unchanged file (same size and mtime as the last default-tail read) is served
- * from the memo without reading a byte; the window and percent are still computed on every call. `memo: false` reads past the memo and leaves it as it
+ * from the memo without reading a byte; the window and percent are still computed on every call. A `partial` answer is not memoised. `memo: false` reads past the memo and leaves it as it
  * was, for a caller that keeps its own answer per file and would only push listed sessions out.
  */
 export function readTranscript(
@@ -650,7 +657,7 @@ export function readTranscript(
     if (memoised) {
       memo.delete(filePath);
       // Keyed by the stat taken before the read: an append in between stores a scan newer than its key, so the next call misses and reads once more.
-      if (scan) {
+      if (scan && !scan.partial) {
         memo.set(filePath, { size: st.size, mtimeMs: st.mtimeMs, scan });
         if (memo.size > memoMax) memo.delete(memo.keys().next().value as string);
       }
@@ -661,7 +668,7 @@ export function readTranscript(
   const { identityModel, compactedAt, size, ...fields } = scan;
   const win = resolveWindow(
     fields.tokens, fields.model, undefined, identityModel,
-    frozenCompactWindow(filePath, size, fields.originCwd, identityModel || fields.model, fields.owner), compactedAt
+    frozenCompactWindow(filePath, size, fields.originCwd, identityModel || fields.model, fields.owner, !fields.partial), compactedAt
   );
   const contextPct = win > 0 ? Math.min(100, Math.round((fields.tokens / win) * 1000) / 10) : 0;
   return { ...fields, contextWindow: win, contextPct };
@@ -933,21 +940,24 @@ function scanTail(filePath: string, tailBytes: number): TailScan | null {
   const s = readTailUntil(filePath, tailBytes, scanWindow, w => w.turnSettled && w.usageSeen && w.cwd !== null);
   if (!s) return null;
   const { lines, first, tail } = s;
+  let partial = false;
+  const failed = (): void => { partial = true; };
 
   const sessionName = resolveSessionTitle(
-    filePath, findSessionName(lines, first), tail.start, tail.size
+    filePath, findSessionName(lines, first), tail.start, tail.size, failed
   );
   // Same tail-then-hunt shape as the title: the model attachment is written near the start.
   const identityModel = resolveModelIdentity(
-    filePath, findModelIdentity(lines, first), tail.start, tail.size
+    filePath, findModelIdentity(lines, first), tail.start, tail.size, failed
   );
   const compactedAt = resolveCompactPreTokens(
-    filePath, findCompactPreTokens(lines, first), tail.start, tail.size
+    filePath, findCompactPreTokens(lines, first), tail.start, tail.size, failed
   );
-  const origin = resolveOrigin(filePath, tail, lines, first);
-  const tokens = s.compaction ? compactedTokens(filePath, s.compaction.postTokens, s.compaction.preTokens) : s.tokens;
+  const origin = resolveOrigin(filePath, tail, lines, first, failed);
+  const tokens = s.compaction ? compactedTokens(filePath, s.compaction.postTokens, s.compaction.preTokens, failed) : s.tokens;
 
   return {
+    ...(partial ? { partial } : {}),
     identityModel,
     compactedAt,
     size: tail.size,
