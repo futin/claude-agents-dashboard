@@ -1047,7 +1047,7 @@ code,kbd,samp,pre{font-family:inherit}
 /* No below-md tier: List is a wide-only layout (`WIDE_ONLY_LAYOUTS`), so a window under md never draws this table. Its width still swings with the
    aside and the Width setting, though, so the Project column waits for a 950px table (container query below); until then the fixed columns alone sum to
    ~750px and would leave Session nothing, and the Session cell's `.repo-sub` line carries repo and branch instead. Narrow, the column collapses to 0px
-   rather than `display:none`: an open row's `.expand` cell spans 9 columns whatever CSS says, so a hidden `col` comes back as an unsized phantom that
+   rather than `display:none`: an open row's `.expand` cell spans every column whatever CSS says, so a hidden `col` comes back as an unsized phantom that
    halves Session and leaves an empty strip down the right edge. Targeted by class, never `nth-child`, which silently picks the wrong column once one
    is added. */
 .ledger .c-proj{width:0}

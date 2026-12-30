@@ -245,7 +245,7 @@ limits](#accepted-limits) for what it does not bound.
 
 A stray exit does not close either mid-take (#945). While a take is recorded or transcribed (the hook's `live`), with a composer on screen or without, the
 chat drawer and the launch panel refuse Escape, the backdrop and Back, as they do for typed text
-([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)). ✕ and Cancel still close and drop the take. The permission prompt alone holds nothing, since
+(`useOverlayExit`). ✕ and Cancel still close and drop the take. The permission prompt alone holds nothing, since
 nothing has been said yet.
 
 ## Security posture

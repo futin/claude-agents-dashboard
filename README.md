@@ -79,7 +79,7 @@ in the app's **Settings** tab instead and need no restart.
 
 ### Watching sessions
 
-- **[Live session monitor](docs/subsystems/sessions.md)** — one row per session: status dot, project + branch, model, context bar, current tool,
+- **[Live session monitor](docs/subsystems/session-status.md)** — one row per session: status dot, project + branch, model, context bar, current tool,
   subagent detail, and a `Chat` button that names the hold (`Answer` / `Plan?` / `Reply?` / `Allow?`) when a session waits on you. Five layouts:
   **Board**, **List**, **Split**, **Tiles** and **Triage**. A session whose `claude` process has exited shows idle whatever its transcript says; one you
   deleted (archived) in the Claude desktop app drops off the list, though its transcript stays on disk.
@@ -158,7 +158,7 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 
 - **[Analytics tab](docs/subsystems/analytics.md)** — per-session post-mortem cards (tokens, priciest tools/subagents) paired with the lesson the `/kaizen`
   skill logged, and a verdict badge (`helped` / `hurt` / `no-effect` / `confounded`) once `/kaizen review` has measured whether that lesson's rule worked.
-- **[Claude Configs tab](docs/subsystems/configs.md)** — read-only browser for all Claude config on the machine: skills, agents, commands, rules, hooks,
+- **Claude Configs tab** — read-only browser for all Claude config on the machine: skills, agents, commands, rules, hooks,
   settings, plugins, MCP servers (secrets redacted), per scope. A skill that ships more than `SKILL.md` opens its whole directory in a file rail.
 
 ### Notifications
@@ -174,7 +174,7 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 
 ### The app itself
 
-- **[Settings tab](docs/subsystems/settings.md)** — themes, density and text scale, refresh rate, the scan knobs, launch defaults, the push policy and the
+- **Settings tab** — themes, density and text scale, refresh rate, the scan knobs, launch defaults, the push policy and the
   rest, all editable in the app with no `.env` edit or rebuild. Two pages, one per store: Local (this browser) and Shared (the server's settings file). It
   also names any `.env` key edited since the server started, because those are read once, at startup.
 - **What's new** — the version chip at the foot of the side rail opens every release of the dashboard, newest first, read from

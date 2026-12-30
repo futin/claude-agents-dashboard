@@ -23,7 +23,8 @@
  * and the result is stitched onto the covered range. Safe because the file is append-only (nothing below the old size changed) and the overlap
  * re-reaches a record that was still being written at the old size, whose partial line was never parsed then.
  *
- * The hunt is synchronous, and three instances look through the same transcripts, so a cold large file cost three whole reads in one event-loop turn.
+ * The hunt is synchronous, and three instances look through the same transcripts, so a cold large file cost three whole reads in one event-loop turn:
+ * 40–75 ms for each of the largest files here (2026-12-26).
  * {@link warmRecordCaches} is the sliced form for a poll's warm (#948): one walk for all the instances, a chunk per turn, leaving the entries `resolve`
  * would have left. `resolve` still hunts by itself for a single file that no warm has read.
  *

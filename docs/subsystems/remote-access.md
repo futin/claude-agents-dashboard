@@ -50,7 +50,8 @@ apply, and the origin badge says `public` (#804).
 
 The switch is itself a write (`POST /api/settings`): a tailnet device that turns it off loses its own write access from the next request, and this machine,
 always `local`, can turn it back on. Turn it off and use the token if you **share the tailnet**: tagged devices and users of other tailnets this machine is
-shared with have tailnet addresses, and are trusted while it is on.
+shared with have tailnet addresses, and are trusted while it is on. After an edit of `.dashboard-settings.json` by hand, check the switch: one trailing comma
+makes the file unreadable as JSON, the defaults apply, and the tailnet is trusted again whatever the text says.
 
 **Two kinds of write.** Every route behind the write gate is one of these, and the docs use the two terms in exactly this sense (`test/guards/write-paths.test.ts`
 pins the split against `server/api.ts`, and fails on any non-GET route `server/index.ts` dispatches that is neither gated nor listed in its `UNGATED_WRITES`,

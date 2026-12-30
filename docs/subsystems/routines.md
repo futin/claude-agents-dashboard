@@ -255,7 +255,7 @@ The owner's pin routes rewrite `pins.json` after every pin change, so a fan-out 
 success) and the drawer; Jobs and Runs are the rail's sub-items (`routinesTab`).
 The drawer guards unsaved edits: while it is dirty, Escape, the backdrop and the browser's Back all leave it open, with no prompt, and only Save, Delete or
 Cancel leave. A New job drawer counts as dirty from the start. Its Kind cards never erase text: each kind keeps its own while the drawer is
-open (its template the first time), a tap on the selected card does nothing, and Save writes the selected kind's alone (#889). The exits are `useOverlayExit`'s ([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)), so Back arms itself again after a refusal.
+open (its template the first time), a tap on the selected card does nothing, and Save writes the selected kind's alone (#889). The exits are `useOverlayExit`'s, so Back arms itself again after a refusal.
 While a save is out the name, the Kind cards, the form rows and the File box take no input, because an accepted save closes the drawer; a failed one opens
 them again with the text as it was (#945). Cancel, and Keep over a delete, stay on during the write, so a slow server holds nobody in the drawer. An answer
 that comes after the drawer was left closes nothing, since the page may show another job's drawer by then (`useGone`, #1013), and a failure goes to the
@@ -286,7 +286,7 @@ fails says so in the drawer's disk-change warning, with the edits kept and Reloa
   (#672): the mode is the file's `permission-mode`, else the host's `SYNC_PERMISSION_MODE`, clamped to `SPAWN_MAX_PERMISSION`. `plan` shows nothing.
 
 Write controls render only for the owner. They stay drawn but disabled when the network is read-only or the Answer token is missing, with the reason in
-`.git-sync-note`. `routineWindow` (7, 30 or 90, default 30) is a device setting ([settings](settings.md)), and so are `routinesTab` and the Runs filters
+`.git-sync-note`. `routineWindow` (7, 30 or 90, default 30) is a device setting, and so are `routinesTab` and the Runs filters
 (`routineRunFilters`), so a reload keeps all three. A deep link
 `?view=routines&run=<id>` lands on Runs with that run's fold open, and `?view=routines` alone on Jobs. The
 scroll to that run waits until it is in the list, so widening the window or clearing a filter still reaches it; until then a muted note says

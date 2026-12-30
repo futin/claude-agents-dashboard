@@ -1406,7 +1406,7 @@ export type NoneMissing<Missing extends never> = Missing;
  * `GET /api/settings`, `POST /api/settings` — the settings the browser may
  * change that are *not* per-device. Only facts a separate process has to agree
  * on land here; everything a single browser owns (theme, refresh rate, row
- * count) lives in localStorage instead. See `docs/subsystems/settings.md`.
+ * count) lives in localStorage instead.
  */
 export interface ServerSettings {
   /**

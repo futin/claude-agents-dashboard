@@ -14,8 +14,6 @@
  * over the defaults (`{ ...fallback, ...parsed }`), which is one level deep — a
  * nested object written by an older release would never gain a newly-added
  * inner field's default.
- *
- * See `docs/subsystems/settings.md`.
  */
 
 import {

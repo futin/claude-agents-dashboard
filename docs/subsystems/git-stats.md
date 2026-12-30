@@ -38,7 +38,7 @@ imports nothing from the reader and has its own runner. It is a module of its ow
 
 - **One timer per server process** (D1), started by `startGitFetchTimer` in `server/index.ts`'s main guard, never at module level, since the API test
   harness imports `index.ts`. A 1s unref'd tick reads `gitFetchSecs` from the settings cache (`getGitFetchSecs`), so a change in Settings needs no restart.
-- **Off by default** (D3): `gitFetchSecs ∈ {0, 30, 60, 120, 300, 600}`, `0` = off, a Shared setting ([settings](settings.md)).
+- **Off by default** (D3): `gitFetchSecs ∈ {0, 30, 60, 120, 300, 600}`, `0` = off, a Shared setting.
 - **Watched-only** (D2). Every `GET /api/git-stats` answer calls `markGitWatched()`; the timer fires only while the last one is younger than
   `max(2 × interval, 90s)`. After the last tab closes the server runs at most two more fetches (three at 30s), then none. A hidden tab stops polling, so it
   stops watching too. Lookout's Git pending tile counts as a watcher as well: every `GET /api/hub/widgets/git` calls `markGitWatched()`, and Lookout polls
@@ -274,7 +274,7 @@ network) and pins the classifier table, the argv and env overlay, worktree dedup
 `test/api/api-git-fetch.test.ts` drives the POST and the payload fields. The client's clock logic (`client/src/lib/gitClock.ts`) is pure and tested in
 `test/git/git-stats-client.test.ts`.
 
-The client — Management › Git's poll, layouts, keys and Sync with Claude — is in [git-view.md](git-view.md).
+The client — Management › Git's poll, layouts, keys and Sync with Claude — starts at `client/src/components/management/GitView.tsx`.
 
 <!-- docs-sync:
   sources:

@@ -23,7 +23,8 @@ export const SYNC_SCAN_LIMIT = LIMITS.maxSessions.max;
 export const SYNC_UNSEEN_TTL_MS = 24 * 60 * 60 * 1000;
 /**
  * A run whose session row was never seen is taken as over this soon after launch: its launch most likely failed while no tab watched, and the server forgets
- * a failed launch after 5 min (`FAIL_TTL_MS`), so waiting the full day would hold a dead pill for 24h.
+ * a failed launch after 5 min (`FAIL_TTL_MS`), so waiting the full day would hold a dead pill for 24h. Accepted limit: a launch whose answer was lost may
+ * still be running then, unnamed, and Sync and the quick Pull and Push are offered beside it.
  */
 export const SYNC_NEVER_SEEN_TTL_MS = 10 * 60 * 1000;
 

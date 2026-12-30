@@ -7,6 +7,11 @@
  * that quotes ledger lines in its `content` must not count — and an Edit's `old_string` is never read, since an Edit that turns `Task 3: dispatched` into
  * `Task 3: complete` must not re-mark 3 running.
  *
+ * Known limits: an inline `executing-plans` run that writes no ledger line and runs no `task-done` shows `0/N`, and one that names its plan in no signal shows
+ * no card. Backlog-orchestrate runs and native plan mode are not read. The ledger and script formats are those of the superpowers 6.4.1 skills as used here
+ * through 2026-10-07; a renamed format degrades to 0 done rather than lying. Of 52 runs since 2026-09-15, 30 resolved a plan and 29 carried a done signal, each
+ * done count equal to the raw ledger's (measured 2026-10-07).
+ *
  * Design: docs/superpowers/specs/2026-10-07-plan-progress-design.md §2.1, §2.3, §2.4.
  */
 
@@ -26,7 +31,8 @@ export interface PlanHeading { id: string; title: string }
 const MAX_PLAN_CACHE = 64;
 
 const TASK_ID = String.raw`\d+[a-z]?`;
-// The lookahead keeps `task-done p.md 5ab` and `task-done p.md 12x` from yielding a truncated id.
+// The scripts count beside the ledger because the line `task-done` writes there shows only in its tool result, which is never read. The lookahead keeps
+// `task-done p.md 5ab` and `task-done p.md 12x` from yielding a truncated id.
 const SCRIPT_RE = new RegExp(String.raw`(?<![\w-])(task-brief|task-start|task-done)["']?\s+(\S+)\s+(${TASK_ID})(?![0-9A-Za-z])`, 'g');
 const REVIEW_PACKAGE_RE = /(?<![\w-])review-package["']?\s+(\S+)/g;
 const LEDGER_HEADER_RE = /SDD ledger — plan:[ \t]+(\S+)/g;

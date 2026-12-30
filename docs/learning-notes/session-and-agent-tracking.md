@@ -84,7 +84,7 @@ end/duration. Results are returned newest-first.
 can finish late (via a downstream notification) *after* a later job has already
 completed. This is exactly why `agents.ts` walks the whole file rather than
 stopping at the last finished job. See
-[`docs/subsystems/sessions.md` §Expandable subagent detail](../subsystems/session-detail.md#expandable-subagent-detail) for the incremental cache built on top
+[`docs/subsystems/sessions.md` §Expandable subagent detail](https://github.com/futin/claude-agents-dashboard/blob/010b97df46d0d48508e1a4fa9be26cdc034c17ad/docs/subsystems/session-detail.md#expandable-subagent-detail) for the incremental cache built on top
 (`server/lib/agents-cache.ts`). The idea that designed it, `backlog/ideas/done/idea-1-incremental-cache-for-subagent-tracking.md`, left the tree when the
 backlog moved to GitHub; read it with `git show 31088b8^:backlog/ideas/done/idea-1-incremental-cache-for-subagent-tracking.md`.
 

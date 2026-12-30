@@ -11,7 +11,10 @@ export interface TaskProgress {
   allDone: boolean;
 }
 
-/** `null` for a session with no tasks, so callers render nothing for both never-used and all-deleted lists. */
+/**
+ * The one count behind both the row's pill and the drawer's Tasks card; the server sends items only, so there is no second count to keep consistent.
+ * `null` for a session with no tasks, so callers render nothing for both never-used and all-deleted lists.
+ */
 export function taskProgress(tasks: SessionTask[] | null): TaskProgress | null {
   if (!tasks || tasks.length === 0) return null;
   const done = tasks.filter(t => t.status === 'completed').length;

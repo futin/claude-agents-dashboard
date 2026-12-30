@@ -289,7 +289,10 @@ export function phantomRows(launching: LaunchingSession[] | undefined): Launchin
   return (launching ?? []).filter(l => !l.resume || l.state === 'failed');
 }
 
-/** Whether the board draws its empty state: still loading (`shown` null), or no session row and no phantom row to draw. */
+/**
+ * Whether the board draws its empty state: still loading (`shown` null), or no session row and no phantom row to draw. Phantoms count, and no project filter or
+ * account pick hides one: a fresh dashboard, or filters that exclude every real row, must still show the launch you just started.
+ */
 export function sessionsEmpty(shown: Session[] | null, phantoms: LaunchingSession[]): boolean {
   return shown === null || (!shown.length && !phantoms.length);
 }

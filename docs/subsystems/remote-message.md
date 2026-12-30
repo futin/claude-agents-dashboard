@@ -283,7 +283,7 @@ session stops early, exactly as if the gates had failed, and a Send that lands a
 finds nothing (404 → the panel shows "gone"). Degrades, never wedges.
 
 `MessagePanel` minimises like the other two holds, through the shared `PanelHead` /
-`MinimisedPanel` chrome — see [chat-panels](chat-panels.md#the-pinned-panels-own-shapes). Its stub carries the
+`MinimisedPanel` chrome (`PanelChrome.tsx`). Its stub carries the
 countdown (`closes in 42s`), formatted by `fmtLeft()`, which now lives in
 `lib/panelCollapse.ts` so the stub and the expanded hint cannot drift apart. Per-panel
 state (minimised or not), reset on a new `messageId`, never persisted. A dictated take goes on while the panel is minimised, with its stop button in a row
@@ -294,7 +294,7 @@ on receipt by `replyDeadlineMs` and re-anchored each poll, never on `expiresAt` 
 The typed follow-up is not the panel's: `ChatDrawer` holds one text for this composer and for the resume composer, so a window that ends mid-sentence leaves
 it in the resume box, or in the next window, and with neither on screen a note in the drawer shows it, with **copy** and **discard** (#889, #945). Only an accepted send or resume empties it, and only
 of what was sent, or that **discard**; **let it stop** keeps it. ✕ or a page reload ends it. Escape, the backdrop and Back do not: the text holds the drawer
-open with a box or without one ([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)).
+open with a box or without one.
 
 A tap on a next-step row puts that row's reply in the box. Text the user typed there moves to a note above the panel first, with **copy** and **discard**
 (`UnsentNote`, as for a [question](remote-answer.md)); another row's reply is not typed text and is just replaced. `ChatDrawer` holds the note too, so it

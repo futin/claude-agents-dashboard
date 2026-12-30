@@ -76,7 +76,7 @@ why the newest record wins, are in [session-surfaces](session-surfaces.md#what-t
 ## Project selection is a membership check, never a path
 
 `SpawnRequest.project` is a `dirName`, resolved through the same `resolveProject`
-[configs](configs.md) already uses for its own `dirName` query param, against
+`GET /api/configs/project` already uses for its own `dirName` query param, against
 `listRecentProjects`'s enumerated list (`server/lib/management.ts`) — never
 joined into a filesystem path. That list includes every pinned project whatever its age (#161),
 so a pin is what makes a project past `LOOKBACK_HOURS` launchable; the sheet's `Not listed? Show
@@ -106,7 +106,7 @@ Picking Desktop locks the last two at Off and On, because [a desktop launch forc
   through `close()`, which refuses while `pending` — the same guard `Cancel` has always
   carried; without it a stray tap would unmount the component holding the in-flight
   request's own `pending` flag. Escape, the scrim and the browser's back go through
-  `useOverlayExit` ([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)), which also refuses while the prompt holds
+  `useOverlayExit`, which also refuses while the prompt holds
   non-whitespace text (#434) or a dictated take is being recorded or transcribed (#945, [dictation](dictation.md)), so only ✕ and `Cancel` discard either;
   the name field alone does not hold the panel open. A refused back arms itself again.
 - **The boolean is the board's pill switch**, the `.set-seg` Off/On Settings already

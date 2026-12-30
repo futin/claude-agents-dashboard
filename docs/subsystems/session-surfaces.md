@@ -185,7 +185,7 @@ cards need that to say where a session runs and whether opening it in the app mi
 opening a session it already holds would not).
 
 Until the app writes a turn the transcript still reads `claude-agents-dashboard`, so a `desktopOwned` row keeps `surface: 'dashboard'` (the drawer's hand-over
-reads it to say `owned`) but prints no pill, and a `Session.handOverFailed` row reads `hand-over failed` — both as [sessions](sessions.md) describes. The scan
+reads it to say `owned`) but prints no pill, and a `Session.handOverFailed` row reads `hand-over failed` (`surfacePill`, `client/src/lib/surface.ts`). The scan
 never sets both flags, and `desktopOwned` wins.
 
 ## The two boundaries that will not move from this repo
