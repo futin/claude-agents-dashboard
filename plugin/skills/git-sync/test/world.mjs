@@ -103,6 +103,8 @@ export function world(t, { host = 'github.com' } = {}) {
     // R27: one zone for every child, so a date the engine formats (a stash branch's yyyymmdd) and the one a test derives through `w.git` agree
     // whatever zone the runner itself was started in.
     TZ: 'UTC',
+    // R75: every worktree in a test was made a moment ago. The tests about the 24 hours take this out again.
+    GIT_SYNC_WORKTREE_REST_SECS: '0',
   }
 
   // The raw URL both clones use, and the one thing `insteadOf` rewrites transparently at fetch
@@ -204,7 +206,9 @@ export function world(t, { host = 'github.com' } = {}) {
   // A graphql call with an `n<i>=<number>` argument asks about issues instead: `issues` maps a number to its node (`issueNode`), or to `'gap'` for a null field
   // with no error. A number it does not know is a null field with a NOT_FOUND error, and then it exits 1 after printing, as `gh` does. `issueCall: 'exit'`
   // prints nothing and exits 1.
-  function ghKnows(prs, { graphql = 'ok', prList = 'ok', issues = {}, issueCall = 'ok' } = {}) {
+  // One with a `c<i>=<sha>` argument asks which PRs hold a commit: `commits` maps a sha to its PRs; one it does not know is a null field, as for a commit that
+  // GitHub does not have. `commitCall: 'exit'` makes it fail.
+  function ghKnows(prs, { graphql = 'ok', prList = 'ok', issues = {}, issueCall = 'ok', commits = {}, commitCall = 'ok' } = {}) {
     const body = [
       `#!${process.execPath}`,
       `const argv = process.argv.slice(2)`,
@@ -213,12 +217,20 @@ export function world(t, { host = 'github.com' } = {}) {
       `const issues = new Map(${JSON.stringify(Object.entries(issues))})`,
       `const mode = ${JSON.stringify(graphql)}`,
       `const say = (value) => process.stdout.write(JSON.stringify(value) + '\\n')`,
+      `const commits = new Map(${JSON.stringify(Object.entries(commits))})`,
+      `const shas = argv.map((arg) => /^c(\\d+)=([0-9a-f]+)$/.exec(arg)).filter(Boolean)`,
       `const numbers = argv.map((arg) => /^n(\\d+)=(\\d+)$/.exec(arg)).filter(Boolean)`,
       `if (argv[0] === 'pr') {`,
       `  if (${JSON.stringify(prList)} === 'exit') process.exitCode = 1`,
       `  else say(prs.get(argv[argv.indexOf('--head') + 1]) ?? [])`,
       `} else if (argv[1] !== 'graphql') say([])`,
-      `else if (numbers.length > 0) {`,
+      `else if (shas.length > 0) {`,
+      `  if (${JSON.stringify(commitCall)} === 'exit') process.exitCode = 1`,
+      `  else {`,
+      `    const field = ([, n, sha]) => ['c' + n, commits.has(sha) ? { associatedPullRequests: { nodes: commits.get(sha) } } : null]`,
+      `    say({ data: { repository: Object.fromEntries(shas.map(field)) } })`,
+      `  }`,
+      `} else if (numbers.length > 0) {`,
       `  if (${JSON.stringify(issueCall)} === 'exit') process.exitCode = 1`,
       `  else {`,
       `    const known = (number) => (issues.get(number) === 'gap' ? null : (issues.get(number) ?? null))`,

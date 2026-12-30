@@ -904,7 +904,7 @@ test('B2.5 prTitleOk is the repo PR-title rule', () => {
 
 // #1003, R62. Branches of every bucket among 120 names: `b040` is merged by its PR at the tip, `b119` (the third group) has an open one,
 // `b000` is the trunk's tip.
-test('T7.29 120 branches are 3 graphql calls and no pr list call, and every record equals the one-call-per-branch answer', (t) => {
+test('T7.29 120 branches are 3 graphql calls, one more for their commits (R74), and no pr list call, and every record equals the one-call-per-branch answer', (t) => {
   const w = world(t)
   const main = w.git(w.a, 'rev-parse', 'main')
   const old = branch(w, 'tmp-old', { daysAgo: 40 })
@@ -922,7 +922,7 @@ test('T7.29 120 branches are 3 graphql calls and no pr list call, and every reco
 
   w.ghKnows(prs)
   const batched = branchRecords(repo(w.a, { env: w.env }))
-  assert.deepEqual([count('graphql'), count('list')], [3, 0])
+  assert.deepEqual([count('graphql'), count('list')], [4, 0])
   const byName = new Map(batched.map((rec) => [rec.name, rec]))
   assert.deepEqual(['b000', 'b001', 'b002', 'b040', 'b042', 'b119'].map((name) => byName.get(name).bucket), ['merged', 'abandoned', 'active', 'merged', 'active', 'protected'])
   assert.equal(byName.get('b040').proof, 'M4')
@@ -930,7 +930,7 @@ test('T7.29 120 branches are 3 graphql calls and no pr list call, and every reco
 
   w.ghKnows(prs, { graphql: 'exit' })
   assert.deepEqual(branchRecords(repo(w.a, { env: w.env })), batched)
-  assert.deepEqual([count('graphql'), count('list')], [6, 120])
+  assert.deepEqual([count('graphql'), count('list')], [8, 120])
 })
 
 test('T7.30 a partial clone whose downloads hang waits for one timeout, not one per branch, and offers no unproven branch as merged (R65)', (t) => {
