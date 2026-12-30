@@ -141,6 +141,7 @@ export function run(): number {
   r(test("this repo's doc guards are selected by the files they read", () => {
     const suites = readSuites(ROOT);
     assert.ok(selectSuites(['docs/subsystems/analytics.md'], suites.tsx).includes('test/guards/docs-links.test.ts'));
+    assert.ok(selectSuites(['docs/subsystems/chat.md'], suites.tsx).includes('test/guards/doc-paths.test.ts'));
     assert.ok(selectSuites(['plugin/skills/kaizen/SKILL.md'], suites.node).includes('plugin/skills/kaizen/test/skill.test.mjs'));
   }));
 

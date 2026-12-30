@@ -151,6 +151,9 @@ docs:
   - path: docs/subsystems/git-view.md
     kind: subsystem
     note: Management › Git client — poll, layouts, keys and Sync with Claude
+  - path: docs/subsystems/accounts.md
+    kind: subsystem
+    note: several Claude logins — folders, the default, which account a session belongs to, sign-in and removal
   - path: docs/workflows/tailscale-setup.md
     kind: workflow
     note: one-time Tailscale setup, `pnpm tailnet` publishing, phone use

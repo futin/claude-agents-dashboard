@@ -294,3 +294,21 @@ account* makes a new folder even then; plans and file history of the old one sta
 Tests: `test/accounts/account-remove.test.ts` (with a fake `claude`), `account-store.test.ts`, `account-of.test.ts`, `test/api/api-accounts.test.ts` and
 `test/settings/accounts-card-components.test.ts`.
 
+<!-- docs-sync:
+  sources:
+    - server/lib/account-folders.ts
+    - server/lib/account-links.ts
+    - server/lib/account-store.ts
+    - server/lib/launch-account.ts
+    - server/lib/account-launches.ts
+    - server/lib/account-of.ts
+    - server/lib/account-usage.ts
+    - server/lib/account-state.ts
+    - server/lib/account-login.ts
+    - server/lib/account-remove.ts
+    - server/api.ts
+    - client/src/lib/continueOn.ts
+    - client/src/components/settings/AccountsCard.tsx
+  kind: subsystem
+  verified: f1bc258ed7decd5e52fa2e43c07bd4323f5e11c4
+-->
