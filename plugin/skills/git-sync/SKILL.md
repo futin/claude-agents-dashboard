@@ -49,14 +49,13 @@ every deletion they name again right before it runs, exactly as it does for one 
   last part of the branch name, as in `backlog/864` or `fix/127-probe`. It is done when it was closed as completed at least 24 hours ago, and the last commit
   of each copy of the branch lies between the issue's creation and its closing. This is no merge proof: the commits are usually on no other branch. The
   recovery line in the report brings them back, but only for some weeks, until git drops commits that no branch holds.
-  - A done branch that is only on `origin` goes too. Nothing checks whether an open PR uses such a branch as its base, or whether a local branch of another
-    name tracks it.
+  - A done branch that is only on `origin` goes too. Nothing checks whether a local branch of another name tracks it.
   - A worktree of a done branch with uncommitted files is **saved, then removed**. The save is a commit of its tracked and untracked files under
     `refs/git-sync/saved/<branch>/<time>`, and the report prints the `git worktree add` command that brings them back. Nothing in git-sync pushes or removes
     that ref.
   - A merged branch counts only when a worktree of it has uncommitted files; with clean worktrees it belongs to the `merged` question.
-  - A branch is always kept when it has an open PR, is checked out here or in a locked worktree, has a commit newer than the closing or older than the issue,
-    has a process running in a worktree of it, or GitHub gave no answer.
+  - A branch is always kept when it has an open PR, has a copy on `origin` that an open PR uses as its base, is checked out here or in a locked worktree, has
+    a commit newer than the closing or older than the issue, has a process running in a worktree of it, or GitHub gave no answer.
   - A branch with a worktree to save is also kept when a worktree of it was used in the last 24 hours, may hold a commit found nowhere else, is in the middle
     of a git operation, or has ignored files that count (below), unmerged files, a nested repository or submodule, an edit hidden from git, a file changed
     after the issue closed, or a secret, junk or too large file, or could not be checked. The report says which.
@@ -116,15 +115,19 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    `gone-unproven`, `abandoned` or `active`, lists
    stashes and worktrees, and hands back the decision round ready to ask: `rounds` (a list of calls,
    each a list of at most 4 questions), `followups.merged`, and `unattended`, the answers to use when there is no AskUserQuestion or nobody answers it. When
-   `remoteKind` is `github` and `gh` is `absent`, open-PR protection was off for this run — a branch with an open PR can be offered as merged — so say that in one line right before the decision round, not only at the end.
+   `remoteKind` is `github` and `gh` is `absent`, open-PR protection was off for this run — no branch with a copy on `origin` is offered for deletion, and in
+   a downgraded repo a local branch with an open PR can be offered as merged — so say that in one line right before the decision round, not only at the end.
    A branch with no merge proof whose PR status could not be read (`PR status unknown` in its `reason`) is `protected` and in no question; never
    delete one yourself.
+   So is a branch with a copy on `origin` that an open PR uses as its base, since GitHub would close that PR, or for which that could not be read
+   (`uses it as its base` in its `reason`; an `active` one stays `active` and can still be pushed). With `gh` absent that is every such branch, merged ones
+   included: only branches that are not on `origin` are offered for deletion.
    Likewise when `trunkPrOnlyReason` is `gh-absent` or `gh-failed`: the survey could not read the trunk's rules, so it treats the trunk as PR-only, and
    one line right before the decision round says that and why.
    With `--source github`, `survey.issueDoneSet` holds the branches whose issue is done. They are in no question, whatever their bucket: right before the
    decision round, name every one of them, and say that they go without a question and that the user can still say no. Say too which of them have a worktree
    with uncommitted files (`dirty` above 0 in `survey.worktrees`): those files are saved, then the worktree is removed. Say as well
-   which of them are only on `origin` (`local` is null in `survey.branches`), and that nothing checked whether an open PR uses one of those as its base.
+   which of them are only on `origin` (`local` is null in `survey.branches`).
    When `survey.issueWarnings` is not empty, the issue check was off or some issues got no answer: those branches are not in the set, and the report says so.
 
 4. **Decision round.** With `--no-questions`, never call AskUserQuestion and ask nothing in prose either, before or after the report: `rounds` is empty, so run

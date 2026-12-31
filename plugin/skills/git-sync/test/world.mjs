@@ -208,7 +208,9 @@ export function world(t, { host = 'github.com' } = {}) {
   // prints nothing and exits 1.
   // One with a `c<i>=<sha>` argument asks which PRs hold a commit: `commits` maps a sha to its PRs; one it does not know is a null field, as for a commit that
   // GitHub does not have. `commitCall: 'exit'` makes it fail.
-  function ghKnows(prs, { graphql = 'ok', prList = 'ok', issues = {}, issueCall = 'ok', commits = {}, commitCall = 'ok' } = {}) {
+  // Which open PRs use a branch as their base is answered from the same `prs`: a graphql call with `d<i>=<branch>` arguments for a group, `gh pr list --base`
+  // for one. `graphql` and `prList` count for these as well, and `baseCall: 'exit'` makes only the base lookups fail, both ways.
+  function ghKnows(prs, { graphql = 'ok', prList = 'ok', issues = {}, issueCall = 'ok', commits = {}, commitCall = 'ok', baseCall = 'ok' } = {}) {
     const body = [
       `#!${process.execPath}`,
       `const argv = process.argv.slice(2)`,
@@ -220,10 +222,18 @@ export function world(t, { host = 'github.com' } = {}) {
       `const commits = new Map(${JSON.stringify(Object.entries(commits))})`,
       `const shas = argv.map((arg) => /^c(\\d+)=([0-9a-f]+)$/.exec(arg)).filter(Boolean)`,
       `const numbers = argv.map((arg) => /^n(\\d+)=(\\d+)$/.exec(arg)).filter(Boolean)`,
+      `const bases = argv.map((arg) => /^d(\\d+)=([^]*)$/.exec(arg)).filter(Boolean)`,
+      `const baseBroken = ${JSON.stringify(baseCall)} === 'exit'`,
+      `const onBase = (name) => [...prs.values()].flat().filter((pr) => pr.state === 'OPEN' && pr.baseRefName === name).map(({ number }) => ({ number }))`,
       `if (argv[0] === 'pr') {`,
-      `  if (${JSON.stringify(prList)} === 'exit') process.exitCode = 1`,
+      `  if (${JSON.stringify(prList)} === 'exit' || (baseBroken && argv.includes('--base'))) process.exitCode = 1`,
+      `  else if (argv.includes('--base')) say(onBase(argv[argv.indexOf('--base') + 1]))`,
       `  else say(prs.get(argv[argv.indexOf('--head') + 1]) ?? [])`,
       `} else if (argv[1] !== 'graphql') say([])`,
+      `else if (bases.length > 0) {`,
+      `  if (mode === 'exit' || baseBroken) process.exitCode = 1`,
+      `  else say({ data: { repository: Object.fromEntries(bases.map(([, n, name]) => ['d' + n, { nodes: onBase(name).slice(0, 1) }])) } })`,
+      `}`,
       `else if (shas.length > 0) {`,
       `  if (${JSON.stringify(commitCall)} === 'exit') process.exitCode = 1`,
       `  else {`,

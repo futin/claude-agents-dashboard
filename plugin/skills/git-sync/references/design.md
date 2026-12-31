@@ -93,7 +93,7 @@ Buckets, first match wins:
 
 | Bucket | Condition | Outcome |
 | --- | --- | --- |
-| `protected` | has an open PR (the PR lookup by branch name), is checked out in a locked worktree, or is the current HEAD; or would be one of the three unproven buckets below, on a GitHub remote whose PR lookup gave no answer (R48) | never offered for deletion |
+| `protected` | has an open PR (the PR lookup by branch name), is checked out in a locked worktree, or is the current HEAD; or would be one of the three unproven buckets below, on a GitHub remote whose PR lookup gave no answer (R48); or has a copy on `origin` that an open PR uses as its base, or may, and is not `active` (R83) | never offered for deletion |
 | `merged` | any of M1–M7 | offered for deletion in one confirmation; one whose worktree is not clean, not idle or, when unstarted (R50), holds a commit found nowhere else is left out, and that worktree is asked about (R75) |
 | `superseded` | no merge proof, every unproven tip superseded | asked on its own; the user ticks which to delete; never pushed, never deleted unattended |
 | `gone-unproven` | upstream is gone, no proof | asked, whatever its age, labelled "remote deleted, not provably merged" |
@@ -134,7 +134,7 @@ a number further in (`mongoose-9-upgrade`). A branch is in `issueDoneSet` when a
 1. The number is an issue, not a pull request, and it is closed as completed; not planned and duplicate do not count.
 2. It was closed at least 24 hours ago.
 3. The committer date of each present tip, local and remote, lies between the issue's creation and its closing, both ends included.
-4. The branch is not `protected`, and GitHub answered whether it has an open PR.
+4. The branch is not `protected`, GitHub answered whether it has an open PR, and no open PR uses its copy on `origin` as its base (R83).
 5. Its bucket is not `merged`, unless it exists locally and a worktree of it is dirty (R77). A merged branch with clean worktrees has its own question, and
    `Keep all` there keeps it.
 6. Its worktrees hold nothing back. No process runs in any of them, and whether one does could be told (R75). Where one is dirty, each of them, the clean ones
@@ -317,7 +317,9 @@ A `.nvmrc` that does not match the active node version is a report warning, neve
    `remove-worktree` of any worktree on a merged branch, dirty or clean, picked or unattended, carries the `merged` basis and re-proves the worktree's HEAD the
    same way, on `origin/<trunk>` (R61). Every action on the `issue-done` basis confirms the issue and the open PR with GitHub again, and the commit date of the
    tip it acts on; without that it is skipped as `issue-not-confirmed` (R66). So does every removal on a branch with a saved one, on either basis (R77).
-3. `delete-remote` uses a lease on the expected remote tip, so a branch the other machine has since pushed to is not deleted. On the `issue-done` basis, where
+3. `delete-remote` asks GitHub again, right before the push, whether an open PR uses the branch as its base. With one, or without an answer, the action is
+   skipped (`base-of-open-pr`, `pr-base-unknown`), and `delete-local` of that branch is skipped the same way (R83). It also uses a lease on the expected remote
+   tip, so a branch the other machine has since pushed to is not deleted. On the `issue-done` basis, where
    nothing proves the commits landed, it first makes the live checks of `delete-local`: the copy on `origin` stays while the main tree or a worktree has the
    branch checked out, or when the local tip moved (R66), or when the survey saw no local branch and one exists now (R78). The `delete-remote` of a merged
    branch with a saved worktree makes the same checks (R77).
@@ -467,6 +469,8 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Overlapping runs (`saved.test.mjs`, R82): a `survey` or `stage-scan` during each look of `apply` takes nothing from it, two looks share no name, an index
   copy that goes right before a `write-tree` ends as `not-saveable` with no ref, and a killed look's directory goes with the next look, a live one's never.
 - A done branch only on `origin` (R78): it goes with its recovery line, and stays on a failed line, a local branch made since the survey, or a downgraded repo.
+- Base of an open PR (`base.test.mjs`, R83): kept at `survey` and at `apply`, and with the list unreadable or `gh` absent; a closed PR into the branch holds
+  nothing, a downgraded repo asks nothing, and both lookups name `origin`'s repo.
 - M7 (`stacked.test.mjs`, R79): proven through the branch's own PR or the commit lookup, asked again by `apply`, and not proven with any line missing.
 - Processes (`processes.test.mjs`, R80): name, pid, age and port; no argument ever; a fact that cannot be read is left out. `## Not worktrees` (R81) is in
   `report.test.mjs`.
@@ -839,6 +843,11 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   copy, git took the missing index for an empty one, and the save held no files while the worktree went. The name now holds the pid and a random part. A
   directory whose process is gone is removed by the next look, and one that cannot be removed stops nothing. A look also refuses when the copy's entry count
   is not the same before and after a `write-tree`: that the file exists afterwards proves nothing, because git writes a missing index anew.
+- R83 — a branch that an open PR uses as its base stays on `origin` (2026-12-31; narrows R17 and R48). GitHub closes that PR when the branch goes, and no merge
+  proof or issue state says anything about it. Such a branch is `protected`, both copies; an `active` one stays `active`, so that it can still be pushed. The
+  same holds when the list cannot be read, `gh` absent included: without `gh`, merged branches still go when they are only local, and no branch with a copy on
+  `origin` is deleted. The lookup is its own, against the slug of `origin`, because that is where the branch is deleted, and the branch's own lookups follow
+  `gh`'s pick. `survey` asks in groups of 50, `apply` once per deletion, right before the push.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

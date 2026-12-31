@@ -1968,6 +1968,42 @@ function commitPrs(repo, shas) {
   return answers
 }
 
+// R83: GitHub closes an open PR when the branch it is based on is deleted. So, before a branch goes on origin: the number of an open PR that uses it as its
+// base, null when there is none, undefined when that cannot be told. Both calls ask `origin`'s repo, where the deletion happens; `gh`'s own pick is another in
+// a fork.
+function openBasePr(repo, branch) {
+  const slug = githubSlugOf(repo)
+  if (slug === null || !ghAnswers(repo)) return undefined
+  const args = ['pr', 'list', '--repo', slug, '--base', branch, '--state', 'open', '--json', 'number', '--limit', '1']
+  const { status, answer } = runGhQuery(repo, args, (prs) => (Array.isArray(prs) ? { number: prs[0]?.number ?? null } : null))
+  noteGhStatus(repo, status)
+  return status === 'ok' ? answer.number : undefined
+}
+
+// `openBasePr` for many branches, asked in groups. A branch whose group gave no answer is missing from the map, and the caller asks for it alone.
+function openBasePrs(repo, branches) {
+  const answers = new Map()
+  const slug = githubSlugOf(repo)
+  if (slug === null) return answers
+  const [owner, name] = slug.split('/')
+  for (let i = 0; i < branches.length && ghAnswers(repo); i += PR_GROUP) {
+    const group = branches.slice(i, i + PR_GROUP)
+    const variables = group.map((_, n) => `, $d${n}: String!`).join('')
+    const fields = group.map((_, n) => `d${n}: pullRequests(baseRefName: $d${n}, states: OPEN, first: 1) { nodes { number } }`)
+    const query = `query($owner: String!, $name: String!${variables}) { repository(owner: $owner, name: $name) { ${fields.join(' ')} } }`
+    const values = group.flatMap((branch, n) => ['-f', `d${n}=${branch}`])
+    const args = ['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, ...values, '-f', `query=${query}`]
+    const { status, answer } = runGhQuery(repo, args, ({ data, errors }) => {
+      if (errors) return null
+      const lists = group.map((_, n) => data.repository[`d${n}`].nodes)
+      return lists.every((nodes) => Array.isArray(nodes) && nodes.every(Boolean)) ? lists.map((nodes) => nodes[0]?.number ?? null) : null
+    })
+    noteGhStatus(repo, status)
+    if (status === 'ok') group.forEach((branch, n) => answers.set(branch, answer[n]))
+  }
+  return answers
+}
+
 // R62: `prList`'s answers for many branches, asked in groups. A branch whose group gave no answer is missing from the map. For its own branches the survey
 // then asks `prList`, so a failed group costs time and never an answer (R17); a base branch (R79) is not asked again, and proves nothing. The limit of R47
 // counts a group as one call. Nothing is cached, so `apply` may use it too (R16).
@@ -2540,6 +2576,9 @@ function branchReflog(repo, name) {
 // R48: without a merge proof, only the PR lookup can say that nobody has the branch open for review. So when it gave no answer, `gh` absent included, a
 // record from a bucket the user could delete it from (`UNPROVEN_DELETABLE`) is `protected` instead: no question offers it, so no pick can name it.
 //
+// R83: a branch with a copy on `origin` that an open PR uses as its base, or for which that cannot be told (`gh` absent included), is `protected` as well,
+// so neither copy is offered for deletion. An `active` one stays `active`, since it may still be pushed. A downgraded repo never deletes on `origin`.
+//
 // Buckets, first match wins (§5): protected (open PR, R48, locked worktree, mid-rebase/bisect in a worktree, or checked out in this tree — including
 // mid-rebase/bisect here, when HEAD reads detached but the branch is still git's to move back onto), merged, superseded (R38: no merge proof, but
 // every unproven tip's changed files are identical on `origin/<trunk>`), gone-unproven, abandoned, active.
@@ -2562,8 +2601,9 @@ function branchReflog(repo, name) {
 // downgraded repo) that `origin/<trunk>` does not hold. An unpushed trunk commit the branch was cut from counts too, so it can overstate the loss but never
 // hides one. Only a record from `UNPROVEN_DELETABLE` has it. It is null on any other, and when it cannot be counted.
 //
-// `prUnread` collects the names whose PR lookup gave no answer, for `issueCheck`: an `active` record says so only in the words of its reason.
-export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly = false, prUnread = new Set()) {
+// `prHeld` collects the names whose PRs forbid a done issue to delete them (`issueCheck`): the lookup of their own gave no answer, or R83 holds them. An
+// `active` record says so only in the words of its reason.
+export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly = false, prHeld = new Set()) {
   const opts = { env: repo.env }
   const locals = refsUnder(repo, 'refs/heads/')
   const remotes = refsUnder(repo, 'refs/remotes/origin/')
@@ -2667,7 +2707,7 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
   const lookups = new Map()
   for (const name of names) {
     const pr = prs.get(name) ?? prList(repo, name)
-    if (pr.state === 'unavailable') prUnread.add(name)
+    if (pr.state === 'unavailable') prHeld.add(name)
     const unproven = [...new Set([locals.get(name)?.sha, remotes.get(name)?.sha].filter((sha) => sha && proofOf(sha) === null))]
     lookups.set(name, { pr, unproven, verdicts: new Map(unproven.map((sha) => [sha, prVerdict(repo, pr, sha)])) })
   }
@@ -2715,6 +2755,8 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     const lost = git(repo.root, ['rev-list', '--stdin', '--max-count=1', '--not', proofRef, tip], { ...opts, input: `${shas.join('\n')}\n` })
     return lost.status === 0 && lost.stdout.trim() === ''
   }
+
+  const basedOn = openBasePrs(repo, repo.downgraded ? [] : names.filter((name) => remotes.has(name)))
 
   const records = []
   for (const name of names) {
@@ -2768,6 +2810,17 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     const held = unread !== null && UNPROVEN_DELETABLE.has(bucket)
     if (held) bucket = 'protected'
     if (prUnknown || held) reason = `${reason}; PR status unknown (${unread})`
+    // R83. An active record whose own PR lookup failed already says that nothing about its PRs is known.
+    if (remote && !repo.downgraded && bucket !== 'protected' && !(bucket === 'active' && unread !== null)) {
+      const based = basedOn.has(name) ? basedOn.get(name) : openBasePr(repo, name)
+      if (based !== null) {
+        const why = ghStatus(repo) === 'absent' ? 'gh absent' : 'gh failed'
+        const note = based === undefined ? `could not read whether an open PR uses it as its base (${why})` : `open PR #${based} uses it as its base`
+        reason = `${reason}; ${note}`
+        prHeld.add(name)
+        if (bucket !== 'active') bucket = 'protected'
+      }
+    }
 
     const offTrunk = UNPROVEN_DELETABLE.has(bucket) ? offTrunkOf(repo.downgraded ? [local.sha] : tips) : null
 
@@ -2834,10 +2887,10 @@ export function issueHold(number, { createdAt, closedAt }, tipDates, now) {
 // R66, `survey --source github`: which branches are finished because the issue they are named after is. It is no merge proof, so a branch keeps its bucket, and
 // the done ones are listed in `issueDoneSet` as the merged ones are in `mergedSet`. A merged branch whose worktrees are all clean is never done: it has its own
 // question, and a user who keeps it there keeps it. One with a dirty worktree is in no merged set, and may be done (R77). A branch whose open PR could not be
-// ruled out (`prUnread`) is not. A branch that is only on `origin` is judged on that tip (R78); a protected one of those is not even asked about. Every
-// worktree on a done branch is clean, ignored files counted, or can be saved (`worktreesHold`). Returns the records with their `issue`, and what `report` says
-// about the lookup itself.
-function issueCheck(repo, records, worktrees, prUnread) {
+// ruled out, or that an open PR is or may be based on (`prHeld`), is not. A branch that is only on `origin` is judged on that tip (R78); a protected one of
+// those is not even asked about. Every worktree on a done branch is clean, ignored files counted, or can be saved (`worktreesHold`). Returns the records with
+// their `issue`, and what `report` says about the lookup itself.
+function issueCheck(repo, records, worktrees, prHeld) {
   const off = repo.remoteKind !== 'github' ? 'origin is not on GitHub' : ghStatus(repo) === 'absent' ? 'gh absent' : null
   const holdersOfRec = (rec) => worktrees.filter((wt) => wt.branch === rec.name)
   const asks = (rec) => {
@@ -2857,7 +2910,7 @@ function issueCheck(repo, records, worktrees, prUnread) {
     const held = early === null ? worktreesHold(repo, rec, holdersOfRec(rec), closed.closedAt) : null
     const why = early ?? (held === null ? null : `issue #${number} closed, but ${held}`)
     const reason = why === null ? rec.reason : `${rec.reason}; ${why}`
-    return { ...rec, reason, issue: { number, done: why === null && !prUnread.has(rec.name), why } }
+    return { ...rec, reason, issue: { number, done: why === null && !prHeld.has(rec.name), why } }
   })
   const unanswered = numbers.filter((number) => !answers.has(number)).length
   const issueWarnings = off !== null ? [`issue check was off: ${off}`] : unanswered > 0 ? [`issue check gave no answer for ${unanswered} issue(s)`] : []
@@ -2908,10 +2961,10 @@ function survey(ctx, modes = {}) {
   const r = repo(ctx.root, { env: ctx.env })
   const worktrees = listWorktrees(r)
   const rules = trunkRules(r)
-  const prUnread = new Set()
-  const records = branchRecords(r, worktrees, rules.prOnly, prUnread)
+  const prHeld = new Set()
+  const records = branchRecords(r, worktrees, rules.prOnly, prHeld)
   // Spread into the payload, so that without the flag none of its keys is there.
-  const issues = modes.source === 'github' ? issueCheck(r, records, worktrees, prUnread) : { branches: records }
+  const issues = modes.source === 'github' ? issueCheck(r, records, worktrees, prHeld) : { branches: records }
   const branches = issues.branches.map((rec) => withUse(rec, worktrees))
   const stashes = listStashes(r)
   const trunkAhead =
@@ -3970,13 +4023,20 @@ function pushWithUpstream(r, name) {
 // On the basis `issue-done` nothing proves that the work landed, so the copy on origin must not go while somebody still works on the local branch: that one is
 // held to the checks of its own deletion first, against the tip the survey saw (R66). A local branch that is already gone stops nothing. Where the survey saw
 // none (`localTip` null), one that exists now is somebody's new work, so the copy stays (R78). A merged branch with a saved worktree carries a `localTip` too:
-// unless every planned removal on that branch ran, neither copy goes, on either basis (`notRemoved`, R77).
+// unless every planned removal on that branch ran, neither copy goes, on either basis (`notRemoved`, R77). And the copy stays while an open PR uses the branch
+// as its base, or that cannot be told (R83); `delete-local` then keeps the local one too (`originHeld`).
 function deleteRemote(ctx, r, a) {
   const closed = issueNow(ctx, r, a)
   if (a.target === r.trunk) return ['skipped', 'protected'] // R23: the trunk is never deleted, whatever the plan says
   if (r.downgraded) return ['skipped', 'downgraded']
   if (a.basis === 'merged' && !mergedOnOrigin(r, a, a.expectTip)) return ['skipped', 'not-merged-on-origin']
   if (a.basis === 'superseded' && !supersededOnOrigin(r, a.expectTip)) return ['skipped', 'not-superseded-on-origin']
+  const based = openBasePr(r, a.target)
+  if (based !== null) {
+    const outcome = based === undefined ? ['skipped', 'pr-base-unknown'] : ['skipped', 'base-of-open-pr', `PR #${based}`]
+    ctx.originHeld.set(a.target, outcome)
+    return outcome
+  }
   if (a.localTip !== undefined) {
     if (a.localTip === null && refExists(r, `refs/heads/${a.target}`)) return ['skipped', 'local-branch-appeared']
     const held = localHeld(r, a.target, a.localTip)
@@ -4010,6 +4070,7 @@ function deleteLocal(ctx, r, a) {
   const closed = issueNow(ctx, r, a)
   const held = localHeld(r, a.target, a.expectTip)
   if (held !== null) return ['skipped', held]
+  if (ctx.originHeld.has(a.target)) return ctx.originHeld.get(a.target)
   if (ctx.notRemoved.has(a.target)) return ['skipped', 'removal-skipped']
   const tip = a.expectTip
   if (a.basis === 'merged' && !mergedOnOrigin(r, a, tip)) return ['skipped', 'not-merged-on-origin']
@@ -4301,7 +4362,8 @@ function apply(ctx, planFile) {
   const warnings = []
   // `saved`: the branches with a saved removal. `notRemoved`: those of them where a removal, saved or not, did not run (R77). Such a worktree may have left its
   // branch meanwhile, which `localHeld` cannot see.
-  const actx = { ...ctx, warnings, issuesNow: new Map(), saved: savedBranches(actions), notRemoved: new Set() }
+  // `originHeld`: the branches whose copy on origin R83 kept, with that outcome.
+  const actx = { ...ctx, warnings, issuesNow: new Map(), saved: savedBranches(actions), notRemoved: new Set(), originHeld: new Map() }
   let pruned = []
   const results = []
   const savePartial = (why) => {
@@ -4358,6 +4420,8 @@ const REASON_TEXT = {
   'not-saveable': 'its edits cannot be saved',
   'save-failed': 'saving its edits failed',
   'removal-skipped': 'the removal of its worktree did not run',
+  'base-of-open-pr': 'an open PR uses it as its base',
+  'pr-base-unknown': 'could not read whether an open PR uses it as its base',
   'issue-not-confirmed': 'GitHub did not confirm again that its issue is done and no PR is open',
   'local-branch-appeared': 'a local branch of that name has appeared since the survey',
   // R36: an error that is not git's own, caught per action so the rest of the plan still ran.
@@ -4530,6 +4594,7 @@ function buildDeletedAndKept(surveyState, applyState) {
   }
 
   const resolved = (r) => r.status === 'done' || r.reason === 'branch-gone'
+  const skipText = (r) => `${describeReason(r.reason)}${r.reason === 'base-of-open-pr' ? `: ${r.detail}` : ''}`
   const kept = []
   for (const rec of surveyState.branches) {
     const sides = []
@@ -4537,8 +4602,8 @@ function buildDeletedAndKept(surveyState, applyState) {
     if (rec.remote) sides.push(resultFor('delete-remote', rec.name))
     const attempted = sides.filter(Boolean)
     if (attempted.length > 0 && attempted.length === sides.length && attempted.every(resolved)) continue
-    const skipped = [...new Set(attempted.filter((r) => !resolved(r)).map((r) => r.reason))]
-    const reason = skipped.length > 0 ? `planned delete skipped: ${skipped.map(describeReason).join(', ')}` : rec.reason
+    const skipped = [...new Set(attempted.filter((r) => !resolved(r)).map(skipText))]
+    const reason = skipped.length > 0 ? `planned delete skipped: ${skipped.join(', ')}` : rec.reason
     kept.push(`- ${rec.name} (${bucketLabel(rec.bucket)}): ${reason}`)
   }
   return { deleted, kept }
@@ -4648,7 +4713,8 @@ function warningLines(preflightState, verifyState, surveyState, applyState) {
   if (downgraded) lines.push('downgraded: trunk not pushed, remote branches untouched')
   if (verifyState?.status === 'unverified') lines.push('unverified: no checks found')
   if (surveyState?.remoteKind === 'github' && surveyState?.gh === 'absent') {
-    lines.push('gh absent: open-PR protection was off; merged branches were judged by git proofs only')
+    const origin = downgraded ? '' : '; no branch with a copy on origin was deleted'
+    lines.push(`gh absent: open-PR protection was off; merged branches were judged by git proofs only${origin}`)
   }
   // A PR-only trunk the survey could not read the rules of is PR-only by the safe default, not by fact — say so, so a user whose trunk takes pushes
   // knows why nothing was pushed.
