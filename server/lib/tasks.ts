@@ -13,7 +13,9 @@
  * so the scan's own `readSessionTasks` finds each entry folded and reads only the appended tail (#721).
  *
  * The same fold also collects plan signals (`plan-progress.ts`): which superpowers plan the session executes and which of its tasks are running or done.
- * Current models never call TaskCreate, so when a plan yields rows it is the list, and the TaskCreate list is the fallback.
+ * When a plan yields rows it is the list, and the TaskCreate list is the fallback: since Claude Code v2.1.268 the task tools are on by default only for Claude
+ * 3.x, Opus 4–4.7, Sonnet 4–4.6 and Haiku 4.5, and the last call to one on this machine is dated 2026-08-20 (measured 2026-10-07). Only the main transcript is
+ * folded, never a subagent's, and the legacy `TodoWrite` is ignored.
  *
  * Design: docs/superpowers/specs/2026-10-07-task-progress-design.md §2; docs/superpowers/specs/2026-10-07-plan-progress-design.md §2.2, §2.4, §2.5.
  */
@@ -33,7 +35,8 @@ export const CHUNK_BYTES = FOLD_CHUNK_BYTES;
 const CREATE = 'TaskCreate';
 const UPDATE = 'TaskUpdate';
 // The plan markers are what the signals in plan-progress.ts need present on a line; a line with none of them cannot hold a signal. `"name":"Agent"` lines
-// carry whole dispatch prompts (several KB), so parsing them is the new cost the first-call gate watches.
+// carry whole dispatch prompts (several KB), so parsing them is most of a cold fold: a 23.0 MB transcript's first call went from 38 ms to 132–148 ms with
+// the plan markers, against a 1.5 s limit (2026-10-07).
 const CALL_MARKERS = [
   `"${CREATE}"`, `"${UPDATE}"`,
   'progress.md', 'task-brief', 'task-start', 'task-done', 'review-package', '"name":"Agent"', 'subagent-driven-development', 'executing-plans'
@@ -48,7 +51,7 @@ interface PendingCall {
 /**
  * The plan being executed. `key` is the plan file's basename: the same plan is named relative from whichever directory the shell sits in (`/r`, `/r/server`,
  * `/r/client`), and a lexical resolve against each of those would call it three plans and reset the run on every cwd change. `path` and `base` follow the
- * newest signal so the file still resolves from where the session is now.
+ * newest signal so the file still resolves from where the session is now. The accepted cost: two different plans with one basename in a session share progress.
  */
 interface PlanState {
   path: string;
@@ -142,7 +145,7 @@ function applySignal(entry: Entry, sig: PlanSignal): void {
 }
 
 function foldLine(entry: Entry, line: Buffer): void {
-  // Most lines are neither a Task call nor an answer to one; skip them without decoding.
+  // Most lines are neither a Task call nor an answer to one; skip them without decoding. An answer is found by its call's id: it never names the tool.
   let hit = CALL_MARKERS.some((m) => line.includes(m));
   if (!hit && entry.pending.size > 0) for (const id of entry.pending.keys()) if (line.includes(id)) { hit = true; break; }
   if (!hit) return;
@@ -208,8 +211,8 @@ export interface TaskState {
 /**
  * The session's task list; null when neither a plan with rows nor a confirmed `TaskCreate` exists (an all-deleted list is `[]`). A plan that yields rows
  * wins over the `TaskCreate` list, in plan order; otherwise the list is in creation order. `projectPath` is the launch dir, where a relative plan path is
- * looked for when the record's own cwd has drifted. Never throws: a missing file is null, any other I/O error returns what was remembered and retries
- * next call.
+ * looked for when the record's own cwd has drifted. Never throws, since one unreadable transcript must not fail the whole `/api/sessions` answer: a
+ * missing file is null, any other I/O error returns what was remembered and retries next call.
  */
 export function readSessionTasks(filePath: string, projectPath: string | null): TaskState {
   const none: TaskState = { tasks: null, plan: null };

@@ -14,6 +14,8 @@ pnpm dev:docker
 
 `pnpm dev:docker` expands to `docker compose -f docker-compose.dev.yml up --build` with
 `HOST_LAN_IP` and `CLAUDE_CREDENTIALS_JSON` pre-filled from the two helper scripts.
+The dev image always uses 5174 inside, whatever `WEB_PORT` your `.env` sets; for another host port, change the left number of the `5174:5174` line under
+`ports:` in `docker-compose.dev.yml`.
 
 ## Writes need `ANSWER_TOKEN`
 
@@ -61,7 +63,7 @@ Two things a container can't reach on its own:
   the file. When there is no file, the claim lives in the server's memory: a restart forgets it, and a dashboard on the host never sees it, so the push can
   arrive twice. Do not mount `~/.claude.json` to get alerts; run the server on the host. See [push notifications](../subsystems/push-notify.md).
 - **The What's new drawer and the version chip are empty in these images.** `.dockerignore` drops `.git` and `node:24-alpine` ships no `git` binary,
-  so the [releases](../subsystems/releases.md) reader has no checkout to read and answers its empty shape — designed behavior, not a broken state. Same fix
+  so the releases reader (`server/lib/releases.ts`) has no checkout to read and answers its empty shape — designed behavior, not a broken state. Same fix
   as dictation and spawn below: run the server on the host.
 - **Dictation is unavailable in these images.** `config.ts` reads `WHISPER_MODEL`,
   `WHISPER_BIN` and `FFMPEG_BIN`, but neither compose file passes them and the
@@ -134,5 +136,5 @@ namespace — so the tailnet hostname is the only useful value.
     - server/lib/config.ts
     - server/lib/usage-alerts.ts
   kind: workflow
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
 -->

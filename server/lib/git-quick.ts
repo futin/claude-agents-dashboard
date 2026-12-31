@@ -150,6 +150,7 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
       const c = await counts(`refs/heads/${branch}`, `refs/remotes/${upstream}`);
       if (c === null || c[0] === 0 || c[1] !== 0) return answer('nothing');
       if (env === null) return answer(null, [{ kind: 'push', branch, target: upstream, ok: false, timedOut: false, detail: '' }]);
+      // Both full refnames, so the user's `push.default` cannot widen the push beyond this branch.
       const r = await settle(run(toplevel, ['push', 'origin', `refs/heads/${branch}:refs/heads/${upstream.slice('origin/'.length)}`], env));
       return answer(null, [part('push', branch, upstream, r, c[0])]);
     }

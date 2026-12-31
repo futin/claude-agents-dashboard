@@ -126,6 +126,13 @@ export async function run(): Promise<number> {
     assert.ok(scope.skills[0].path.endsWith('/study/SKILL.md'));
   }));
 
+  tally(await test('a skill whose quoted description holds escapes and runs over two lines is listed with the full decoded text (#1010)', async () => {
+    const home = makeHome();
+    put(home, '.claude/skills/audit/SKILL.md', '---\nname: audit\ndescription: "Use when the user says \\"audit\\"\n  or asks for a health check"\n---\n# body\n');
+    const scope = await mgmt.readGlobalScope(home);
+    assert.deepStrictEqual(scope.skills.map((s) => [s.name, s.description]), [['audit', 'Use when the user says "audit" or asks for a health check']]);
+  }));
+
   tally(await test('missing skills/agents/rules dirs → empty arrays, no throw', async () => {
     const home = makeHome();
     const scope = await mgmt.readGlobalScope(home);

@@ -33,7 +33,7 @@ interface Props {
   live?: { connected: boolean; working: boolean; scanFailed?: boolean; refreshMs: number } | null;
   /**
    * The version chip under the live line, on every section: the checkout's version, a dot for a release not opened yet, and the What's new drawer behind
-   * it. Null when the checkout has no version, and then there is no chip. `App` owns the data and the drawer (docs/subsystems/releases.md).
+   * it. Null when the checkout has no version, and then there is no chip. `App` owns the data and the drawer.
    */
   version?: { label: string; dot: boolean; onOpen: () => void } | null;
 }
@@ -42,7 +42,7 @@ interface Props {
  * Top-level section switch: live sessions monitor · account usage forecast · management (Projects | Git) ·
  * Claude configs · session analytics · settings. A rail down the left edge on desktop; below
  * `sm` (640px) the same rail becomes a menu panel that drops out of a top bar —
- * wordmark left, ☰ right — see docs/subsystems/breakpoints.md.
+ * wordmark left, ☰ right.
  *
  * The phone menu is the *same* markup as the rail, not a second navigation:
  * one `.rail` element, repositioned. That is what lets the trees come with it —

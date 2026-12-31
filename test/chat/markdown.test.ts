@@ -50,6 +50,9 @@ export function run(): number {
     assert.deepStrictEqual(parseInline('[x](https://a.dev/b)')[0], {
       t: 'link', kids: [{ t: 'text', v: 'x' }], href: 'https://a.dev/b'
     });
+    for (const href of ['http://a.dev', 'mailto:a@b.dev', '#part']) {
+      assert.deepStrictEqual(parseInline(`[x](${href})`), [{ t: 'link', kids: [{ t: 'text', v: 'x' }], href }]);
+    }
     // repo-relative: nothing to navigate to, so label + target-on-hover
     assert.deepStrictEqual(parseInline('[api.ts](server/api.ts)'), [
       { t: 'path', kids: [{ t: 'text', v: 'api.ts' }], target: 'server/api.ts' }
@@ -221,6 +224,31 @@ export function run(): number {
     const t = bs[0] as Extract<Block, { t: 'table' }>;
     assert.deepStrictEqual(t.rows[0].map(flat), ['x|y', 'z']);
     assert.deepStrictEqual(t.rows[0][0], [{ t: 'code', v: 'x|y' }]);
+  })) p++; else f++;
+
+  if (test('table cells: an escaped \\| inside a code span is a literal pipe, in a body row and in the header', () => {
+    const bs = parseMarkdown('| `ps \\| grep node` | z |\n|---|---|\n| `ps \\| grep node` | z |');
+    const t = bs[0] as Extract<Block, { t: 'table' }>;
+    const want: Inline[][] = [[{ t: 'code', v: 'ps | grep node' }], [{ t: 'text', v: 'z' }]];
+    assert.deepStrictEqual(t.rows[0], want);
+    assert.deepStrictEqual(t.head, want);
+  })) p++; else f++;
+
+  if (test('table cells: an escaped \\| inside a code span and one outside it stay in one cell', () => {
+    const bs = parseMarkdown('| h1 | h2 |\n|---|---|\n| `a \\| b` \\| c | z |');
+    const t = bs[0] as Extract<Block, { t: 'table' }>;
+    assert.deepStrictEqual(t.rows[0], [[{ t: 'code', v: 'a | b' }, { t: 'text', v: ' | c' }], [{ t: 'text', v: 'z' }]]);
+  })) p++; else f++;
+
+  if (test('table cells: an escaped \\| inside a double-backtick code span is a literal pipe', () => {
+    const bs = parseMarkdown('| h1 | h2 |\n|---|---|\n| ``a`b \\| c`` | z |');
+    const t = bs[0] as Extract<Block, { t: 'table' }>;
+    assert.deepStrictEqual(t.rows[0], [[{ t: 'code', v: 'a`b | c' }], [{ t: 'text', v: 'z' }]]);
+  })) p++; else f++;
+
+  if (test('a code span outside a table keeps the backslash of \\|', () => {
+    const bs = parseMarkdown('run `a \\| b`');
+    assert.deepStrictEqual(bs[0], { t: 'p', spans: [{ t: 'text', v: 'run ' }, { t: 'code', v: 'a \\| b' }] });
   })) p++; else f++;
 
   if (test('table cells: an unclosed backtick does not swallow the later splits', () => {

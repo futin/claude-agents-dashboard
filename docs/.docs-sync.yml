@@ -11,9 +11,6 @@ docs:
   - path: docs/subsystems/chat.md
     kind: subsystem
     note: chat drawer + transcript tail endpoint
-  - path: docs/subsystems/configs.md
-    kind: subsystem
-    note: read-only config browser
   - path: docs/subsystems/git-stats.md
     kind: subsystem
     note: read-only local git state of the pinned repos
@@ -23,24 +20,15 @@ docs:
   - path: docs/subsystems/remote-answer.md
     kind: subsystem
     note: the only write path — answering AskUserQuestion remotely
-  - path: docs/subsystems/sessions.md
-    kind: subsystem
-    note: session rows, the poll, liveness and the row's facts
   - path: docs/subsystems/usage-limits.md
     kind: subsystem
     note: the account chip's 5h/week usage bars, pace and token renewal
-  - path: docs/subsystems/view-persistence.md
-    kind: subsystem
-    note: toolbar filter/sort localStorage persistence
   - path: docs/subsystems/permission-notify.md
     kind: subsystem
     note: the allow? pill for terminal permission dialogs
   - path: docs/subsystems/remote-plan.md
     kind: subsystem
     note: sending an ExitPlanMode plan back for revision — reject-only
-  - path: docs/subsystems/settings.md
-    kind: subsystem
-    note: the Settings tab — per-device vs server-backed settings
   - path: docs/subsystems/push-notify.md
     kind: subsystem
     note: server-sent ntfy pushes and the layered send policy
@@ -77,47 +65,15 @@ docs:
     kind: readme
   - path: .claude/CLAUDE.md
     kind: index
-  - path: docs/subsystems/breakpoints.md
-    kind: subsystem
   - path: docs/subsystems/visual-tests.md
-    kind: subsystem
-  - path: docs/subsystems/account-header.md
-    kind: subsystem
-  - path: docs/subsystems/releases.md
-    kind: subsystem
-  - path: docs/subsystems/hub-widgets.md
     kind: subsystem
   - path: docs/workflows/ci.md
     kind: workflow
   - path: docs/subsystems/routines.md
     kind: subsystem
-  - path: docs/subsystems/http-server.md
+  - path: docs/subsystems/usage-rates.md
     kind: subsystem
-    note: the HTTP routes and their write class, the pre-route guards, dev vs prod serving
-  - path: docs/subsystems/usage-forecast.md
-    kind: subsystem
-    note: weekly duty-cycle walk, interval classification, history storage and the opt-in
-  - path: docs/subsystems/usage-tab.md
-    kind: subsystem
-    note: the Usage tab’s Forecast inspector and History view
-  - path: docs/subsystems/usage-ledger.md
-    kind: subsystem
-    note: token value per model — ratios not dollars, type weights, the usage ledger
-  - path: docs/subsystems/usage-rate-fit.md
-    kind: subsystem
-    note: the 5-hour rate fitter, coverage breakdown, the separated rate
-  - path: docs/subsystems/usage-rate-splits.md
-    kind: subsystem
-    note: the two-term and one-term joint rate fits
-  - path: docs/subsystems/usage-weekly-rate.md
-    kind: subsystem
-    note: what a point of the weekly window costs, tick-to-tick pairing
-  - path: docs/subsystems/usage-rates-card.md
-    kind: subsystem
-    note: /api/usage/rates and the Token value card with its day strip
-  - path: docs/subsystems/usage-boost.md
-    kind: subsystem
-    note: off-peak limit boost detector
+    note: what 1% of a usage window is worth in tokens, the weekly forecast, and the ledger and sample files
   - path: docs/subsystems/spawn-options.md
     kind: subsystem
     note: spawn flags (RC, oneShot, suggest marker, plugin trim, entrypoint label) and the permission ladder
@@ -133,24 +89,15 @@ docs:
   - path: docs/subsystems/session-scan.md
     kind: subsystem
     note: which transcripts become rows; listing, stat and tail caches
-  - path: docs/subsystems/session-detail.md
-    kind: subsystem
-    note: task list, custom session titles, expandable subagent detail
   - path: docs/subsystems/push-delivery.md
     kind: subsystem
     note: what each ntfy push carries, the server-side events, the tap-through and desk routing
   - path: docs/subsystems/routine-runs.md
     kind: subsystem
     note: the routine wrapper, the run log, the routine-failed push and Run now
-  - path: docs/subsystems/chat-panels.md
+  - path: docs/subsystems/accounts.md
     kind: subsystem
-    note: the panels pinned over the chat transcript and each one’s shape
-  - path: docs/subsystems/appearance.md
-    kind: subsystem
-    note: content width, default session view, themes, density and text scale
-  - path: docs/subsystems/git-view.md
-    kind: subsystem
-    note: Management › Git client — poll, layouts, keys and Sync with Claude
+    note: several Claude logins — folders, the default, which account a session belongs to, sign-in and removal
   - path: docs/workflows/tailscale-setup.md
     kind: workflow
     note: one-time Tailscale setup, `pnpm tailnet` publishing, phone use

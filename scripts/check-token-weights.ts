@@ -14,12 +14,12 @@
  *
  * It is not a check on the 5-hour subscription limit. Anthropic publishes no
  * per-token-type weighting for that limit; these are API list-price ratios
- * used as a proxy (`docs/subsystems/usage-limits.md`).
+ * used as a proxy (`docs/subsystems/usage-rates.md`).
  *
  *   stdout   one table per model, plus warnings
  *   exit 0   the configured weights still follow from the data
  *   exit 1   some model with real evidence disagrees with the configured `cc`
- *   exit 2   usage: `--days` is not a positive whole number, or has no value
+ *   exit 2   usage: an unknown or repeated argument, `--days` is not a positive whole number, or has no value
  */
 
 import fs from 'node:fs';
@@ -30,7 +30,7 @@ import { listUsageTranscripts, projectsRoot } from '../server/lib/scan.js';
 import { CHECKED_MODEL_PREFIXES, longestPrefixMatch, weightsFor } from '../server/lib/usage-ledger.js';
 import { assistantUsage, tokenCount } from '../server/lib/usage-line.js';
 
-import { flagValue, parseDays } from './lib/cli-args.js';
+import { checkArgs, flagValue, parseDays } from './lib/cli-args.js';
 
 const DAY_MS = 86_400_000;
 
@@ -120,6 +120,7 @@ function pct(n: number, d: number): string {
 }
 
 function main(): void {
+  checkArgs({ values: ['--root', '--days'] });
   const ROOT = flagValue('root') ?? projectsRoot();
   const DAYS = parseDays(7);
 

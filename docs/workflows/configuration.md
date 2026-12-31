@@ -1,6 +1,6 @@
 # Configuration
 
-**Most of this is now optional twice over.** The [Settings tab](../subsystems/settings.md) edits
+**Most of this is now optional twice over.** The Settings tab edits
 the row count, time windows, refresh rate, theme, idle threshold, answer window and
 [push-notification policy](../subsystems/push-notify.md) from the browser, with no
 restart — what follows are the *defaults* those settings start from, plus the things only a
@@ -44,7 +44,7 @@ are credentials.
 | `WHISPER_MODEL` | _(empty)_ | Path to a GGML whisper model. **Empty disables [dictation](../subsystems/dictation.md) outright** — the same "unset means off" rule `NTFY_TOPIC` uses for pushes. Setting it arms `POST /api/transcribe`, an endpoint that spawns processes on this machine, behind the same write gate as every other write (this machine, a trusted tailnet, or `ANSWER_TOKEN` above — see [dictation's security posture](../subsystems/dictation.md#security-posture) before setting this where other devices can reach it). Step-by-step: [dictation-setup](dictation-setup.md) |
 | `WHISPER_BIN` | `whisper-cli` | The whisper.cpp CLI, resolved from `PATH`. Override with an absolute path for a non-`PATH` install |
 | `FFMPEG_BIN` | `ffmpeg` | Transcodes the browser's recording (AAC or Opus) to the 16kHz mono WAV whisper.cpp requires. Resolved from `PATH`; override with an absolute path for a non-`PATH` install |
-| `CLAUDE_BIN` | _(empty)_ | Path or `PATH` name of the `claude` CLI to spawn for a new headless session (see [spawn](../subsystems/spawn.md)). Signing in an [account](../subsystems/accounts.md#signing-in) and [renewing a login](../subsystems/usage-limits.md#automatic-renewal-libtoken-refreshts) run the same program. **Empty disables launching outright, and only that**: those two then run `claude` from `PATH`. It is the same "unset means off" rule `NTFY_TOPIC`/`WHISPER_MODEL` already use, rather than a separate on/off flag. Setting it arms `POST /api/spawn`, an endpoint that spawns a whole new `claude` process on this machine, behind the same write gate as every other write (this machine, a trusted tailnet, or `ANSWER_TOKEN` above) |
+| `CLAUDE_BIN` | _(empty)_ | Path or `PATH` name of the `claude` CLI to spawn for a new headless session (see [spawn](../subsystems/spawn.md)). Signing in an [account](../subsystems/accounts.md#signing-in), [removing one](../subsystems/accounts.md#removing) and [renewing a login](../subsystems/usage-limits.md#automatic-renewal-libtoken-refreshts) run the same program. **Empty disables launching outright, and only that**: those three then run `claude` from `PATH`. It is the same "unset means off" rule `NTFY_TOPIC`/`WHISPER_MODEL` already use, rather than a separate on/off flag. Setting it arms `POST /api/spawn`, an endpoint that spawns a whole new `claude` process on this machine, behind the same write gate as every other write (this machine, a trusted tailnet, or `ANSWER_TOKEN` above) |
 | `SPAWN_MAX_PERMISSION` | `auto` | The permission-mode ceiling every launch request is clamped to, no matter what the launch form asks for — ladder `plan < acceptEdits < auto < bypassPermissions`. **Security note:** raising this to `bypassPermissions` lets anything that can reach `/api/spawn` run a fully unsandboxed `claude` process on this machine with no permission prompts at all — only raise it on a machine and network you fully trust (see [spawn's security posture](../subsystems/spawn.md#security-posture)). A present-but-unrecognized value (e.g. a typo'd case) does **not** fail silently like the rest of this table: it falls back to `auto` but also logs a warning, because this is the one knob that bounds the feature's blast radius |
 | `SPAWN_OWN_ENTRYPOINT` | `false` | `true` makes every dashboard-launched `claude` child — spawns and routine runs — stamp the entrypoint label `claude-agents-dashboard` instead of headless `sdk-cli`. Sessions launched either way keep the `dashboard` pill and stay resumable. Unsupported by Anthropic; read [spawn §Own entrypoint label](../subsystems/spawn-options.md#own-entrypoint-label) first. Installed routine jobs pick it up at the next reconcile; restart the server after changing it |
 | `SYNC_PERMISSION_MODE` | `auto` | The permission mode Management › Git's Sync button launches git-sync with (see [git-stats](../subsystems/git-stats.md)). The button has no launch sheet, so this is the whole choice; `/api/health` publishes it clamped to `SPAWN_MAX_PERMISSION`, never above. An unrecognized value falls back to `auto` with the same warning |
@@ -80,8 +80,20 @@ dashboard's `.env`. Both `ask-remote-hook.sh` (`AskUserQuestion`) and `plan-remo
 | Var | Default | Meaning |
 |-----|---------|---------|
 | `CLAUDE_DASHBOARD_URL` | `http://127.0.0.1:4173` | Where the hook looks for the dashboard |
-| `CLAUDE_DASHBOARD_ANSWER_TIMEOUT` | _(dashboard, else `600`)_ | Seconds the hook waits for a remote answer or reply. Governs `AskUserQuestion`, `ExitPlanMode`, and the `Stop` hook's turn-end reply hold. Keep the hook's `timeout` in `settings.json` above it. **Normally leave this unset** and use Settings → Answer window, which the hooks read off `/api/health`; setting it here wins and makes that control inert |
-| `CLAUDE_DASHBOARD_IDLE_SECS` | _(dashboard, else `60`)_ | Seconds of keyboard idle before you count as "away". Below it a question goes straight to the terminal; governs questions, plans, and the `Stop` hook's reply window. `0` skips the check and always waits. **Normally leave this unset** and use Settings → Away after, which the hooks read off `/api/health`; setting it here wins and makes that control inert |
+| `CLAUDE_DASHBOARD_ANSWER_TIMEOUT` | _(dashboard, else `600`)_ | Seconds the hook waits for a remote answer or reply. Governs `AskUserQuestion`, `ExitPlanMode`, and the `Stop` hook's turn-end reply hold. Keep the hook's `timeout` in `settings.json` at least 15 s above it (below). **Normally leave this unset** and use Settings → Answer window, which the hooks read off `/api/health`; setting it here wins and makes that control inert |
+| `CLAUDE_DASHBOARD_IDLE_SECS` | _(dashboard, else `60`)_ | Seconds of keyboard idle before you count as "away". Below it a question goes straight to the terminal; governs questions, plans, and the `Stop` hook's reply window. The exception is a session the dashboard started, which [has no dialog](../subsystems/remote-answer.md#sessions-with-no-dialog): its questions and its reply window are held below the threshold too, its plans are not. `0` skips the check and always waits. **Normally leave this unset** and use Settings → Away after, which the hooks read off `/api/health`; setting it here wins and makes that control inert |
+
+**The two numbers are a contract between the server and the hook scripts.** A web app cannot set a variable in Claude Code's process, so the hooks pull the
+values: `GET /api/health` carries `idleSecs` and `answerSecs`, and `ask-remote-hook.sh`, `plan-remote-hook.sh` and `stop-notify-hook.sh`
+already call it to see whether the dashboard is up (the last uses the two numbers on its hold path only). `hook_idle_secs` and `hook_answer_secs` in `scripts/hook-common.sh` take the variable first, then the health
+field, then 60 / 600, so an older server that sends neither field still gets the old behaviour. Rename or drop a field on one side only and the hooks go back
+to 60 / 600 without a word.
+
+- **The variable reaches the hooks only.** The server reads its own stored `idleSecs` when it decides that you are back at the desk and releases what it
+  holds, so with `CLAUDE_DASHBOARD_IDLE_SECS` set the two sides can work with different numbers.
+- **A longer window needs a longer hook `timeout`.** The CLI kills a hook at the `timeout` of its `settings.json` entry, installed as 630, and the hooks need
+  15 s above the window. Past 615 s a question or a plan therefore falls back to the terminal early, and a reply window ends with nothing to fall back to.
+  Settings warns above 615 and names the `timeout` to set.
 
 ⚠️ If you set `CLAUDE_DASHBOARD_IDLE_SECS` or `CLAUDE_DASHBOARD_ANSWER_TIMEOUT` in the `env`
 block of a login folder's `settings.json` (`~/.claude/settings.json`, or a second account's own), the Settings page detects each one and names the file, but cannot
@@ -90,7 +102,7 @@ dashboard. (`detectEnvOverride` in `server/lib/settings.ts` also checks the serv
 environment, and reports the first place it found.)
 
 The hook also reads `~/.claude/hooks/dashboard-token` (`$CLAUDE_CONFIG_DIR/hooks/dashboard-token` when that variable is set) for the `ANSWER_TOKEN` value, if
-you set one — only a hook that reaches the dashboard off loopback needs it. Full setup in [remote-answers.md](../subsystems/remote-answer.md).
+you set one — only a hook that reaches the dashboard off loopback needs it. Full setup in [remote-answer-setup](remote-answer-setup.md).
 
 The hooks also stand down for a routine step: `plugin/lib/run-routine.mjs` stamps `CLAUDE_DASHBOARD_ROUTINE=<job>` on its child, and `ask-remote-hook.sh`
 (like every hook here but `kill-guard.sh`) exits without a hold or a push when it, or the older `CLAUDE_DASHBOARD_SCHEDULE`, is set. Never set it by hand;
@@ -104,5 +116,5 @@ see [hooks-setup](hooks-setup.md#routine-runs).
     - scripts/ask-remote-hook.sh
     - .env.example
   kind: workflow
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
 -->

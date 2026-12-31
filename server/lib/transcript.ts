@@ -674,7 +674,10 @@ export function readTranscript(
   return { ...fields, contextWindow: win, contextPct };
 }
 
-/** How long an async warm below may run before it yields to the event loop. */
+/**
+ * How long an async warm below may run before it yields to the event loop. The warms together took a cold first poll's longest event-loop block from 533–660 ms
+ * to 40–113 ms (2026-12-03, 16 runs over 3,700 transcripts, load 10–26 on 10 cores).
+ */
 const WARM_SLICE_MS = 8;
 let warmSliceMs = WARM_SLICE_MS;
 
@@ -717,7 +720,8 @@ async function readWindow(handle: fsp.FileHandle, start: number, length: number,
 /**
  * {@link readTranscript}'s `originCwd` and `cwd` alone, from one asynchronous open and with {@link readTailUntil}'s window steps. The full parse opens a long
  * transcript up to five times on the event loop,
- * and where opens are slow (an on-access scanner: ~10 ms each on 2026-12-23) the startup pass over every project dir held the server for 15 s in all.
+ * and where opens are slow (an on-access scanner: ~10 ms each on 2026-12-23) the startup pass over every project dir held the server for 15 s in all
+ * (355 dirs, load about 60).
  */
 export async function readCwds(filePath: string): Promise<Pick<ParsedTranscript, 'originCwd' | 'cwd'> | null> {
   let handle: fsp.FileHandle | undefined;

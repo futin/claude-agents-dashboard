@@ -26,8 +26,9 @@ Exit code 0 is `ok: true` and 2 is a stop. Exit code 1 prints nothing on stdout 
 - anything else, usually a stack trace: an engine failure. Stop the flow there, never re-run or work around it, run `report`, and relay the report
   together with the first line of stderr. The engine records the failure before it dies, so the report opens with `Stopped at <cmd>: engine-failure`; when
   `apply` fails part-way it warns `apply stopped early` instead and lists what was already done.
-  After a failure in `apply` the report may be incomplete: `<stateDir>/deleted.log` is the durable record of every deletion, one tab-separated
-  `<time> <host> <branch> <local|remote> <sha>` line each, kept across runs. Name it to the user alongside the report.
+  After a failure in `apply` the report may be incomplete: `<stateDir>/deleted.log` is the durable record of every deletion and every saved worktree, one
+  tab-separated `<time> <host> <branch> <local|remote|saved> <sha>` line each, kept across runs. A `saved` line deletes nothing: its sha is the commit that
+  holds a worktree's uncommitted files. Name the log to the user alongside the report.
 
 **The state dir.** `<stateDir>` below always means preflight's `stateDir`, the absolute path in preflight's payload. Take it from there and never
 build it yourself: it sits under the git common dir, which is not always `<root>/.git`. Preflight clears it at the start of every run, keeping only
@@ -38,21 +39,40 @@ build it yourself: it sits under the git common dir, which is not always `<root>
 `/git-sync` takes four opt-in flags. Pass each one, as typed, to `survey` (phase 3) and nowhere else. None of them lowers a safety check: `apply` checks
 every deletion they name again right before it runs, exactly as it does for one the user ticked.
 
-- `--auto-merged`: delete every branch proven merged, with its clean worktrees, without asking the `merged` question. A worktree whose branch has no
-  commits of its own yet, or whose own work cannot be shown to have landed, is still asked about.
+- `--auto-merged`: delete every branch proven merged, with its clean worktrees, without asking the `merged` question. That includes a worktree somebody made and
+  never used. A worktree used in the last 24 hours is still asked about, and so is one that holds a commit found nowhere else.
 - `--auto-clean`: remove every clean worktree on a superseded, abandoned or gone-unproven branch (the branch is kept), and delete a superseded branch
   when all its worktrees are clean. Without asking those questions. Never touches a dirty worktree, a detached one, an active or protected branch,
   or an abandoned or gone-unproven branch itself.
-- `--source github`: delete every branch whose GitHub issue is done, with its clean worktrees and its copy on `origin`, without asking. `github` is the only
+- `--source github`: delete every branch whose GitHub issue is done, with its worktrees and its copy on `origin`, without asking. `github` is the only
   value: when the user typed another one, or none, leave the flag out and say so; never put `github` there for them. The issue is the number that starts the
-  last part of the branch name, as in `backlog/864` or `fix/127-probe`. It is done when it was closed as completed at least 24 hours ago, and the branch's
-  last commit lies between the issue's creation and its closing. This is no merge proof: the commits are usually on no other branch. The recovery line in the
-  report brings them back, but only for some weeks, until git drops commits that no branch holds. A branch is always kept when it has an open PR, when a
-  worktree on it has uncommitted or ignored files (a folder that tools make again, such as `node_modules` or `dist`, does not count), when it has a commit
-  newer than the closing, and when GitHub gave no answer. Nothing checks whether a server or another session still runs in a clean worktree.
+  last part of the branch name, as in `backlog/864` or `fix/127-probe`. It is done when it was closed as completed at least 24 hours ago, and the last commit
+  of each copy of the branch lies between the issue's creation and its closing. This is no merge proof: the commits are usually on no other branch. The
+  recovery line in the report brings them back, but only for some weeks, until git drops commits that no branch holds.
+  - A done branch that is only on `origin` goes too. Nothing checks whether an open PR uses such a branch as its base, or whether a local branch of another
+    name tracks it.
+  - A worktree of a done branch with uncommitted files is **saved, then removed**. The save is a commit of its tracked and untracked files under
+    `refs/git-sync/saved/<branch>/<time>`, and the report prints the `git worktree add` command that brings them back. Nothing in git-sync pushes or removes
+    that ref.
+  - A merged branch counts only when a worktree of it has uncommitted files; with clean worktrees it belongs to the `merged` question.
+  - A branch is always kept when it has an open PR, is checked out here or in a locked worktree, has a commit newer than the closing or older than the issue,
+    has a process running in a worktree of it, or GitHub gave no answer.
+  - A branch with a worktree to save is also kept when a worktree of it was used in the last 24 hours, may hold a commit found nowhere else, is in the middle
+    of a git operation, or has ignored files that count (below), unmerged files, a nested repository or submodule, an edit hidden from git, a file changed
+    after the issue closed, or a secret, junk or too large file, or could not be checked. The report says which.
+  - A merged branch that is kept this way stays under the usual rules: its worktree is asked about, and when nobody can answer (phase 4) it can be removed
+    with no copy.
+
+  A scheduled run that passes this flag does all of it too, saves included.
 - `--no-questions`: ask nothing. The other flags still do what they say; everything they do not cover is kept: no other branch is deleted, none is pushed, no
   stash is touched, no other worktree is removed, and no PR is opened for the trunk's local commits. Alone it cleans up nothing. A worktree with uncommitted
-  files always stays, also on a merged branch. The report lists what was left out under `## Not asked`.
+  files always stays, also on a merged branch, with one exception: `--source github` saves and then removes those of a done branch. The report lists what was
+  left out under `## Not asked`.
+
+No flag, and no answer, removes a worktree that a process of this user runs in, such as a server or another session. Ignored files count as changes, bar three
+kinds: folders that tools make again, a file the main tree has with the very same content, and the paths the user listed with
+`git config --add git-sync.disposable <path>`, from the repo root and once per path. Never set that yourself: suggest it when a worktree stays only for such
+files. git-sync stops no process: where one holds a worktree, the report names it, as in `node (pid 41233, 3 days, port 3000)`, and the user decides.
 
 The answered items are missing from `survey.rounds`; `survey.auto` holds their answers and `plan` folds them in by itself, so the answers you pass
 hold only what the user chose in the round. `survey.autoModes` says which flags were on (`merged`, `clean`, `source` for `--source github`, and
@@ -83,7 +103,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 2. **Sync the trunk.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" sync`. It fetches `origin` with `--prune`, checks out the trunk and
    rebases it onto the fetched `origin/<trunk>`; `pulled` counts the commits that arrived and `switchedFrom` names the branch it left. A conflict is aborted in
    full and stops with `rebase-conflict`, `detail.files` listing the paths. A trunk it cannot check out stops with `checkout-failed`,
-   and a rebase git refuses to start with `rebase-refused`.
+   and a rebase git refuses to start with `rebase-refused`. A trunk that already holds `origin/<trunk>` is not rebased. A rebase that would lose or undo what a
+   merge commit on the trunk holds is taken back and stops with `merge-not-kept`.
    When files are still uncommitted, it only fetches, and the payload has `held` with their `count` and the first `files`: the trunk is neither checked out nor
    rebased. Say in one line that the trunk is not synced and why, run phases 3 and 4, skip phases 5 and 6, and run phases 7 and 8: merged work is
    cleaned up as always, since `apply` never touches the main tree.
@@ -91,7 +112,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 3. **Survey.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" survey`, plus each of `--auto-merged`, `--auto-clean`, `--source github`
    and `--no-questions` that the user invoked `/git-sync` with, as typed (see Options above). Read-only. With many branches, or in a partial clone, it can take minutes: give the
    call an explicit long tool timeout. It classifies every branch into `protected`, `merged`,
-   `superseded` (every changed file already identical on `origin/<trunk>`, but no merge proof), `gone-unproven`, `abandoned` or `active`, lists
+   `superseded` (every changed file is on `origin/<trunk>` as the branch has it, or was in one of its commits, but no merge proof),
+   `gone-unproven`, `abandoned` or `active`, lists
    stashes and worktrees, and hands back the decision round ready to ask: `rounds` (a list of calls,
    each a list of at most 4 questions), `followups.merged`, and `unattended`, the answers to use when there is no AskUserQuestion or nobody answers it. When
    `remoteKind` is `github` and `gh` is `absent`, open-PR protection was off for this run — a branch with an open PR can be offered as merged — so say that in one line right before the decision round, not only at the end.
@@ -100,8 +122,10 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    Likewise when `trunkPrOnlyReason` is `gh-absent` or `gh-failed`: the survey could not read the trunk's rules, so it treats the trunk as PR-only, and
    one line right before the decision round says that and why.
    With `--source github`, `survey.issueDoneSet` holds the branches whose issue is done. They are in no question, whatever their bucket: right before the
-   decision round, name every one of them, and say that they go without a question and that the user can still say no. When `survey.issueWarnings` is not
-   empty, the issue check was off or some issues got no answer: those branches are not in the set, and the report says so.
+   decision round, name every one of them, and say that they go without a question and that the user can still say no. Say too which of them have a worktree
+   with uncommitted files (`dirty` above 0 in `survey.worktrees`): those files are saved, then the worktree is removed. Say as well
+   which of them are only on `origin` (`local` is null in `survey.branches`), and that nothing checked whether an open PR uses one of those as its base.
+   When `survey.issueWarnings` is not empty, the issue check was off or some issues got no answer: those branches are not in the set, and the report says so.
 
 4. **Decision round.** With `--no-questions`, never call AskUserQuestion and ask nothing in prose either, before or after the report: `rounds` is empty, so run
    `plan --answers -` with `{}`, also when there is no AskUserQuestion, and go on with phase 5. The rest of this phase is for a run without that flag.
@@ -110,10 +134,10 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    answer back. Ask `followups.merged` only when the user chose `Let me pick` on the `merged` question, right after the call that held it. Without
    AskUserQuestion, follow the hard rule instead: run `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" plan --unattended`, which
    plans `survey.unattended` as it stands, and run every phase after it. Those answers remove merged branches and every worktree on a merged branch,
-   dirty ones included, except a worktree whose branch has no commits of its own yet (another session may have just made it) or whose own work cannot be
-   shown to have landed, and keep everything else; with `--source github` they also remove the branches of `survey.issueDoneSet`, with their clean worktrees
-   and their copies on `origin`. List the questions they left unanswered in prose after the report. `apply` still keeps a worktree,
-   picked or not, whose branch's merge is not on origin yet, as after a refused trunk push.
+   dirty ones included, except a worktree used in the last 24 hours, and a dirty one whose branch has no commits of its own yet or whose own work cannot be
+   shown to have landed, and keep everything else; with `--source github` they also remove the branches of `survey.issueDoneSet`, with their worktrees and
+   their copies on `origin`, and only these worktrees have their uncommitted files saved first. List the questions they left unanswered in prose after the
+   report. `apply` still keeps a worktree, picked or not, whose branch's merge is not on origin yet, as after a refused trunk push.
 
    A call can also come back with no choice in it. Which words it comes back with decides what happens:
 
@@ -176,6 +200,9 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    prints a recovery line for every deleted branch, so never re-derive a reason, a count or a bucket in prose. Keep its `## Warnings` visible — above
    all `gh absent: open-PR protection was off` — and add at most one line of your own: the next step for a stop, a red check or a rejected push,
    or why nothing was committed and what the user does with the files. The payload's `incomplete` is for the routine wrapper; do not relay it.
+   Under `## Worktrees`, a saved worktree has its ref and a `git worktree add` command, also when its removal was then skipped or failed. git refuses that
+   command while the folder is still there, so never tell the user to run it before the folder is gone. The folders under `## Not worktrees` are only listed:
+   never remove one.
 
 ## Stops
 
@@ -204,6 +231,7 @@ For two others, relay their envelope directly and never run `report`.
 | `rebase-conflict` | sync | The rebase was aborted and the tree is clean; resolve `detail.files` by hand. |
 | `rebase-refused` | sync | Git refused to start the rebase, or in a partial clone it ran into the network timeout and was undone, so nothing is in progress and the trunk has not moved. `detail.stderr` names the cause: usually a local edit hidden from `git status` by `--skip-worktree` or `--assume-unchanged` (keep a copy of the file, clear the flag, then commit or restore it), or `origin` has no `detail.trunk` branch. When it says `timed out`, fix the network for `origin` and run again. |
 | `abort-failed` | sync | The rebase conflicted and could not be aborted, so the repo is still in it: fix what `detail.stderr` names, then run `git rebase --abort`. |
+| `merge-not-kept` | sync | A merge commit on the trunk holds changes of its own that the rebase would lose or undo, so the trunk was put back at `detail.before`. The user runs `git merge origin/<detail.trunk>` on the trunk by hand and starts again: the trunk then holds everything from origin and is left alone. With `detail.stderr` the trunk could not be put back: clear what it names and run `git reset --keep <detail.before>` first. |
 | `no-survey` | plan | Survey did not complete this run; start again. |
 | `bad-answers` | plan | The answers named something the survey did not offer, or have the wrong shape; rebuild them from the table above and re-run `plan`. |
 | `no-plan` | apply | Plan did not complete this run; start again. |
@@ -221,6 +249,7 @@ add a choice they did not make — and run `plan` again, once. Correcting your o
   With `--no-questions`, phase 4 says what to do instead.
   Every phase means every one this procedure does not skip: a held sync still leaves out phases 5 and 6.
 - Never kill a process by pattern.
+- **Never push or delete a `refs/git-sync/` ref.** It may hold the only copy of a removed worktree's files; the user decides when it goes.
 - **Destructive operations happen only in `apply`, and only for what the user chose.** Deleting a branch, removing a worktree, dropping a stash,
   pushing a branch and moving the trunk's local commits onto a PR branch all go through the plan built from the user's answers — or, with no
   AskUserQuestion or nobody there to answer it (phase 4), from `survey.unattended`, the merged-work cleanup the user approved in advance. A

@@ -296,6 +296,8 @@ export async function run(): Promise<number> {
     assert.deepEqual(await b.remove(A), READ_ONLY, 'said before anything about the account');
     assert.equal(fs.readFileSync(store, 'utf8'), '{broken');
     fs.writeFileSync(store, text);
+    assert.deepEqual(b.calls(), []);
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     fs.chmodSync(path.dirname(store), 0o555);
     assert.deepEqual(await b.remove(B), READ_ONLY);
     fs.chmodSync(path.dirname(store), 0o755);
@@ -548,6 +550,7 @@ export async function run(): Promise<number> {
   }))) p++; else f++;
 
   if (await testAsync('a store that becomes read-only during the sign-out says so, and the second time only marks', () => bed(async b => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     b.claude(`${SIGNS_OUT}\nchmod 555 "$HOME/.claude/dashboard"`);
     assert.deepEqual(await b.remove(B), READ_ONLY);
     assert.equal(b.calls().length, 1);

@@ -1,6 +1,7 @@
 /**
- * Matrix's six check columns (Working tree · Push · Pull · Prune · Open branches · Fetched), whether a row has work for Sync, and the header's repo count.
- * Each of Push / Pull / Prune answers "does Sync have something to do here", so a row reads clean only when Sync would do nothing. Pure: no React, no DOM.
+ * Matrix's six check columns (Working tree · Push · Pull · Prune · Open branches · Fetched) and the header's repo count. A cell states what is true of the
+ * repo, not what Sync would do: files an agent is working on, a gone upstream and a missing remote are coloured with no step for Sync. Whether the Sync key
+ * leads is `gitKeyRoles`' answer, from the same steps as every other layout. Pure: no React, no DOM.
  */
 import { gitTracked } from '../../../shared/gitUpstream';
 import type { FetchClock } from '../../../shared/types';
@@ -15,8 +16,6 @@ export interface MatrixCell { c: MatrixTone; t: string; note?: string }
 export interface MatrixCellInput { a: GitAssessed; repo: OkRepo; nowMs: number; clock?: FetchClock }
 
 export const MATRIX_COLUMNS = ['Working tree', 'Push', 'Pull', 'Prune', 'Open branches', 'Fetched'] as const;
-/** Working tree, Push, Pull and Prune: the columns whose bad or meh cell means Sync has work. */
-const WORK_COLUMNS = 4;
 
 const said = (ps: BranchCount[]): string => ps.map(p => `${p.n} on ${p.branch}`).join(' · ');
 
@@ -66,12 +65,7 @@ export function matrixCells(i: MatrixCellInput): MatrixCell[] {
   return CELLS.map(f => f(i));
 }
 
-/** Whether Sync has something to do for this row: any Working tree / Push / Pull / Prune cell is bad or meh. Open branches and Fetched never count. */
-export function matrixRowHasWork(cells: readonly MatrixCell[]): boolean {
-  return cells.slice(0, WORK_COLUMNS).some(c => c.c === 'bad' || c.c === 'meh');
-}
-
-/** A column header's second line: how many repos have work in it. Repos, never branches, so it says so. */
+/** A column header's second line: how many repos have a bad or meh cell in it. Repos, never branches, so it says so. */
 export function matrixHeaderCount(n: number): string {
   return n === 0 ? '' : gitPlural(n, 'repo');
 }

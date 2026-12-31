@@ -429,7 +429,14 @@ function hide(text: string, spans: Span[], from = 0, to = text.length): string {
 
 /**
  * Free text with secret-shaped values replaced by `[redacted]` and everything else untouched, so a command still reads as itself. Heuristic: a secret with
- * no secret-ish name, under 32 chars and outside a URL (`--k abc`) passes through; the known gaps are in `docs/subsystems/configs.md`.
+ * no secret-ish name, under 32 chars and outside a URL (`--k abc`) passes through. The other known gaps:
+ * - under a secret name: a YAML list item or block scalar, an unquoted value on the line below the name, the words after the first in an unquoted value
+ *   (`password: correct horse`), what follows a URL inside a quoted value, and an unquoted item past the first line of an unquoted key's list;
+ * - in a URL's path: a secret with no digit, or with no run of 20 letters and digits (a `-` or `_` ends a run) and no secret name in its own segment
+ *   (`/key/abc`), and a private topic or page name (`https://ntfy.sh/<topic>`);
+ * - a URL without its scheme, which is plain text here, and the part of a URL's password behind a space, or behind the character that closes the quote or
+ *   bracket right in front of the URL.
+ * Settings-shaped JSON has one more ({@link redactNamed}).
  */
 export function scrubSecretText(s: string): string {
   const text = s.replace(PRIVATE_KEY, REDACTED);
@@ -679,7 +686,7 @@ function redactEntry(k: string, val: unknown): unknown {
 /**
  * The value of a secret-named key. What goes: a string or number, those in a list (or a list in it), and an object's direct ones. An empty string, a boolean
  * and null stay. An object inside a list, and an object or list inside an object, is walked as if the secret name were not there: its own keys decide, so
- * `hooks.SessionStart` keeps its commands, and `{"credentials": {"github": {"value": "v"}}}` keeps `v` (a known gap, `docs/subsystems/configs.md`).
+ * `hooks.SessionStart` keeps its commands, and `{"credentials": {"github": {"value": "v"}}}` and `{"tokens": [{"value": "v"}]}` keep `v`, a known gap.
  */
 function redactNamed(val: unknown): unknown {
   if (Array.isArray(val)) return val.map(v => (isObject(v) ? redactSettings(v) : redactNamed(v)));

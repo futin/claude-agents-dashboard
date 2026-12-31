@@ -152,9 +152,9 @@ export interface SpawnInput {
   name?: string;
   model?: string;
   effort?: string;
-  /** Launch with `--remote-control`: the session registers with the account and is drivable from the phone app (docs/subsystems/spawn.md). */
+  /** Launch with `--remote-control`: registers with the account, so the phone app can drive it (docs/subsystems/spawn-options.md §Remote Control). */
   remoteControl?: boolean;
-  /** Close when done: the child gets `CLAUDE_DASHBOARD_ONESHOT=1` in its env, never a CLI flag (docs/subsystems/spawn.md). */
+  /** Close when done: the child gets `CLAUDE_DASHBOARD_ONESHOT=1` in its env, never a CLI flag (docs/subsystems/spawn-options.md §Close when done). */
   oneShot?: boolean;
   /**
    * Resume `sessionId` instead of starting it fresh: argv carries
@@ -524,7 +524,7 @@ function signalGroup(child: ChildProcess | null, signal: string): boolean {
   const pid = signalablePid(child);
   if (pid === null) return false;
   const kill = groupKiller ?? ((p: number, s: string): void => { process.kill(p, s as NodeJS.Signals); });
-  // Negated here, once, so exactly one line in the codebase turns a pid into a
+  // Negated here, once, so exactly one line in this module turns a pid into a
   // process-group target — and so a test asserting `-pid` is asserting that
   // this line ran, rather than re-deriving the negation itself.
   try { kill(-pid, signal); } catch { /* ESRCH: already gone, which is the goal */ }
@@ -700,7 +700,7 @@ export const RESUME_RAIL_MS = 3_000;
  * entries, so a burst that has already aged out doesn't hold the door shut. Only `'launching'` rows count: a `failed` one lingers for FAIL_TTL_MS
  * (5 min) so the UI can explain itself, holds no process, and must not lock the user out of launching. A resume row counts only for its first
  * {@link RESUME_RAIL_MS}: nothing adopts it, so otherwise it would hold a slot until it exits or the 60 s TTL (#764). Both spawn handlers ask it at
- * the same point — after their last await, so the count and `launch()` stay one synchronous step (docs/subsystems/spawn.md) — and answer the 429
+ * the same point — after their last await, so the count and `launch()` stay one synchronous step — and answer the 429
  * themselves.
  */
 export function launchRailFull(now: number = Date.now()): boolean {

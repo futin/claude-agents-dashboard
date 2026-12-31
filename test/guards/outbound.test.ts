@@ -4,12 +4,15 @@
  * The defect this file exists to prevent: README, `.claude/CLAUDE.md` and three reference docs all said the server makes "exactly one outbound call — the ntfy
  * push" long after `lib/usage.ts` started reading account limits from `api.anthropic.com` with the CLI's OAuth token. Nothing tied the sentence to the code,
  * so the call that carries a credential to a third party was the one a reader auditing the network surface from the docs would not find. The live half below
- * fails the moment a new network module or `fetch(` lands in `server/`; the doc half fails if the singular claim comes back.
+ * fails the moment a new network module or a network global (`fetch`, called or handed on, `WebSocket`, `EventSource`) lands in `server/`; the doc half
+ * fails if the singular claim comes back.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
 
 import { findRepoRoot } from './docs-links.test.js';
 
@@ -35,9 +38,52 @@ function typeOnly(clause: string): boolean {
   return specs.length > 0 && specs.every((s) => /^type\s/.test(s));
 }
 
+/** The globals that open a connection. */
+const NET_GLOBALS = new Set(['fetch', 'WebSocket', 'EventSource']);
+
+/** Whether `node` is the global object itself, under any parens, cast or `!`. */
+function isGlobalObject(node: ts.Expression | undefined): boolean {
+  if (!node) return false;
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node)) return isGlobalObject(node.expression);
+  return ts.isIdentifier(node) && (node.text === 'globalThis' || node.text === 'global');
+}
+
 /**
- * Per file, the network modules it pulls in at runtime (bare specifiers normalised to `node:`) plus `fetch` for a call to the global. Files with none are
- * absent, so a deep-equal against an allowlist names only the files that talk to the network.
+ * The {@link NET_GLOBALS} `src` uses as a value: named bare, as a member of `globalThis` or `global`, or destructured from either. Parsed, because a type, a
+ * property name and another object's property of the same name are no use. Scopes are not resolved: a local variable called `fetch` counts once it is read.
+ */
+function netGlobals(src: string): string[] {
+  const found: string[] = [];
+  if (![...NET_GLOBALS].some(name => src.includes(name))) return found;
+  const note = (name: string): void => { if (NET_GLOBALS.has(name)) found.push(name); };
+  const visit = (node: ts.Node): void => {
+    // `class A extends WebSocket` is a use, though its heritage clause parses as a type.
+    if (ts.isExpressionWithTypeArguments(node) && ts.isHeritageClause(node.parent) && node.parent.token === ts.SyntaxKind.ExtendsKeyword
+      && ts.isClassLike(node.parent.parent)) { visit(node.expression); return; }
+    if (ts.isTypeNode(node)) return;
+    if (ts.isPropertyAccessExpression(node) && isGlobalObject(node.expression)) note(node.name.text);
+    if (ts.isElementAccessExpression(node) && isGlobalObject(node.expression) && ts.isStringLiteralLike(node.argumentExpression)) note(node.argumentExpression.text);
+    if (ts.isObjectBindingPattern(node) && !ts.isBindingElement(node.parent) && isGlobalObject(node.parent.initializer)) {
+      for (const el of node.elements) {
+        const key = el.propertyName ?? el.name;
+        if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) note(key.text);
+      }
+    }
+    if (ts.isIdentifier(node)) {
+      const { name, propertyName } = node.parent as { name?: ts.Node; propertyName?: ts.Node };
+      const isName = (name === node && !ts.isShorthandPropertyAssignment(node.parent)) || propertyName === node;
+      if (!isName) note(node.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile('scanned.ts', src, ts.ScriptTarget.Latest, true));
+  return found;
+}
+
+/**
+ * Per file, the network modules it pulls in at runtime (bare specifiers normalised to `node:`) plus each network global it uses ({@link netGlobals}). The
+ * pattern for a `fetch(` call stays beside the parsed pass and also sees a member call, `x.fetch(`. Files with none are absent, so a deep-equal against an
+ * allowlist names only the files that talk to the network.
  */
 export function scanOutbound(files: Record<string, string>): Record<string, string[]> {
   const out: Record<string, string[]> = {};
@@ -54,6 +100,7 @@ export function scanOutbound(files: Record<string, string>): Record<string, stri
     for (const m of src.matchAll(/\bimport\s*['"]([^'"]+)['"]/g)) note(m[1]);
     for (const m of src.matchAll(/\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) note(m[1]);
     if (/(?<![\w$])fetch\s*\(/.test(src)) found.add('fetch');
+    for (const name of netGlobals(text)) found.add(name);
     if (found.size > 0) out[rel] = [...found].sort();
   }
   return out;
@@ -80,7 +127,7 @@ export function scanLaunchers(files: Record<string, string>): string[] {
 export function scanReplyReaders(files: Record<string, string>): string[] {
   const makesRequests = scanOutbound(files);
   return Object.keys(files)
-    .filter(rel => makesRequests[rel]?.some(mod => mod !== 'fetch') && /\.\s*(?:on|once|addListener)\s*\(\s*(['"`])end\1/.test(stripComments(files[rel])))
+    .filter(rel => makesRequests[rel]?.some(mod => mod.startsWith('node:')) && /\.\s*(?:on|once|addListener)\s*\(\s*(['"`])end\1/.test(stripComments(files[rel])))
     .sort();
 }
 
@@ -226,6 +273,15 @@ export function run(): number {
     ['fetch with a URL string survives comment stripping', `await fetch('https://example.com');`, { 'a.ts': ['fetch'] }],
     ['dynamic import and require count', `await import('node:tls');\nconst d = require('dgram');`, { 'a.ts': ['node:dgram', 'node:tls'] }],
     ['http and https together are both reported, sorted', `import https from 'node:https';\nimport http from 'node:http';`, { 'a.ts': ['node:http', 'node:https'] }],
+    ['fetch as a default counts', `const get = opts.fetchImpl ?? fetch;`, { 'a.ts': ['fetch'] }],
+    ['fetch handed on by shorthand counts', `run({ fetch });`, { 'a.ts': ['fetch'] }],
+    ['fetch as a member of globalThis counts', `const get = globalThis.fetch;`, { 'a.ts': ['fetch'] }],
+    ['fetch as an element of globalThis counts', `const get = globalThis['fetch'];`, { 'a.ts': ['fetch'] }],
+    ['fetch destructured from globalThis counts', `const { fetch: get } = globalThis;`, { 'a.ts': ['fetch'] }],
+    ['a new WebSocket counts', `new WebSocket(url);`, { 'a.ts': ['WebSocket'] }],
+    ['a class extending EventSource counts', `class Feed extends EventSource {}`, { 'a.ts': ['EventSource'] }],
+    ['a property, a string, a type and a comment named fetch do not count', `const o = { fetch: clock() };\nuse(body.fetch);\nexecFile('git', ['fetch']);\n`
+      + `let impl: typeof fetch;\ninterface Seams { fetch: () => void }\nconst { fetch: at } = body;\n// run(fetch)`, {}],
     ['a file with no network module is absent, not empty', `import fs from 'node:fs';`, {}],
   ];
   for (const [name, src, want] of cases) {

@@ -22,10 +22,11 @@ the typed JSON in `shared/types.ts`, plus five zero-dep modules both sides run: 
   JS, never imported by server or client at runtime; `plugin/lib/` holds the Routines wrapper and the generated `.mjs` copies of the shared modules and of
   kaizen's eight server modules, `account-folders` and `read-fault`.
   `test/guards/plugin-manifest.test.ts` pins what may live in it.
+- `scripts/` — the hook scripts `pnpm hooks:install` links, and the sources of the other `pnpm` scripts in `package.json`.
 
 **`docs/overview.md` maps the domains and the docs; each module's header comment describes its file.** The overview is not auto-loaded —
-read it (plus the relevant `docs/subsystems/*.md`) *before* changing an area. `docs/overview.md`
-§Map lists every subsystem and workflow doc, one line each.
+read it *before* changing an area, plus the area's doc in `docs/subsystems/` where it has one. Every subsystem and workflow doc has its line in
+`docs/overview.md` §Map.
 
 ## Commands
 
@@ -182,6 +183,7 @@ filling them with nothing.
 - Reference docs → `docs/subsystems/` + `docs/overview.md`. Records of a moment → `docs/superpowers/`: design specs (code comments cite them) and
   decision logs stay; a plan stays only while its PR is open, and review reports are gitignored ([README](../docs/superpowers/README.md)). Raw study
   notes → `docs/learning-notes/`.
+- A reference doc holds only contracts, decisions and operational facts; anything with no doc is read from the code.
 - A figure measured off this machine's own data (a count of transcripts, records or dirs, or a ratio over them) carries its
   measurement date inline beside the number, in docs and code comments alike — swap it for a command only when one in the repo prints it.
 
@@ -193,5 +195,5 @@ filling them with nothing.
     - shared/gitUpstream.ts
     - package.json
   kind: index
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
 -->

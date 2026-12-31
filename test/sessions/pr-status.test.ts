@@ -46,8 +46,20 @@ function view(over: Record<string, unknown> = {}): Record<string, unknown> {
 
 const ok = (body: unknown): RunResult => ({ code: 0, stdout: JSON.stringify(body), stderr: '', timedOut: false });
 
-const run_ = (status: string, conclusion = '') => ({ __typename: 'CheckRun', status, conclusion, name: 'x' });
-const ctx = (state: string) => ({ __typename: 'StatusContext', state, context: 'x' });
+const run_ = (status: string, conclusion = '', over: Record<string, unknown> = {}) => ({ __typename: 'CheckRun', status, conclusion, name: 'x', ...over });
+const ctx = (state: string, context = 'x') => ({ __typename: 'StatusContext', state, context });
+
+/** The nine entries `gh pr view 1035 --repo futin/claude-agents-dashboard` gave on 2026-12-30: three runs of each check, two of them superseded. */
+const PR_1035 = ([
+  ['ci / checks', 'CANCELLED', '18:34:38'], ['ci / checks', 'CANCELLED', '18:34:46'], ['ci / checks', 'SUCCESS', '18:35:29'],
+  ['ci / pr-title', 'CANCELLED', '18:34:38'], ['ci / pr-title', 'SUCCESS', '18:34:46'], ['ci / pr-title', 'SUCCESS', '18:35:18'],
+  ['ci / skills', 'CANCELLED', '18:34:39'], ['ci / skills', 'SUCCESS', '18:34:45'], ['ci / skills', 'SUCCESS', '18:35:18'],
+] as const).map(([name, conclusion, at]) => run_('COMPLETED', conclusion, { name, workflowName: 'ci', startedAt: `2026-12-29T${at}Z` }));
+
+/** What the card counts for a rollup. */
+const checksOf = (rollup: unknown[]) => foldPrView(view({ statusCheckRollup: rollup }))?.checks;
+const EARLY = { startedAt: '2026-12-29T10:00:00Z' };
+const LATE = { startedAt: '2026-12-29T11:00:00Z' };
 
 export async function run(): Promise<number> {
   console.log('\n=== pr-status ===\n');
@@ -67,18 +79,53 @@ export async function run(): Promise<number> {
 
   tally(await test('S2. a rollup of eleven counts 3 passed, 2 failed, 4 running of 9', () => {
     const rollup = [
-      run_('COMPLETED', 'SUCCESS'), run_('COMPLETED', 'SUCCESS'), run_('IN_PROGRESS'), run_('QUEUED'), run_('QUEUED'),
-      run_('COMPLETED', 'SKIPPED'), run_('COMPLETED', 'FAILURE'), ctx('SUCCESS'), ctx('PENDING'), ctx('ERROR'), { __typename: 'Other', state: 'SUCCESS' },
+      run_('COMPLETED', 'SUCCESS', { name: 'a' }), run_('COMPLETED', 'SUCCESS', { name: 'b' }), run_('IN_PROGRESS', '', { name: 'c' }),
+      run_('QUEUED', '', { name: 'd' }), run_('QUEUED', '', { name: 'e' }), run_('COMPLETED', 'SKIPPED', { name: 'f' }),
+      run_('COMPLETED', 'FAILURE', { name: 'g' }), ctx('SUCCESS', 'h'), ctx('PENDING', 'i'), ctx('ERROR', 'j'), { __typename: 'Other', state: 'SUCCESS' },
     ];
     assert.deepStrictEqual(foldPrView(view({ statusCheckRollup: rollup }))?.checks, { passed: 3, failed: 2, running: 4, total: 9 });
   }));
 
   tally(await test('S3. no countable checks is null: all skipped, empty, missing', () => {
-    assert.strictEqual(foldPrView(view({ statusCheckRollup: [run_('COMPLETED', 'SKIPPED'), run_('COMPLETED', 'NEUTRAL')] }))?.checks, null);
+    assert.strictEqual(foldPrView(view({ statusCheckRollup: [run_('COMPLETED', 'SKIPPED'), run_('COMPLETED', 'NEUTRAL', { name: 'y' })] }))?.checks, null);
     assert.strictEqual(foldPrView(view({ statusCheckRollup: [] }))?.checks, null);
     const missing = view();
     delete missing.statusCheckRollup;
     assert.strictEqual(foldPrView(missing)?.checks, null);
+  }));
+
+  tally(await test('S3a. superseded runs do not count: the nine entries of #1035 are 3 passed of 3, in either order', () => {
+    const want = { passed: 3, failed: 0, running: 0, total: 3 };
+    assert.deepStrictEqual(checksOf(PR_1035), want);
+    assert.deepStrictEqual(checksOf([...PR_1035].reverse()), want);
+  }));
+
+  tally(await test('S3b. the newest run of a check decides, a failure or a cancelled one included; on a tie the later in the list', () => {
+    const failed = { passed: 0, failed: 1, running: 0, total: 1 };
+    const passed = { passed: 1, failed: 0, running: 0, total: 1 };
+    assert.deepStrictEqual(checksOf([run_('COMPLETED', 'FAILURE', EARLY), run_('COMPLETED', 'SUCCESS', LATE)]), passed);
+    assert.deepStrictEqual(checksOf([run_('COMPLETED', 'FAILURE', LATE), run_('COMPLETED', 'SUCCESS', EARLY)]), failed);
+    assert.deepStrictEqual(checksOf([run_('COMPLETED', 'SUCCESS', EARLY), run_('COMPLETED', 'CANCELLED', LATE)]), failed);
+    assert.deepStrictEqual(checksOf([run_('COMPLETED', 'FAILURE', LATE), run_('COMPLETED', 'SUCCESS', LATE)]), passed);
+    assert.deepStrictEqual(checksOf([{ ...ctx('ERROR'), ...EARLY }, { ...ctx('SUCCESS'), ...LATE }]), passed);
+  }));
+
+  tally(await test('S3c. a queued re-run is the newest: with the zero start time, and with none', () => {
+    const running = { passed: 0, failed: 0, running: 1, total: 1 };
+    const done = run_('COMPLETED', 'SUCCESS', EARLY);
+    for (const queued of [run_('QUEUED', '', { startedAt: '0001-01-01T00:00:00Z' }), run_('QUEUED')]) {
+      assert.deepStrictEqual(checksOf([done, queued]), running);
+      assert.deepStrictEqual(checksOf([queued, done]), running);
+    }
+  }));
+
+  tally(await test('S3d. checks are told apart by workflow and by kind; one without a usable name counts on its own', () => {
+    const two = { passed: 2, failed: 0, running: 0, total: 2 };
+    const green = (over: Record<string, unknown>) => run_('COMPLETED', 'SUCCESS', over);
+    assert.deepStrictEqual(checksOf([green({ workflowName: 'ci' }), green({ workflowName: 'release' })]), two);
+    assert.deepStrictEqual(checksOf([green({}), ctx('SUCCESS')]), two);
+    assert.deepStrictEqual(checksOf([green({ name: undefined }), green({ name: undefined })]), two);
+    assert.deepStrictEqual(checksOf([green({ name: '' }), green({ name: '' })]), two);
   }));
 
   tally(await test('S4. state precedence: merged, closed, then draft, then open', () => {

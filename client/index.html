@@ -27,7 +27,8 @@
 // pins the two together) is stamped first, so a browser with no stored theme, a
 // corrupt blob or no storage paints it too; a stored theme then overrides.
 // Kept inline and tiny on purpose: it must run before the stylesheet paints, so
-// it cannot be a module. Mirrors hooks/useSettings.tsx.
+// it cannot be a module. Mirrors hooks/useSettings.tsx. The width is stamped
+// here too, or a full-width board would snap out from the fixed measure on load.
 var r = document.documentElement;
 r.dataset.theme = 'daylight';
 try {

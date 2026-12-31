@@ -1,8 +1,9 @@
 # Push notifications — setup
 
 Wires [push notifications](../subsystems/push-notify.md) to your phone through
-[ntfy](https://ntfy.sh). Six steps, ~5 minutes. Needs a phone and, for the *task finished*
-event only, `curl` and `jq` on the machine running Claude Code.
+[ntfy](https://ntfy.sh). Six steps, ~5 minutes. Needs a phone and, for every event a hook
+sends (question, plan, permission, task finished, turn failed), `curl` and `jq` on the machine running Claude Code: without `jq` each of those hooks exits
+silently. The routine, backlog tick and usage pushes come from the server and need neither.
 
 This is the only channel that reaches you with the dashboard closed. Why it is ntfy rather
 than a browser notification, and what the policy switches do, is in
@@ -73,9 +74,10 @@ answers on it holds a finished turn open for a reply from the dashboard, exactly
 ask/plan hooks hold a question or plan. The CLI kills a hook at its configured
 `timeout`, so a missing or too-low value kills the hold mid-wait — the session just stops
 early (there is no dialog to fall back to, unlike a killed ask/plan hook), and a reply typed
-after that lands on a 404. At the desk, or with the feature off, the hook still just POSTs and
-exits in under a second — this cost is paid only by the *away* path. A session an
-orchestrator run spawned (`BM_ORCH_RUN` set in its environment) never holds either: it sends
+after that lands on a 404. In a session with a terminal or an app, at the desk, the hook still just POSTs and
+exits in under a second, and with the feature off it does so in every session. A session the dashboard started has no terminal to reply in, so its finished
+turn is held for the whole answer window [at the desk too](../subsystems/remote-message.md#the-released-status-and-the-idle-sweep). Some sessions never hold,
+at the desk or away. A session an orchestrator run spawned (`BM_ORCH_RUN` set in its environment) is one: it sends
 the *task finished* push and exits, because nobody is going to answer a session that was
 dispatched to work one item unattended. A one-shot launch (`CLAUDE_DASHBOARD_ONESHOT`: every Git Sync run, and the spawn form's
 *Close when done*) takes the same exit; a desktop launch's first turn is one too, but it holds while you are away (`CLAUDE_DASHBOARD_HANDOVER`).
@@ -116,7 +118,8 @@ hook installed produces silence, not an error.
 ⚠️ **The question and plan events carry their own away-check**, independent of the
 *Only when I'm away* switch. Both hooks run an idle check before the POST that would reach
 the notifier, so at the keyboard they hand the question to the terminal dialog and the
-dashboard never learns there was anything to push about. Turning that switch off makes
+dashboard never learns there was anything to push about. (A question from a session this
+server started is the exception: it has no terminal dialog, so it is pushed at the desk too.) Turning that switch off makes
 *permission* and *task finished* unconditional, but not those two. The Settings page says
 so in a callout; the full layering is in
 [push-notify](../subsystems/push-notify.md#the-predicate-is-not-the-only-afk-gate).
@@ -170,7 +173,7 @@ Read the Test push result first; it distinguishes most of these.
   the tailnet hostname, which is reachable from anywhere on the tailnet.
 - **Nothing for questions or plans, but *task finished* works** — either the matching hook
   is not installed (see the table above), or you were at the keyboard and that hook's own
-  idle check sent the question to the terminal instead.
+  idle check left the dialog to the session's terminal or app instead. The second reason never applies to a question from a session the dashboard started.
 - **Pushes for sessions you did not expect** — the policy is global, not per project. The
   three AND-layers (remote-answer on, away, auto-mode only) are the way to narrow it.
 - **The desk topic never rings, the phone always does** — read the Test push result: it names
@@ -205,5 +208,5 @@ dashboard's address. Assume a leaked topic reveals both.
     - .env.example
     - docker-compose.yml
   kind: workflow
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
 -->

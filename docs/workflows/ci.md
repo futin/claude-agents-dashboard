@@ -134,7 +134,7 @@ types (below), and the notes hold one `### <Scope>` section per title scope, old
 **The tag is the record.** The version exists only as an annotated `vX.Y.Z` tag whose message carries the grouped notes and `Release-*` trailers; a
 `Release-Items` trailer lists each PR with its type, scope and breaking flag, so the dashboard can show the release item by item.
 `package.json` `version` is not read and is not bumped; the same tags feed the GitHub Release.
-The dashboard reads these tags back at `GET /api/releases` for its version chip and What's new drawer ([releases](../subsystems/releases.md)).
+The dashboard reads these tags back at `GET /api/releases` for its version chip and What's new drawer (`server/lib/releases.ts`).
 
 **What cuts one.** Each PR's title decides its type; the run takes the largest, and the version is bumped from the newest `vX.Y.Z` tag reachable from the run's target:
 
@@ -170,5 +170,5 @@ A dispatch `sha` must be a commit on `main`; any other commit fails with `target
     - .github/workflows/release.yml
     - .github/pull_request_template.md
   kind: workflow
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
 -->

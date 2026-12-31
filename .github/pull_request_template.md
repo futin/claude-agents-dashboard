@@ -13,7 +13,7 @@ House rules for the body:
      Then one line on where it sits in the system if that isn't obvious. -->
 
 <!-- Optional, when the work has committed design artefacts: -->
-Spec: `docs/superpowers/specs/YYYY-MM-DD-<name>-design.md` · Plan: `docs/superpowers/plans/YYYY-MM-DD-<name>.md` · Subsystem doc: `docs/subsystems/<name>.md`
+Spec: `docs/superpowers/specs/YYYY-MM-DD-<name>-design.md` · Plan: `docs/superpowers/plans/YYYY-MM-DD-<name>.md`
 
 ## What's new
 

@@ -22,10 +22,8 @@ import type { StatTile } from './usageProfile';
  * them — the `thin` hint and {@link ledgerReading}'s `of 7 baseline days` among them.
  *
  * Deliberately **not** imported from `server/lib/usage-rate.ts`'s
- * `BASELINE_FLOORS`, which is where the number is actually decided: the only
- * thing crossing the FE/BE boundary in this repo is the typed JSON in
- * `shared/types.ts`, and a client module importing server code would be a
- * runtime coupling for one integer. If the server ever moves off 7, this
+ * `BASELINE_FLOORS`, which is where the number is actually decided: that
+ * module lives in `server/`, which the client may not import. If the server ever moves off 7, this
  * constant is the one place the card has to follow, and
  * `test/guards/client-server-caps.test.ts` goes red until it does.
  */
@@ -34,8 +32,8 @@ export const CURRENT_DAY_FLOOR = 2;
 
 /**
  * The three other constants the day strip mirrors from the server, under the
- * same rule as the two above — one integer each is not worth a runtime import
- * across the boundary, and each names the server constant it has to follow.
+ * same rule as the two above — the originals live in `server/`, which the client
+ * may not import, and each names the server constant it has to follow.
  *
  * `DRIFT_BAND_PCT` is `DRIFT_PCT`: the cells step at the band the verdict is
  * called on, so a cell outside it means "this day alone would have been called
@@ -100,7 +98,7 @@ export function formatTok(n: number | null): string {
  * which window it meant would read as a tenfold drift in the 5-hour rate. It
  * makes **no comparison to the 5-hour rate**: the two are different quantities,
  * and a ratio between them would read as a conversion factor the data does not
- * support — the two clean measurements of it disagree by 57%.
+ * support — the two clean measurements of it disagree by 57%. That is also why it is no column: the table's columns read as one comparable set.
  */
 export function weeklyAsideText(
   pooledWeightedPerPct: number | null, fittedWeightedPerPct: number | null
@@ -205,6 +203,9 @@ export function formatShareOf(points: number, movedPct: number): string {
  * The coverage bar's headline: how much of the measured movement fell in
  * windows one model owned — not how much reached a rate. Null when nothing moved — a share of nothing is not 0%, and
  * the whole block is omitted rather than drawn empty.
+ *
+ * It stands in the strip at the top and the refusals come last: leading with the refusals made points that only predate recording read as a fault. Whether it
+ * should also count the shared points, which the separated rate reads, is an open call for the maintainer.
  */
 export function measuredShare(coverage: UsageCoverage): string | null {
   if (coverage.movedPct <= 0) return null;
@@ -534,7 +535,8 @@ export function verdictClass(verdict: ModelRateVerdict): string {
  * owned outright, and how many windows are behind the whole thing.
  *
  * Counts of *models* on the left, points and windows on the right — the strip
- * reads left to right as "what the fit concluded, then what it read".
+ * reads left to right as "what the fit concluded, then what it read". A mix or surface shift counts as priced, not drifting: the habit moved, the
+ * price did not.
  */
 export function ratesStats(models: ModelRateRow[], coverage: UsageCoverage, windows: number): StatTile[] {
   const n = (v: ModelRateVerdict) => models.filter(m => m.verdict === v).length;
@@ -677,8 +679,9 @@ export function weekendBoostLine(boost: UsageBoost): string | null {
 /**
  * How much of the weekly counter's movement fell in windows one model owned and what refused the rest, in the words the 5-hour refusals use. It never says
  * the points reached a rate: `pricedPct` counts ownership, and a rate also needs the weekly floors, so on a new account that claim would contradict
- * {@link weeklyPendingNote} right above it. One line, because it discloses a second window beside the ledger rather than opening a second breakdown. Null
- * when the weekly counter has not moved.
+ * {@link weeklyPendingNote} right above it. One line, because it discloses a second window beside the ledger rather than opening a second breakdown. It
+ * stands under the ledger, not in the sheet of refusals, because that sheet is not drawn when the 5-hour set has none. Null when the weekly counter has not
+ * moved.
  */
 export function weeklyCoverageLine(coverage: UsageCoverage): string | null {
   const { movedPct, pricedPct, mixedPct } = coverage;

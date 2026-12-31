@@ -250,7 +250,7 @@ Mock: `docs/guides/mockups/redesign-mock.html` `#set-local` / `#set-shared`.
 
 The Sessions page is two columns on the broad wrap: the list, and a 320px aside carrying
 the Board facts as a §8.2 card. (The Account gauges were a second card above it until they
-became the shell's header chip — see `docs/subsystems/account-header.md`: they are true of
+became the shell's header chip: they are true of
 the account wherever you are standing, not of this board.) The list has **five shapes** —
 board, list, split, tiles, triage — picked by a labelled segmented switcher; the same
 filtered, sorted array feeds all five, so switching changes nothing but the drawing.
@@ -300,10 +300,10 @@ Three shapes this section adds, which a later one should copy rather than re-der
   `aria-pressed` and a raised `--strip-hi` fill; a label chip stays flat and
   `cursor: default`. The chip's own border is `--hairline2`, never `--strip-hi`: on the
   ground those two are two points apart (the §8.2 scope-pill lesson, met a third time).
-- **Every table scrolls inside its own sheet.** Under `md` (768px) `.dt` becomes an
-  `overflow-x` box rather than letting the page body scroll sideways. That is what makes a wide ledger
-  admissible on a board that is mostly read from a phone — the objection that rejected a
-  one-table layout in 2026-09 is answered by the box, not overruled.
+- **No table scrolls the page body sideways.** Under `md` (768px) a plain `.dt` becomes an
+  `overflow-x` box, and a ledger (`.dt.stack`) unrolls into one block per row, each cell with its
+  label from `data-l`. That is what makes a wide ledger admissible on a board that is mostly read
+  from a phone: the one-table layout was rejected in 2026-09 because the verdict column scrolled off first.
 
 Two colour rules are meaning, not palette. On the forecast page the **ramp is the weight's
 scale**, so a reading aid never borrows a data colour — the ⓘ is `--ink2` on `--hairline2`
@@ -390,7 +390,6 @@ three levels, and saying so out loud beats nesting two of them inside one scroll
   shadow into a crescent.
 
 Mock: `docs/guides/mockups/redesign-mock.html` `#mgmt`.
-Reference: `docs/subsystems/configs.md`.
 
 ### 8.6 The chat modal — the sidecar, and how a wait panel arrives
 

@@ -5,8 +5,8 @@
  *
  * `MODELS` / `EFFORTS` / `PERMISSION_MODES` mirror `server/lib/spawn.ts`'s
  * own exports of the same names, verbatim. Duplicated rather than imported:
- * that module is server-only — the FE/BE boundary is `shared/types.ts`
- * alone, and `SpawnRequest.model` / `.effort` are deliberately typed as plain
+ * that module lives in `server/`, which the client may not import, and
+ * `SpawnRequest.model` / `.effort` are deliberately typed as plain
  * `string`, not a literal union, precisely so the server can accept or drop a
  * value independently of what any given client build knows about. Because
  * this is a plain duplication rather than a derived/generated copy, drift is

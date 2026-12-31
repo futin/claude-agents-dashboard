@@ -5,6 +5,8 @@
  *
  * The bug this pins: a hand-copied `arg()` returned whatever token followed the flag, so `--root --days 7` set the root to `"--days"`, and a trailing `--root`
  * silently fell back to the real `~/.claude/projects`.
+ *
+ * `argProblem`, the check for an unknown or repeated argument, is pure and runs in this process; each audit's use of it runs end to end.
  */
 
 import assert from 'node:assert';
@@ -12,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { argProblem } from '../../scripts/lib/cli-args.js';
 import { runTsx } from '../tsx-child.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -80,6 +83,42 @@ export function run(): number {
       assert.strictEqual((r.stdout ?? '').trim(), '');
       assert.strictEqual((r.stderr ?? '').trim(), '--root needs a value, got nothing');
     })) p++; else f++;
+
+    const flags = { values: ['--root', '--days'], repeatable: ['--root'], switches: ['--json'], words: 1 };
+    const cases: Array<[string, string[], string | null]> = [
+      ['no arguments', [], null],
+      ['each argument once', ['ledger', '--root', '/a', '--days', '7', '--json'], null],
+      ['a lone --', ['--', 'ledger', '--days', '7'], null],
+      ['a repeated --root, which may repeat', ['--root', '/a', '--root', '/b'], null],
+      ['a value is not read as a word', ['--root', 'one', 'ledger', '--days', 'two'], null],
+      ['an unknown flag', ['ledger', '--day', '7'], 'unknown argument --day'],
+      ['a flag spelled with =', ['--days=7'], 'unknown argument --days=7'],
+      ['a second word', ['ledger', 'gap'], 'unknown argument gap'],
+      ['a repeated value flag', ['--days', '7', '--days', '30'], '--days given more than once'],
+      ['a repeated switch', ['--json', '--json'], '--json given more than once'],
+      ['a value flag with no value is the reader\'s to refuse', ['--root', '--days', '7'], null],
+      ['a trailing value flag too', ['--days'], null],
+      ['a value flag with no value does not hide the unknown flag after it', ['--root', '--day', '7'], 'unknown argument --day'],
+    ];
+    for (const [name, args, want] of cases) {
+      if (test(`argProblem: ${name} → ${want ?? 'accepted'}`, () => assert.strictEqual(argProblem(args, flags), want))) p++; else f++;
+    }
+    if (test('argProblem: a stray word where no word is allowed is refused', () =>
+      assert.strictEqual(argProblem(['stray'], { values: ['--days'] }), 'unknown argument stray'))) p++; else f++;
+
+    const audits: Array<[string, string[], string]> = [
+      ['rates-audit.ts', ['ledger', '--day', '7'], 'unknown argument --day'],
+      ['probe-usage-split.ts', ['--week'], 'unknown argument --week'],
+      ['check-token-weights.ts', ['--day', '7'], 'unknown argument --day'],
+    ];
+    for (const [script, args, message] of audits) {
+      if (test(`end to end: ${script} ${args.join(' ')} exits 2, naming the argument and printing no report`, () => {
+        const r = runTsx([path.join(REPO, 'scripts', script), ...args], { cwd: REPO, encoding: 'utf8' });
+        assert.strictEqual(r.status, 2, (r.stdout ?? '') + (r.stderr ?? ''));
+        assert.strictEqual(r.stdout ?? '', '');
+        assert.strictEqual((r.stderr ?? '').trim(), message);
+      })) p++; else f++;
+    }
   } finally {
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   }

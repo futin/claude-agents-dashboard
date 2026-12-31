@@ -383,6 +383,31 @@ test('T3.15 every GitHub token shape is refused: gho_, ghp_, ghr_, ghs_, ghu_ an
   for (const token of Object.values(tokens)) assert.ok(!result.stdout.includes(token))
 })
 
+// Every label a private-key header is written with, and none. Headers are built at runtime for the reason T3.3 gives (R10).
+test('T3.15b every private-key header is refused: no label, EC, OPENSSH, ENCRYPTED, DSA and RSA; a public key is not', (t) => {
+  const w = world(t)
+  const header = (label, kind) => '-----BEGIN ' + label + kind + ' KEY-----'
+  const files = {
+    'dsa.txt': header('DSA ', 'PRIVATE'),
+    'ec.txt': header('EC ', 'PRIVATE'),
+    'encrypted.txt': header('ENCRYPTED ', 'PRIVATE'),
+    'openssh.txt': header('OPENSSH ', 'PRIVATE'),
+    'rsa.txt': header('RSA ', 'PRIVATE'),
+    'service-account.json': header('', 'PRIVATE'),
+  }
+  for (const [file, line] of Object.entries(files)) {
+    fs.writeFileSync(path.join(w.a, file), file.endsWith('.json') ? `${JSON.stringify({ private_key: `${line}\nMII=\n` })}\n` : `${line}\nMII=\n`)
+  }
+  fs.writeFileSync(path.join(w.a, 'public.txt'), `${header('', 'PUBLIC')}\nMII=\n`)
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.ok, false)
+  assert.deepEqual(
+    result.json.detail.hits,
+    Object.keys(files).map((p) => ({ path: p, reason: 'secret-content:private-key' })),
+  )
+  for (const line of Object.values(files)) assert.ok(!result.stdout.includes(line))
+})
+
 // #766: `-z` output read through `gitOk`'s trim lost the FIRST record's leading whitespace, so a first staged path ` creds.env` was scanned as
 // `creds.env` — no diff lines, a 0-byte blob, and the secret went through. A leading space sorts ahead of every letter, so each path here is first.
 test('T3.16 a first staged path with a leading space is still scanned for content under its real name', (t) => {
@@ -1088,4 +1113,43 @@ test('T3.63 when git refuses the narrowed add, the full one runs: a sparse check
   w.git(w.a, 'read-tree', '-mu', 'HEAD')
   sparseFile(path.join(w.a, 'node_modules', 'f.js'), 1)
   assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail, { hits: [{ path: 'node_modules/', reason: 'junk-path', files: 1 }] })
+})
+
+// Overwrites `file`, whose content git has just written into the index, with `content` of the same size, and gives the file and the index one mtime: what an
+// edit in the second of the last index write leaves. git itself sees the edit, because the file is as new as the index. The ctime cannot be set, so git is
+// told not to look at it.
+function editInTheSecondOfTheIndex(w, file, content) {
+  const second = 1_700_000_000
+  const [onDisk, index] = [path.join(w.a, file), path.join(w.a, '.git', 'index')]
+  w.git(w.a, 'config', 'core.trustctime', 'false')
+  fs.utimesSync(onDisk, second, second)
+  w.git(w.a, 'update-index', '--refresh')
+  assert.equal(fs.statSync(onDisk).size, Buffer.byteLength(content), 'the edit keeps the size')
+  fs.writeFileSync(onDisk, content)
+  fs.utimesSync(onDisk, second, second)
+  fs.utimesSync(index, second, second)
+  assert.equal(w.git(w.a, 'diff-files', '--name-only'), file, 'git sees the edit through the index itself')
+}
+
+test('T3.64 a staged file edited at the same size in the second of the index write is staged as it is on disk (R44)', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, 'f.txt'), 'aaaa\n')
+  w.git(w.a, 'add', 'f.txt')
+  editInTheSecondOfTheIndex(w, 'f.txt', 'bbbb\n')
+
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.deepEqual(result.json.staged, ['f.txt'])
+  assert.equal(w.git(w.a, 'show', ':f.txt'), 'bbbb')
+  assert.equal(w.git(w.a, 'status', '--porcelain'), 'A  f.txt')
+})
+
+test('T3.65 a committed file edited like that is staged, not reported as a clean tree (R44)', (t) => {
+  const w = world(t)
+  w.commit(w.a, { file: 'f.txt', content: 'aaaa\n', msg: 'add f' })
+  editInTheSecondOfTheIndex(w, 'f.txt', 'bbbb\n')
+
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.deepEqual([result.json.staged, result.json.clean], [['f.txt'], false])
+  assert.equal(w.git(w.a, 'show', ':f.txt'), 'bbbb')
+  assert.equal(w.git(w.a, 'status', '--porcelain'), 'M  f.txt')
 })

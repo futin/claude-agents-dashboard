@@ -1,12 +1,12 @@
 /**
- * `client/src/lib/gitMatrixCells.ts`: the Git Matrix's six check columns (Working tree · Push · Pull · Prune · Open branches · Fetched), whether a row has
- * work for Sync, and the header's repo count. Pure, so no React and no DOM.
+ * `client/src/lib/gitMatrixCells.ts`: the Git Matrix's six check columns (Working tree · Push · Pull · Prune · Open branches · Fetched) and the header's repo
+ * count, beside which of those rows lights the Sync key (`gitKeyRoles`, compact). Pure, so no React and no DOM.
  */
 import assert from 'node:assert';
 
-import type { FetchClock, GitBranch, RepoGitStats } from '../../shared/types.js';
-import { assessGitRepo, STALE_IDLE_MS } from '../../client/src/lib/gitLevels.js';
-import { MATRIX_COLUMNS, matrixCells, matrixHeaderCount, matrixRowHasWork, type MatrixCell } from '../../client/src/lib/gitMatrixCells.js';
+import type { FetchClock, GitBranch, RepoGitStats, Session } from '../../shared/types.js';
+import { assessGitRepo, gitKeyRoles, STALE_IDLE_MS } from '../../client/src/lib/gitLevels.js';
+import { MATRIX_COLUMNS, matrixCells, matrixHeaderCount, type MatrixCell } from '../../client/src/lib/gitMatrixCells.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -120,16 +120,31 @@ export function run(): number {
     assert.deepStrictEqual(cells(okRepo(), clock)[col('Fetched')], { c: 'live', t: 'fetching…' });
   }));
 
-  // Row work: what turns the Sync key amber
-  check(test('row work: clean and level → no work', () => assert.strictEqual(matrixRowHasWork(cells(okRepo())), false)));
-  check(test('row work: only merged branches → work', () => assert.strictEqual(matrixRowHasWork(cells(okRepo({ mergedCount: 1 }))), true)));
-  check(test('row work: main ahead → work', () => {
-    assert.strictEqual(matrixRowHasWork(cells(okRepo({ trunkVsOrigin: { ahead: 1, behind: 0 } }))), true);
-  }));
-  check(test('row work: uncommitted → work', () => assert.strictEqual(matrixRowHasWork(cells(okRepo({ uncommitted: 2 }))), true)));
-  check(test('row work: open (unmerged) branches alone, even stale → no work', () => {
-    const stale = br('old', { lastCommitMs: NOW - STALE_IDLE_MS - 1 });
-    assert.strictEqual(matrixRowHasWork(cells(okRepo({ branches: [stale, br('b')], unmergedTotal: 2 }))), false);
+  // The Sync key: amber when Sync has a step to ask for, which a coloured cell alone does not say
+  const syncLeads = (repo: Ok, sessions: Session[] = []): boolean => gitKeyRoles(assessGitRepo(repo, sessions, NOW), { bare: false, compact: true }).syncPrimary;
+  const agentOnFeat = { id: 's1', projectPath: '/r', gitBranch: 'feat/x', status: 'working' } as Session;
+  const dirtyFeat = okRepo({ ...onFeat({ ahead: 0, behind: 0 }), uncommitted: 2 });
+  const upstreamGone = okRepo(onFeat(null));
+  const noRemote = okRepo({ hasOrigin: false, trunkVsOrigin: null, trunkRefs: { local: true, origin: false } });
+  const openOnly = okRepo({ branches: [br('old', { lastCommitMs: NOW - STALE_IDLE_MS - 1 }), br('b')], unmergedTotal: 2 });
+  const rows: Array<[string, Ok, Session[], boolean]> = [
+    ['clean and level', okRepo(), [], false],
+    ['only merged branches', okRepo({ mergedCount: 1 }), [], true],
+    ['main one ahead of origin', okRepo({ trunkVsOrigin: { ahead: 1, behind: 0 } }), [], true],
+    ['two uncommitted files, no session on the branch', dirtyFeat, [], true],
+    ['two uncommitted files, a working session on that branch (calm)', dirtyFeat, [agentOnFeat], false],
+    ['checked-out branch whose upstream is gone, nothing else', upstreamGone, [], false],
+    ['no remote, clean', noRemote, [], false],
+    ['open branches alone, one stale', openOnly, [], false],
+  ];
+  for (const [name, repo, sessions, leads] of rows) {
+    check(test(`Sync key: ${name} → ${leads ? 'leads' : 'does not lead'}`, () => assert.strictEqual(syncLeads(repo, sessions), leads)));
+  }
+  check(test('the three rows whose key stays plain keep their coloured cell: calm files, a gone upstream, no remote', () => {
+    const calm = matrixCells({ a: assessGitRepo(dirtyFeat, [agentOnFeat], NOW), repo: dirtyFeat, nowMs: NOW });
+    assert.deepStrictEqual(calm[col('Working tree')], { c: 'meh', t: '2 uncommitted' });
+    assert.deepStrictEqual(cell(upstreamGone, 'Push'), { c: 'meh', t: 'origin/feat/x gone' });
+    assert.deepStrictEqual(cell(noRemote, 'Push'), { c: 'meh', t: 'no remote' });
   }));
 
   // Header count: repos, said as repos

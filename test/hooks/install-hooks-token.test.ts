@@ -324,6 +324,7 @@ export function run(): number {
     })) p++; else f++;
 
     if (test('a write that cannot happen fails loudly and leaves no token or temp file', () => {
+      if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
       const scratch = makeScratch();
       const hooks = path.dirname(scratch.tokenFile);
       try {

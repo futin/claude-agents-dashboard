@@ -7,8 +7,8 @@
  * read `var()` in its condition, so the block above `:root` is the single
  * source of truth and every query in the file repeats one of its numbers as a
  * literal. Tier blocks are section-local by convention (appended after each
- * section's own base rules rather than pooled into one block per tier — see
- * `.claude/CLAUDE.md`), so the query-side cases below assert on the *set* of
+ * section's own base rules rather than pooled into one block per tier — the
+ * ladder block says why), so the query-side cases below assert on the *set* of
  * values in use, never on a count of blocks or queries: a count would fail
  * the moment a new section is added, which is exactly the wrong thing to
  * guard.
@@ -38,6 +38,7 @@ function findRepoRoot(from: string): string {
 
 const ROOT = findRepoRoot(path.dirname(fileURLToPath(import.meta.url)));
 const STYLES_PATH = path.join(ROOT, 'client', 'src', 'styles.css');
+const SETTINGS_PATH = path.join(ROOT, 'client', 'src', 'components', 'settings', 'SettingsView.tsx');
 const NARROW_HOOK_PATH = path.join(ROOT, 'client', 'src', 'hooks', 'useNarrow.ts');
 const CONFIGS_VIEW_PATH = path.join(
   ROOT, 'client', 'src', 'components', 'configs', 'ConfigsView.tsx'
@@ -264,6 +265,20 @@ export function run(): number {
       /max-width:\s*1280px/.test(css), false,
       'found a max-width:1280px property — 1280 should only remain as the xl query value'
     );
+  })) p++; else f++;
+
+  if (test('the Content width hint names the two caps the stylesheet draws', () => {
+    const css = stripCssComments(fs.readFileSync(STYLES_PATH, 'utf8'));
+    const cap = (selector: string): string => {
+      const rule = new RegExp(`(?:^|\\})\\s*${selector.replace(/\./g, '\\.')}\\{([^}]*)\\}`).exec(css);
+      const width = rule && /(?:^|;)max-width:(\d+)px(?:;|$)/.exec(rule[1]);
+      assert.ok(width, `no px max-width on ${selector}`);
+      return width![1];
+    };
+    const hint = /name="Content width"\s+hint="([^"]*)"/.exec(fs.readFileSync(SETTINGS_PATH, 'utf8'));
+    assert.ok(hint, 'the Content width row or its hint was not found');
+    const named = [...hint![1].matchAll(/(\d+)px/g)].map((m) => m[1]);
+    assert.deepStrictEqual(named, [cap('.wrap'), cap('.wrap.wide,.wrap.broad')]);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

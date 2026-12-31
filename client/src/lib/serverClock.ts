@@ -1,5 +1,5 @@
 /**
- * serverClock.ts — the one clock the client compares server times with (`docs/subsystems/sessions.md`). Every answer carries the server's time in its
+ * serverClock.ts — the one clock the client compares server times with. Every answer carries the server's time in its
  * standard `Date` header, so `boundedFetch` can tell this module how far the browser's clock is off, and a phone a minute ahead reads the same ages,
  * durations and resets as a laptop whose clock is right. Pure: no React, no DOM.
  */

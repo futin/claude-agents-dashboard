@@ -88,6 +88,13 @@ export function run(): number {
     assert.strictEqual(ageAt(now + 9_000, now), '0s');
   })) p++; else f++;
 
+  if (test('ageAt: the ages on both sides of each unit change', () => {
+    const now = 1_000_000_000_000;
+    for (const [age, want] of [[59_499, '59s'], [59_500, '1m'], [3_569_499, '59m'], [3_569_500, '1h'], [84_569_499, '23h'], [84_569_500, '1d']] as const) {
+      assert.strictEqual(ageAt(now - age, now), want, `${age} ms`);
+    }
+  })) p++; else f++;
+
   if (test('formatAgo still reads the clock: it agrees with ageAt at Date.now()', () => {
     const t = Date.now() - 3 * 3_600_000;
     assert.strictEqual(formatAgo(t), '3h');

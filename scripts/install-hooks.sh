@@ -550,12 +550,15 @@ if [ "$UNINSTALL" != "true" ]; then
   case "$(uname -s)" in
     Darwin) : ;;
     *) step "$(uname -s): the at-desk gate reads idle time via ioreg, which is macOS-only."
-       step "         Idle is unreadable here, which counts as \"at the desk\" — questions,"
-       step "         plans and the turn-end reply window all stay in the terminal."
-       step "         Set Settings › Away after to 0 (or CLAUDE_DASHBOARD_IDLE_SECS=0) to"
-       step "         make questions and plans always wait for the dashboard — but then"
-       step "         every turn end is also held for the Answer window (600s default),"
-       step "         and coming back to the keyboard does not release it." ;;
+       step "         Idle is unreadable here, which counts as \"at the desk\" — in a session"
+       step "         with a terminal or an app, questions and plans stay there and the"
+       step "         turn-end reply window never opens. A session started from the"
+       step "         dashboard has its questions and finished turns held anyway (not plans)."
+       step "         For the others, set Settings › Away after to 0 (or"
+       step "         CLAUDE_DASHBOARD_IDLE_SECS=0) to make questions and plans always"
+       step "         wait for the dashboard — but then every turn end is also held for"
+       step "         the Answer window (600s default), and coming back to the"
+       step "         keyboard does not release it." ;;
   esac
   step "The hooks talk to \$CLAUDE_DASHBOARD_URL, default http://127.0.0.1:4173."
   step "Serving on another port (a dev 5174, say)? Export it, or they no-op."

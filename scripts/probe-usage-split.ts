@@ -6,7 +6,7 @@
  *
  * Exists because green unit tests are not evidence about live data here: the
  * first version of this fitter's join classified **759 of 759** real intervals
- * as `gap` with every test passing (`docs/subsystems/usage-limits.md`). The
+ * as `gap` with every test passing (`server/lib/usage-rate.ts`). The
  * question this answers is the one `task-10` was filed on — the measured
  * opus:fable cost per weighted token is ~4.2x where the API list price is
  * 2.00x (checked 2026-09-02; the limit's own weighting is unpublished), and a
@@ -39,7 +39,8 @@
  *   stdout   one report, human-readable
  *   exit 0   the fit ran (whatever it concluded)
  *   exit 1   not enough data to fit anything
- *   exit 2   usage: `--days` is not a positive whole number, or has no value, or the state folder records per account and nothing says which one is meant
+ *   exit 2   usage: an unknown or repeated argument, `--days` is not a positive whole number, or has no value, or the state folder records per account and
+ *            nothing says which one is meant
  */
 
 import fs from 'node:fs';
@@ -60,7 +61,7 @@ import {
 import type { RateFloors } from '../server/lib/usage-rate.js';
 import { assistantUsage } from '../server/lib/usage-line.js';
 
-import { parseDays } from './lib/cli-args.js';
+import { checkArgs, parseDays } from './lib/cli-args.js';
 import { usageDir } from './lib/usage-dir.js';
 
 /** No floor: the probe reports the evidence itself rather than hiding it. */
@@ -70,6 +71,10 @@ const pool = (i: Parameters<typeof rateFor>[0], m: string, from: number, to: num
 
 const DAY_MS = 86_400_000;
 const MTOK = 1_000_000;
+
+/** Run as a script rather than imported by a suite, whose own arguments would then be in `process.argv`. */
+const IS_ENTRY = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (IS_ENTRY) checkArgs({ values: ['--dir', '--days'], switches: ['--reconstruct', '--weekly'] });
 
 const RECONSTRUCT = process.argv.includes('--reconstruct');
 const WEEKLY = process.argv.includes('--weekly');
@@ -406,4 +411,4 @@ function main(): number {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) process.exit(main());
+if (IS_ENTRY) process.exit(main());

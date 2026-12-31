@@ -26,30 +26,38 @@ import { createRecorder, deriveProfile, plainRecorder, rehydrate, type ProfileSt
 import { resetLedgerRecorder } from './usage-ledger.js';
 import { onUsageReading } from './usage-alerts.js';
 import { getSettings } from './settings.js';
-import { runChild } from './child-run.js';
+import { runChild, type ChildRunResult } from './child-run.js';
 import { readReply } from './http-reply.js';
 import { autoRenew, type AutoRenewOptions } from './token-refresh.js';
 import { keychainService, type LoginFolder } from './account-folders.js';
 import { claudeHome } from './paths.js';
 
 /**
- * Outcome of looking for a stored OAuth token. `signed-out` is separate from
+ * What a credential store said about its OAuth token. `signed-out` is separate from
  * `missing` because it is the one absent-bars cause the user can fix in one
  * command — the credential is there, its fields are just blank.
  */
-export type TokenState =
+export type StoredToken =
   | { state: 'ok'; token: string }
   | { state: 'expired' }
   | { state: 'signed-out' }
   | { state: 'missing' };
 
+/** Outcome of looking for a token. `unread`: the keychain could not be asked and no other store had a usable token; `otherwise` is what those said. */
+export type TokenState = StoredToken | { state: 'unread'; otherwise: Exclude<StoredToken, { state: 'ok' }> };
+
+/** One keychain read: the item's text, no such item, or a read that failed and so says nothing about the login. */
+export type KeychainRead = { state: 'item'; text: string } | { state: 'no-item' } | { state: 'unreadable' };
+
 const USAGE_PATH = '/api/oauth/usage';
 const KEYCHAIN_SERVICE = 'Claude Code-credentials';
+/** `security`'s exit code for errSecItemNotFound (-25300), of which the shell sees the low byte. */
+const KEYCHAIN_NO_ITEM = 44;
 const CACHE_TTL_MS = 60_000;
 /**
  * How long the last good reading is served without a newer one — through failed fetches (a 429, a timeout, a bad body), a fetch that hangs, or no fetch at
  * all — before the bars blank: ten missed polls, well inside the 5h
- * window's ~10 %/h step (#521). Token states are real states, not misses, and still blank at once.
+ * window's ~10 %/h step (#521). Token states are real states, not misses, and still blank at once; `unread` is the miss among them (#1015).
  */
 export const STALE_MAX_MS = 10 * 60_000;
 /**
@@ -81,7 +89,7 @@ function baseUrl(): string {
  * scripts/host-credentials.sh), then the macOS keychain, then the
  * `.credentials.json` fallback file. With a `folder`, the last two are that login's own, and the
  * env var, which can only be one login's, is read for the main one alone. Stores that disagree are
- * resolved by {@link pickTokenState}; an unreadable store contributes nothing.
+ * resolved by {@link pickTokenState}; a keychain that could not be asked makes any answer but `ok` an `unread` one.
  * NOTE: the first keychain read by this process triggers a macOS access
  * prompt ("… wants to use your confidential information") — approve once
  * with "Always Allow".
@@ -90,9 +98,9 @@ function baseUrl(): string {
  * timeout (spec `2026-11-14-poll-path-probes-design.md` A2). Never rejects.
  */
 export async function readToken(
-  folder: LoginFolder | null = null, keychain: (service: string) => Promise<string | null> = readKeychain
+  folder: LoginFolder | null = null, keychain: (service: string) => Promise<KeychainRead> = readKeychain
 ): Promise<TokenState> {
-  const seen: TokenState[] = [];
+  const seen: StoredToken[] = [];
 
   // 0. Env var — the container-passthrough path (host Keychain isn't reachable
   // from inside a Linux container). Empty/unset is normal and falls through.
@@ -103,9 +111,9 @@ export async function readToken(
   }
 
   // 1. macOS keychain.
-  const out = await keychain(folder ? keychainService(folder.dir) : KEYCHAIN_SERVICE);
-  if (out !== null) {
-    const t = tokenFromCredsBlob(out);
+  const item = await keychain(folder ? keychainService(folder.dir) : KEYCHAIN_SERVICE);
+  if (item.state === 'item') {
+    const t = tokenFromCredsBlob(item.text);
     if (t.state === 'ok') return t;
     seen.push(t);
   }
@@ -120,24 +128,37 @@ export async function readToken(
     /* no file — give up */
   }
 
-  return pickTokenState(seen);
+  const best = pickTokenState(seen);
+  return item.state === 'unreadable' && best.state !== 'ok' ? { state: 'unread', otherwise: best } : best;
 }
 
-/** The keychain item's text, or null when there is none to read — no item, not macOS, access denied, timed out. Never rejects. */
-async function readKeychain(service: string): Promise<string | null> {
+/**
+ * What a finished `security` says. No program (every host but a Mac; EACCES when a PATH folder may not be searched, as on WSL) and its own "not found" are
+ * "no item"; a timeout, a locked keychain, a cancelled prompt and any code not listed are "unreadable", because a wrong guess there costs ten minutes of an
+ * old reading and the other way round blanks a good one.
+ */
+export function judgeKeychain(r: ChildRunResult): KeychainRead {
+  if (r.code === 0) return { state: 'item', text: r.stdout.trim() };
+  const startError = (r.error as NodeJS.ErrnoException | null)?.code;
+  const noProgram = startError === 'ENOENT' || startError === 'EACCES';
+  return { state: noProgram || r.code === KEYCHAIN_NO_ITEM ? 'no-item' : 'unreadable' };
+}
+
+/** Reads one keychain item. Never rejects. */
+async function readKeychain(service: string): Promise<KeychainRead> {
   let user: string;
-  try { user = os.userInfo().username; } catch { return null; }
+  try { user = os.userInfo().username; } catch { return { state: 'no-item' }; }
   const r = await runChild('security', ['find-generic-password', '-a', user, '-w', '-s', service], { timeoutMs: REQUEST_TIMEOUT_MS, input: '' });
-  return r.code === 0 ? r.stdout.trim() : null;
+  return judgeKeychain(r);
 }
 
 /**
  * The keychain/file payload is JSON `{ claudeAiOauth: { accessToken, expiresAt, ... } }`.
  * Distinguishes a usable token from an expired one so the header can label why
- * the bars are absent (`usageStatus`). We never refresh creds ourselves — an
- * expired token simply hides the bars until the CLI renews it on its own use.
+ * the bars are absent (`usageStatus`). We never refresh creds ourselves: an
+ * expired token hides the bars until `token-refresh.ts` has the CLI renew it.
  */
-export function tokenFromCredsBlob(blob: string, now = Date.now()): TokenState {
+export function tokenFromCredsBlob(blob: string, now = Date.now()): StoredToken {
   let parsed: unknown;
   try {
     parsed = JSON.parse(blob);
@@ -163,15 +184,15 @@ export function tokenFromCredsBlob(blob: string, now = Date.now()): TokenState {
  * outranks `signed-out` on purpose — an expired token in *any* store renews
  * itself with no user action, so a blank blob elsewhere must not suppress that.
  */
-export function pickTokenState(seen: TokenState[]): TokenState {
+export function pickTokenState(seen: StoredToken[]): StoredToken {
   const rank = { ok: 3, expired: 2, 'signed-out': 1, missing: 0 } as const;
-  let best: TokenState = { state: 'missing' };
+  let best: StoredToken = { state: 'missing' };
   for (const s of seen) if (rank[s.state] > rank[best.state]) best = s;
   return best;
 }
 
 /** What the client is told about a non-`ok` (or `ok`) token read. */
-export function statusForToken(state: TokenState['state']): UsageStatus {
+export function statusForToken(state: StoredToken['state']): UsageStatus {
   if (state === 'ok') return 'ok';
   if (state === 'expired') return 'token-expired';
   if (state === 'signed-out') return 'signed-out';
@@ -225,7 +246,7 @@ export function requestHeaders(token: string): Record<string, string> {
  */
 export async function fetchUsage(token: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<UsageLimits | null> {
   const url = new URL(USAGE_PATH, baseUrl());
-  // Base URL may be http (e.g. a local proxy/gateway via ANTHROPIC_BASE_URL).
+  // The base URL may be http: the tests' local server, through CLAUDE_USAGE_BASE_URL.
   const client = url.protocol === 'http:' ? http : https;
   const req = client.request(url, { method: 'GET', headers: requestHeaders(token) });
   req.end();
@@ -374,7 +395,13 @@ export function createUsageCycle({ folder, dir }: { folder: LoginFolder | null; 
       let next: UsageState = { usage: null, status: 'unavailable' };
       let fresh = false;
       try {
-        const t = await cycleDeps.readToken(folder);
+        const read = await cycleDeps.readToken(folder);
+        // Not knowing is a miss: it gets a failed fetch's grace, and only without a reading to keep does what the other stores said count.
+        if (read.state === 'unread') {
+          next = missed();
+          if (next.status === 'ok') return;
+        }
+        const t = read.state === 'unread' ? read.otherwise : read;
         if (t.state !== 'ok') {
           next = { usage: null, status: statusForToken(t.state) };
           // A stored token only ever expires — and nothing renews it in a

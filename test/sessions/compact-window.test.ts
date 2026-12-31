@@ -30,6 +30,14 @@ function write(file: string, value: unknown): void {
   fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
 }
 
+let asked = 0;
+
+/** The window of a session first seen now. Each call names a new transcript: a reused path would answer from its pin, not from the files. */
+function freshWindow(projectDir: string | null, home: string, modelId?: string | null): number | null {
+  cw.setCompactWindowHome(home);
+  try { return cw.frozenCompactWindow(`/fresh-${++asked}.jsonl`, 10, projectDir, modelId); } finally { cw.setCompactWindowHome(null); }
+}
+
 export function run(): number {
   console.log('\n=== compact-window.ts ===\n');
   let p = 0, f = 0;
@@ -37,66 +45,66 @@ export function run(): number {
   if (test('user, project and local files layer in that order, later wins', () => {
     const s = sandbox();
     write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 200000 });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 200000);
+    assert.strictEqual(freshWindow(s.project, s.home), 200000);
     write(path.join(s.project, '.claude', 'settings.json'), { autoCompactWindow: 300000 });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 300000);
+    assert.strictEqual(freshWindow(s.project, s.home), 300000);
     write(path.join(s.project, '.claude', 'settings.local.json'), { autoCompactWindow: 400000 });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 400000);
+    assert.strictEqual(freshWindow(s.project, s.home), 400000);
   })) p++; else f++;
 
   if (test('the managed file beats every other layer', () => {
     const s = sandbox();
     write(path.join(s.project, '.claude', 'settings.local.json'), { autoCompactWindow: 400000 });
     write(s.managed, { autoCompactWindow: 150000 });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 150000);
+    assert.strictEqual(freshWindow(s.project, s.home), 150000);
   })) p++; else f++;
 
   if (test('a settings env CLAUDE_CODE_AUTO_COMPACT_WINDOW wins, floored at 100k', () => {
     const s = sandbox();
     const user = path.join(s.home, '.claude', 'settings.json');
     write(user, { autoCompactWindow: 300000, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '250000' } });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 250000);
+    assert.strictEqual(freshWindow(s.project, s.home), 250000);
     write(path.join(s.project, '.claude', 'settings.json'), { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '50000' } });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 100000);
+    assert.strictEqual(freshWindow(s.project, s.home), 100000);
   })) p++; else f++;
 
   if (test('env merges key by key across files: a project env without the window keeps the user file\'s one', () => {
     const s = sandbox();
     write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 300000, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '250000' } });
     write(path.join(s.project, '.claude', 'settings.json'), { env: { SOMETHING_ELSE: '1' } });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 250000);
+    assert.strictEqual(freshWindow(s.project, s.home), 250000);
   })) p++; else f++;
 
   if (test('autoCompactEnabled false means no cap at all', () => {
     const s = sandbox();
     write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 200000, autoCompactEnabled: false });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), null);
+    assert.strictEqual(freshWindow(s.project, s.home), null);
   })) p++; else f++;
 
   if (test('no files, malformed JSON and a null projectDir fail open', () => {
     const s = sandbox();
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), null);
+    assert.strictEqual(freshWindow(s.project, s.home), null);
     write(path.join(s.project, '.claude', 'settings.json'), '{ not json');
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), null);
+    assert.strictEqual(freshWindow(s.project, s.home), null);
     write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 200000 });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 200000);
+    assert.strictEqual(freshWindow(s.project, s.home), 200000);
     write(path.join(s.project, '.claude', 'settings.local.json'), { autoCompactWindow: 400000 });
-    assert.strictEqual(cw.sessionCompactWindow(null, s.home), 200000);
+    assert.strictEqual(freshWindow(null, s.home), 200000);
     write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 'big' });
-    assert.strictEqual(cw.sessionCompactWindow(null, s.home), null);
+    assert.strictEqual(freshWindow(null, s.home), null);
   })) p++; else f++;
 
   if (test('cache: a changed file is re-read, an unchanged one is not', () => {
     const s = sandbox();
     const user = path.join(s.home, '.claude', 'settings.json');
     write(user, { autoCompactWindow: 200000 });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 200000);
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 200000);
+    assert.strictEqual(freshWindow(s.project, s.home), 200000);
+    assert.strictEqual(freshWindow(s.project, s.home), 200000);
     assert.strictEqual(cw.compactWindowStats().reads, 1);
     write(user, { autoCompactWindow: 300000 });
     const later = new Date(Date.now() + 5000);
     fs.utimesSync(user, later, later);
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 300000);
+    assert.strictEqual(freshWindow(s.project, s.home), 300000);
     assert.strictEqual(cw.compactWindowStats().reads, 2);
   })) p++; else f++;
 
@@ -105,11 +113,11 @@ export function run(): number {
     write(path.join(s.home, '.claude', 'settings.json'), {
       autoCompactWindow: 200000, modelSettings: { 'claude-opus-5-5': { autoCompactWindow: 300000 } },
     });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-opus-5-5'), 300000);
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-opus-5-5[1m]'), 300000);
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-sonnet-5'), 200000);
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, null), 200000);
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 200000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-opus-5-5'), 300000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-opus-5-5[1m]'), 300000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-sonnet-5'), 200000);
+    assert.strictEqual(freshWindow(s.project, s.home, null), 200000);
+    assert.strictEqual(freshWindow(s.project, s.home), 200000);
   })) p++; else f++;
 
   if (test('a modelSettings key that carries [1m] is the 1M model\'s own window, and never the plain model\'s', () => {
@@ -120,10 +128,10 @@ export function run(): number {
         'claude-opus-5-5[1m]': { autoCompactWindow: 500000 }, 'claude-opus-5-5': { autoCompactWindow: 300000 }, 'claude-fable-5-1[1m]': { autoCompactWindow: 600000 },
       },
     });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-opus-5-5[1m]'), 500000);
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-opus-5-5'), 300000);
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-fable-5-1[1m]'), 600000);
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-fable-5-1'), 200000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-opus-5-5[1m]'), 500000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-opus-5-5'), 300000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-fable-5-1[1m]'), 600000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-fable-5-1'), 200000);
   })) p++; else f++;
 
   if (test('modelSettings merge model by model across files; env and autoCompactEnabled still win', () => {
@@ -132,12 +140,12 @@ export function run(): number {
       modelSettings: { 'claude-opus-5-5': { autoCompactWindow: 300000 }, 'claude-fable-5-1': { autoCompactWindow: 400000 } },
     });
     write(path.join(s.project, '.claude', 'settings.json'), { modelSettings: { 'claude-fable-5-1': { autoCompactWindow: 250000 } } });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-opus-5-5'), 300000);
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-fable-5-1'), 250000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-opus-5-5'), 300000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-fable-5-1'), 250000);
     write(path.join(s.project, '.claude', 'settings.local.json'), { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '150000' } });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-opus-5-5'), 150000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-opus-5-5'), 150000);
     write(path.join(s.project, '.claude', 'settings.local.json'), { autoCompactEnabled: false });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-opus-5-5'), null);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-opus-5-5'), null);
   })) p++; else f++;
 
   if (test('a malformed modelSettings entry falls back to the top-level window', () => {
@@ -145,8 +153,8 @@ export function run(): number {
     write(path.join(s.home, '.claude', 'settings.json'), {
       autoCompactWindow: 200000, modelSettings: { 'claude-opus-5-5': { autoCompactWindow: 'big' }, 'claude-fable-5-1': 7 },
     });
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-opus-5-5'), 200000);
-    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-fable-5-1'), 200000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-opus-5-5'), 200000);
+    assert.strictEqual(freshWindow(s.project, s.home, 'claude-fable-5-1'), 200000);
   })) p++; else f++;
 
   if (test('frozenCompactWindow pins the settings, not the model: a /model switch picks the new model\'s window', () => {
@@ -252,7 +260,7 @@ export function run(): number {
       write(path.join(dir, '.claude', 'settings.json'), { autoCompactWindow: 200000 });
     }
     const before = cw.compactWindowStats().reads;
-    assert.strictEqual(cw.sessionCompactWindow(dir, s.home), 200000);
+    assert.strictEqual(freshWindow(dir, s.home), 200000);
     return cw.compactWindowStats().reads - before;
   };
 
@@ -393,6 +401,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('a login folder we may not enter stops the pin only for an account found nowhere else (#949)', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const s = twoLogins();
     const old = path.join(s.home, '.claude-old');
     fs.mkdirSync(old);
@@ -410,6 +419,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('a launch log we may not read does not stop the pin: it goes by the owner until the log can be read (#949)', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const s = twoLogins();
     recordLaunch({ sessionId: 's1', accountUuid: SECOND, atMs: 1000 }, s.home);
     const log = path.join(s.home, '.claude', 'dashboard', 'account-launches.jsonl');
@@ -423,6 +433,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('a settings file we may not read counts as empty and does not stop the pin (#949)', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     for (const locked of ['settings.local.json', 'managed', 'the folder']) {
       const s = sandbox();
       write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 200000 });
@@ -443,7 +454,7 @@ export function run(): number {
         }
         write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 250000, edited: true });
         assert.strictEqual(cw.frozenCompactWindow(file, 20, s.project), 200000, `${locked}: a later edit moves no running session`);
-        assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 300000, `${locked}: the refusal was not kept`);
+        assert.strictEqual(cw.frozenCompactWindow(path.join(s.project, 's2.jsonl'), 10, s.project), 300000, `${locked}: the refusal was not kept`);
       });
     }
   })) p++; else f++;

@@ -208,11 +208,11 @@ export function GitBranchLabel({ repo, b, sessions }: { repo: RepoGitStats; b: G
 
 /**
  * The action keys of a repo, shared by every layout. `bare` drops the primary styling and the verb list (a row that already carries its own call to action),
- * `compact` (Matrix) shortens Retry and lets Sync take the primary whenever the row has `work`: any Working tree / Push / Pull / Prune cell set, so a repo
- * whose only chore is pruning merged branches still lights the key. A dead repo gets Unpin and nothing else.
+ * `compact` (Matrix) shortens Retry, drops the verb list and lights Sync on a quiet repo too, one whose only chore is pruning merged branches (`gitKeyRoles`).
+ * A dead repo gets Unpin and nothing else. Retry runs Fetch all: no route fetches one repo.
  */
-export function GitKeys({ a, ctx, bare = false, compact = false, work = false }: {
-  a: GitAssessed; ctx: GitLayoutProps; bare?: boolean; compact?: boolean; work?: boolean;
+export function GitKeys({ a, ctx, bare = false, compact = false }: {
+  a: GitAssessed; ctx: GitLayoutProps; bare?: boolean; compact?: boolean;
 }) {
   if (a.level === 'dead') {
     return (
@@ -229,7 +229,7 @@ export function GitKeys({ a, ctx, bare = false, compact = false, work = false }:
       </button>
     );
   }
-  const { retry, retryPrimary, syncPrimary } = gitKeyRoles(a, { bare, compact, work });
+  const { retry, retryPrimary, syncPrimary } = gitKeyRoles(a, { bare, compact });
   return (
     <>
       {retry && (

@@ -147,7 +147,7 @@ const isBlank = (l) => l.trim() === '';
 const isIndented = (l) => /^\s+\S/.test(l) && !isComment(l);
 export function parseJob(name, text, machine) {
     const errors = [];
-    const push = (line, message) => { errors.push({ line, message }); };
+    const push = (line, message, field) => { errors.push(field ? { line, message, field } : { line, message }); };
     const done = (job) => ({ job: errors.length === 0 ? job : null, errors });
     if (!NAME_RE.test(name))
         push(0, 'name must match [a-z0-9-]+');
@@ -259,7 +259,7 @@ export function parseJob(name, text, machine) {
         }
     }
     else if (!seen.has('cron'))
-        push(0, 'cron is required');
+        push(0, 'cron is required', 'cron');
     // run
     let runKind = null;
     const runE = requireValue('run');
@@ -351,14 +351,14 @@ export function parseJob(name, text, machine) {
     if (runKind === 'shell') {
         const block = scriptBlock(bodyLines);
         if (!block)
-            push(seen.get('run')?.line ?? 0, 'shell job needs a ```bash block');
+            push(seen.get('run')?.line ?? 0, 'shell job needs a ```bash block', 'script');
         else if (block.close === -1)
-            push(end + 1 + block.open + 1, 'shell job needs a ```bash block');
+            push(end + 1 + block.open + 1, 'shell job needs a ```bash block', 'script');
         else
             script = bodyLines.slice(block.open + 1, block.close).join('\n');
     }
     else if (runKind === 'claude' && body === '')
-        push(0, 'claude job needs a prompt');
+        push(0, 'claude job needs a prompt', 'prompt');
     errors.sort((a, b) => a.line - b.line);
     if (errors.length > 0 || cron === null || runKind === null)
         return done(null);
@@ -394,7 +394,8 @@ export function fileEntry(pin, pins) {
 }
 /**
  * Ambiguity check for `foreach: [names]`: a name shared by two listed pins cannot say which repo is meant, so the file must use a dirName. A name
- * matching no listed pin is not an error here — the wrapper skips it as `not pinned` on a machine that lacks it. Line 0: pins carry no file position.
+ * matching no listed pin is not an error here — the wrapper skips it as `not pinned` on a machine that lacks it.
+ * Line 0: pins carry no file position, so `field` names the key.
  */
 export function checkPins(job, pins) {
     if (!Array.isArray(job.foreach))
@@ -403,7 +404,7 @@ export function checkPins(job, pins) {
     for (const entry of job.foreach) {
         const hit = matchPin(entry, pins);
         if (hit && 'ambiguous' in hit) {
-            errors.push({ line: 0, message: `foreach: ${entry} is ambiguous here (${hit.ambiguous.map((p) => p.dirName).join(', ')}); use the dirName` });
+            errors.push({ line: 0, message: `foreach: ${entry} is ambiguous here (${hit.ambiguous.map((p) => p.dirName).join(', ')}); use the dirName`, field: 'foreach' });
         }
     }
     return errors;

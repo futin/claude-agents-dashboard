@@ -27,7 +27,7 @@ import type { ProjectRef } from '../../../shared/types';
  *   ↻ in the band is the control that does, and config changes over days.
  */
 export interface ConfigsScopeState extends IndexState {
-  /** Pinned projects for the rail's tree (`pinnedProjects`); empty until the index lands. */
+  /** Pinned projects for the rail's tree (`pinnedProjects`); empty until the index lands. A pin made after that read shows on ↻ or a reload. */
   projects: ProjectRef[];
   /**
    * Resolved scope id: `'global'`, or a `dirName` that still exists in the

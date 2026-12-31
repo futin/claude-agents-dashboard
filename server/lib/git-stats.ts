@@ -420,7 +420,8 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
   };
 
   let trunkVsOrigin: AheadBehind | null = null;
-  // D8: branches are measured against origin's trunk when it exists, else the local one. No base means nothing can be counted or proved merged.
+  // D8: branches are measured against origin's trunk when it exists, else the local one: a local trunk not pulled yet would make every branch origin already
+  // merged look unmerged. No base means nothing can be counted or proved merged.
   const baseRef = originTrunk ?? (localTrunk ? { ref: `refs/heads/${localTrunk.name}`, sha: localTrunk.sha } : null);
   const unmerged: { ref: LocalRef; counts: AheadBehind | null }[] = [];
   let mergedCount = 0;
@@ -691,7 +692,8 @@ function pinKeyOf(pins: readonly SpawnPinRow[]): string {
  * Every pinned project's git state, in pin order. Within {@link GIT_SHARED_MS} of the last finished read, over the same pins and with no fetch ended since,
  * the answer is that read again with the fetch clock as it is now — unless `fresh`, which the user's own Local sync asks for. A call that arrives while a
  * read is in flight gets that read's promise, `fresh` or not, so a slow cold poll is never doubled by a second tab or the ↻ button. Repos run in parallel;
- * each keeps its own calls strictly sequential (see {@link readRepo}).
+ * each keeps its own calls strictly sequential (see {@link readRepo}). Two pins of one checkout are read, and shown, twice: merging them would hide one
+ * pin's name, and it is rare.
  */
 export async function readGitStats(config: Partial<Config>, opts: { fresh?: boolean } = {}): Promise<GitStatsResponse> {
   if (inFlight) {

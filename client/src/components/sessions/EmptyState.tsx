@@ -17,7 +17,7 @@ function joinLabels(keys: FilterKey[]): string {
  * What every view shows in place of its body while there is nothing to draw.
  * Filters that emptied the list are named and given an exit, and so is the
  * account picked in the header; anything else is the server's lookback, which
- * is the only case the original wording was ever true for (see view-persistence.md).
+ * is the only case the original wording was ever true for.
  */
 export function EmptyState({ loading, failed, empty, onClearFilters, account }: {
   loading: boolean;

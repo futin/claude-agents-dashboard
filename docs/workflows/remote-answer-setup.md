@@ -24,7 +24,7 @@ mkdir -p ~/.claude/hooks && ln -s "$PWD/scripts/ask-remote-hook.sh" ~/.claude/ho
 
 > The symlink matters more than it used to: the hook now reads **both** its idle threshold
 > and its wait window off `/api/health` (`idleSecs` and `answerSecs`, on the probe it was
-> already making) so the [Settings tab](../subsystems/settings.md) can drive them. A hook
+> already making) so the Settings tab can drive them. A hook
 > you *copied* instead keeps the old hardcoded defaults until you re-copy it.
 > A copy of today's script does nothing at all: it sources `scripts/hook-common.sh` from beside its own real path (one `readlink` of the link), and
 > a copy that finds none exits 0.
@@ -73,8 +73,9 @@ without waiting for a real question.
 
 - **Nothing happens at all** — `jq` missing: **without `jq` the hook exits silently**,
   which looks exactly like "not installed". Check `jq --version` first. A hook copied rather than linked exits the same way (see step 2).
-- **Remote answering never engages** — you're not on macOS: gate 3 reads keyboard idle
-  from `IOHIDSystem`; elsewhere that read fails, which counts as "at the desk". Set the
+- **Remote answering never engages in a session with a terminal or an app** — you're not on macOS: gate 3 reads keyboard idle
+  from `IOHIDSystem`; elsewhere that read fails, which counts as "at the desk". A session the dashboard started
+  [has its question held anyway](../subsystems/remote-answer.md#sessions-with-no-dialog), so if one of those does not arrive, this is not the reason. Set the
   threshold to `0` (Settings → Away after) to skip the check — every question then
   waits for the dashboard until answered or timed out, and the panel's **answer in the
   terminal** button is your way back.
@@ -103,5 +104,5 @@ without waiting for a real question.
     - scripts/ask-remote-hook.sh
     - server/api.ts
   kind: workflow
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
 -->

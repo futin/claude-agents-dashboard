@@ -171,7 +171,10 @@ export function projectScopeOf(ok: boolean, body: unknown): ScopeConfig {
   };
 }
 
-/** Version or state, plus the install's scope when it is not `user`: a plugin installed for one project is listed under Global and must not read as global. */
+/**
+ * Version or state, plus the install's scope when it is not `user`: a plugin installed for one project is listed under Global and must not read as global.
+ * It is not moved under its project, since that would hide it from anyone who has not pinned the project (#1011).
+ */
 function pluginBadge(p: PluginInfo): string {
   const state = p.enabled ? (p.version ? `v${p.version}` : 'enabled') : 'disabled';
   return p.scope !== null && p.scope !== 'user' ? `${state} · ${p.scope}` : state;

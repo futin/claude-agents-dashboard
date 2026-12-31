@@ -1,6 +1,6 @@
 /**
- * Every client copy of a server cap or a server-model threshold, pinned to the server value it mirrors. The client keeps its own copy on purpose — only the
- * typed JSON in `shared/types.ts` crosses the FE/BE boundary, and one integer is not worth a runtime import — so this suite is what makes a server cap that
+ * Every client copy of a server cap or a server-model threshold, pinned to the server value it mirrors. The client keeps its own copy because the
+ * original lives in `server/`, which the client may not import — so this suite is what makes a server cap that
  * moves turn something red, instead of a slider offering rows the server clamps or a composer accepting text the server slices. `NAME_CAP`, `PROMPT_CAP` and
  * the spawn option lists are pinned in `test/spawn/spawn-options.test.ts` and are not repeated here.
  */

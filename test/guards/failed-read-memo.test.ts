@@ -20,7 +20,7 @@ import { listLoginFolders } from '../../server/lib/account-folders.js';
 import { _resetAnalyticsCache, listReports } from '../../server/lib/analytics.js';
 import { archivedSessionIds, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
 import {
-  frozenCompactWindow, resetCompactWindowCache, sessionCompactWindow, setCompactWindowHome, setManagedSettingsPath
+  frozenCompactWindow, resetCompactWindowCache, setCompactWindowHome, setManagedSettingsPath
 } from '../../server/lib/compact-window.js';
 import { desktopAvailable, overrideDesktop, resetDesktopProbe } from '../../server/lib/desktop.js';
 import { encodeProjectDir, listRecentProjects, readProjectScope, resetProjectCwdsCache } from '../../server/lib/management.js';
@@ -227,7 +227,8 @@ const CASES: readonly Case[] = [
     file: 'server/lib/compact-window.ts', what: 'the compact window in a settings file', failed: null, fresh: 200_000,
     make: dir => {
       const file = compactHome(dir);
-      return { ask: () => sessionCompactWindow(null, dir), reset: resetCompactWindowCache, reads: is(file) };
+      let asked = 0; // a new transcript per call, so no pin answers for the settings file
+      return { ask: () => frozenCompactWindow(path.join(dir, `s${++asked}.jsonl`), 10, null), reset: resetCompactWindowCache, reads: is(file) };
     }
   },
   {

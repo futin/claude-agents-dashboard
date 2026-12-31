@@ -47,17 +47,18 @@
  *
  * backlog-manager serves plain HTTP with the tailnet port and the loopback port
  * carrying the same number, which is a genuinely nicer property: one number per
- * project, identical wherever you type it. It cannot be had over HTTPS, because
- * `tailscale serve --https` accepts only 443, 8443 and 10000.
+ * project, identical wherever you type it. Over HTTPS this script gives that up
+ * for 443, the one port that needs no number in the URL.
  *
  * Here that trade lands the other way round, because of one feature:
  * [dictation](../docs/subsystems/dictation.md)'s `getUserMedia` refuses to run
  * outside a secure context, so over a plain-http tailnet URL the phone can
  * never record. HTTPS on 443 is therefore the default — `https://<host>.<your
  * tailnet>.ts.net`, no port, a real browser-trusted certificate — and `--http`
- * opts into the matching-port shape for the cases HTTPS cannot serve: a tailnet
- * that has never had HTTPS certificates enabled in the admin console, or a
- * second project on this node that already holds 443.
+ * opts into the matching-port shape for the case HTTPS cannot serve: a tailnet
+ * that has never had HTTPS certificates enabled in the admin console. When a
+ * second project on this node already holds 443, HTTPS on another port, typed by
+ * hand, comes first: it keeps dictation working, and `--http` does not.
  *
  * The two are not exclusive. The listeners are 443 and `<port>`, so both can be
  * registered at once; `down` takes the same flag as the `up` that made it, and for
@@ -109,8 +110,7 @@ export const CLI_CANDIDATES = [
 
 /**
  * The only port literal this file is allowed to contain, and it is not a
- * dashboard port: it is the one HTTPS listener Tailscale offers that needs no
- * port in the URL. `--https` accepts 443, 8443 and 10000 only.
+ * dashboard port: it is the one HTTPS listener that needs no port in the URL.
  */
 const HTTPS_LISTEN_PORT = 443;
 
@@ -337,10 +337,18 @@ function reportServeFailure(mode: Mode, port: number): void {
   lines.push(
     `If it complained about the port, something else may already hold that`,
     'listener on the tailnet side — `pnpm tailnet status` lists what is',
-    'registered. This node has three HTTPS slots in total (443, 8443, 10000),',
-    'shared across every project on it.',
+    'registered. A node\'s ports are shared across every project on it.',
     ''
   );
+  if (mode === 'https') {
+    lines.push(
+      `If another project holds ${HTTPS_LISTEN_PORT}, serve HTTPS on another port by hand, which keeps`,
+      'dictation working:',
+      `  tailscale serve --bg --https=<another port> http://127.0.0.1:${port}`,
+      'or use `pnpm tailnet -- --http`, where dictation stays disabled.',
+      ''
+    );
+  }
   process.stderr.write(lines.join('\n'));
 }
 

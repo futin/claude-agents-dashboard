@@ -1,9 +1,6 @@
 # Remote access — reaching the dashboard, and the origin badge
 
-Both servers already bind all interfaces — `server/index.ts` `server.listen(config.port)`
-and Vite's `server.host: true` — so **every route below works with zero app-code
-changes**. Pick whichever suits the moment; none of them is required, and nothing in the
-app depends on any of them being present.
+Both servers bind all interfaces, so **every route below works with zero app-code changes**. None of them is required.
 
 | Route | URL | Notes |
 |---|---|---|
@@ -21,13 +18,8 @@ encrypted. That is *stronger* than a shared LAN, which is why the write gate tru
 
 ## Who may write
 
-Reads stay open. Every write route — `grep -c 'refuseWrite(config, req, res)' server/api.ts` for the current count, including [spawn](spawn.md), which starts a
-brand-new `claude` process on this machine, [dictation](dictation.md), the [push](push-notify.md) endpoints the hooks POST to, and `POST /api/open-folder`,
-which can only open a folder that is already a stored pin — runs one gate, `refuseWrite` in `server/api.ts`. A write is allowed when **either**:
-
-1. **Trusted network:** the peer (`resolvePeer`, below) is `local`, or it is `tailnet` and **Settings › Shared › Trust tailnet devices** (`trustTailnet`,
-   default on, live without a restart) is on; **or**
-2. **Token:** `ANSWER_TOKEN` is set and the request carries `Authorization: Bearer <ANSWER_TOKEN>` — from any address.
+Reads stay open. Every write route runs one gate, `refuseWrite` in `server/api.ts`: a trusted peer passes, and so does `Authorization: Bearer <ANSWER_TOKEN>`
+from any address. `trustTailnet` is **Settings › Shared › Trust tailnet devices**, default on, live without a restart.
 
 | Peer | `trustTailnet` | token set? | valid bearer? | result |
 |---|---|---|---|---|
@@ -38,56 +30,32 @@ which can only open a folder that is already a stored pin — runs one gate, `re
 | lan / unknown | any | yes | yes | allow |
 | lan / unknown | any | yes / no | no | 403 |
 
-The 403 body says which kind of refusal it is: `bad token` when a token is set (sending the right one would help), `read-only from this network` when none is
-(nothing the caller sends can). So with no token set, a device reaching the dashboard by its LAN IP (`http://192.168.x.x:5174`) without Tailscale is
-**read-only**; the same phone on the same Wi-Fi using the `ts.net` URL is a tailnet peer and writes. `GET /api/health` reports the calling peer's
-`writeAccess` (`open` / `token` / `none`), and `tokenRequired` is `writeAccess === 'token'`; Settings › Local › Connection renders it as one line about this
-browser.
-
-A tailnet-range address is not enough to be `tailnet`. Carriers, hotels and other VPNs hand out `100.64.0.0/10` addresses too, so a peer with one counts as
-`tailnet` only when its connection arrived on this machine's own Tailscale address. On any other interface it reads `unknown`: the `lan / unknown` rows
-apply, and the origin badge says `public` (#804).
+So with no token set, a device reaching the dashboard by its LAN IP without Tailscale is **read-only**; the same phone on the same Wi-Fi using the `ts.net` URL is
+a tailnet peer and writes. A tailnet-range address alone is not enough: carriers, hotels and other VPNs hand out `100.64.0.0/10` addresses too, so such a
+peer is `tailnet` only when its connection arrived on this machine's own Tailscale address, and `unknown` otherwise (#804).
 
 The switch is itself a write (`POST /api/settings`): a tailnet device that turns it off loses its own write access from the next request, and this machine,
 always `local`, can turn it back on. Turn it off and use the token if you **share the tailnet**: tagged devices and users of other tailnets this machine is
-shared with have tailnet addresses, and are trusted while it is on.
+shared with have tailnet addresses, and are trusted while it is on. After an edit of `.dashboard-settings.json` by hand, check the switch: one trailing comma
+makes the file unreadable as JSON, the defaults apply, and the tailnet is trusted again whatever the text says.
 
-**Two kinds of write.** Every route behind the write gate is one of these, and the docs use the two terms in exactly this sense (`test/guards/write-paths.test.ts`
-pins the split against `server/api.ts`, and fails on any non-GET route `server/index.ts` dispatches that is neither gated nor listed in its `UNGATED_WRITES`,
-and on any route that checks no method yet hands its handler `req`, unless that handler is in its `METHOD_AGNOSTIC_GATED` or
-`METHOD_AGNOSTIC_READS` list):
+**Two kinds of write.** Every route behind the write gate is one of these, and the docs use the two terms in exactly this sense.
+`test/guards/write-paths.test.ts` holds the full list of each, and fails on a non-GET route that is in neither.
 
 - **Session write path** — the remote-answer switch (`REMOTE_ANSWER`, or the runtime pill) is checked *before* the gate, and off means 404. There are **four**,
   counted by feature: [answer](remote-answer.md), [plan](remote-plan.md), [message](remote-message.md) and [spawn](spawn.md) (start and both stops).
-  `POST /api/transcribe` ([dictation](dictation.md)) rides the switch too but acts on no session, so it is not a fifth path: its only consumers are the reply and
-  spawn composers.
-- **Gate-only write** — the write gate and nothing else: `POST /api/settings`, `POST /api/remote-answer`, the three [push](push-notify.md) routes
-  (`permissions/notify`, `notify/event`, `notify/test`), `POST /api/pins`, `POST /api/pins/order`, `POST /api/open-folder`, `POST /api/git-fetch`,
-  `POST /api/git-quick`, the [account](accounts.md) writes (`POST /api/accounts/:uuid`, `…/:uuid/remove`, `…/default`, `…/sign-in`
-  and `…/sign-in/cancel`), the hub's [widget action paths](hub-widgets.md) (`POST /api/hub/…`, all 404 today), and the routine writes: `POST /api/routines`, `PUT`, `PATCH` and `DELETE /api/routines/:name`,
-  `POST /api/routines/reconcile`, `POST /api/routines/:name/run`, `…/:name/stop` and `POST /api/routines/reveal`. Those also answer `409 not-owner` on a
-  server that does not own the machine's routines; `POST /api/routines/validate` is read-only and sits outside the gate.
+  `POST /api/transcribe` ([dictation](dictation.md)) rides the switch too but acts on no session, so it is not a fifth path.
+- **Gate-only write** — the write gate and nothing else: settings, the switch itself, the [push](push-notify.md) routes the hooks POST to, pins, open folder,
+  git fetch, pull and push, [accounts](accounts.md), hub actions and [routines](routines.md). `POST /api/routines/validate` writes nothing and sits outside the gate.
 
 Gate-only is the intended posture for that second set, not an oversight. The switch is a runtime kill switch for *acting on sessions remotely*, not an auth
 boundary — the gate above is the boundary. `POST /api/settings` and `POST /api/remote-answer` cannot sit behind it, or turning the switch off would lock out
-turning it back on. The push routes must keep working with remote answering off, because push notification is independent of it. Pins, pin order, open folder,
-git fetch, quick pull and push, hub actions and routines touch no session — a Run now starts a new headless one, never acts on one.
+turning it back on. The push routes must keep working with remote answering off, because push notification is independent of it. The rest touch no
+session — a routine's Run now starts a new headless one, never acts on one.
 
-**Resolving the peer.** `resolvePeer(remoteAddress, headers, { ownNames, allowedHosts, localAddress })` (`server/lib/origin.ts`) classifies the socket address.
-A non-loopback socket is the answer outright: nothing such a client sends is consulted, and a tailnet-range one must also have been accepted on this machine's
-Tailscale address (`localAddress`), or it is `unknown`. A loopback socket means a process on this machine, possibly a proxy, so `X-Forwarded-For` is walked
-**from the right**: loopback entries (another local hop) are skipped, the first other entry is the peer, and an entry that is not an address is `unknown` (fail
-closed). No header, or only loopback entries, is `local`. The right-most entry is the trustworthy one because each proxy *appends* the address of the socket it
-accepted (Vite's `xfwd`), so whatever a client forged sits to its left. When that entry is in the tailnet range, the `X-Dashboard-Local-Address` header Vite
-stamps says which address Vite accepted it on: this machine's Tailscale address, or loopback (`tailscale serve` in front of Vite), keeps `tailnet`, and anything
-else is `unknown`. No stamp means `serve` fronts the API directly, which keeps `tailnet` too.
-
-A `local` verdict also needs a `Host` no LAN peer can answer for. A `*.local` name (mDNS) or a single-label one (LLMNR/NetBIOS, which the Windows side
-of WSL2 consults) other than `localhost` and this machine's own `os.hostname()` turns it into `unknown`: a LAN peer could re-point such a name at
-127.0.0.1, and its page would then post same-origin from your browser over loopback (`rebindableHost`, audit 2026-11-23). A dotted name earns `local`
-only when it passes the Host guard **without** `*`: on its built-in rules, as an exact `ALLOWED_HOSTS` name, or under a `.suffix` rule. A name only `*`
-admitted is `unknown`, because the one loopback request that rides `*` with no forwarding header is a page that rebound its own name (#562). The `Host` can
-only take `local` away; every other verdict ignores it.
+**Resolving the peer.** `resolvePeer` (`server/lib/origin.ts`, which carries the rules and why each fails closed) decides from the socket address, the
+`X-Forwarded-For` entries that proxies on this machine appended, and the `X-Dashboard-Local-Address` stamp of Vite's dev proxy. What each route looks like
+to it:
 
 | Path | socket | XFF at the API | peer |
 |---|---|---|---|
@@ -108,8 +76,8 @@ only take `local` away; every other verdict ignores it.
   new front proxy must too.
 - **Any local process** can write, and can claim any peer by sending its own `X-Forwarded-For`. It can already read `~/.claude` and `.env`, so this adds
   nothing. An `ssh -L` forward sets no header, so its clients are `local` too: whoever can ssh in already has the machine.
-- **The browser-side guards are the only barrier for trusted peers.** A page in the desk or phone browser that tries a write meets `crossSiteWrite`, and one
-  that tries to borrow a click meets the framing headers, even with a token set. Nothing stands behind those two (below).
+- **The browser-side guards are the only barrier for trusted peers.** Nothing stands behind them for a page in the desk or phone browser, even with a
+  token set (below).
 - **Tailnet trust is coarse** — tagged devices and shared-in users count, as above.
 - **The Tailscale address is recognised by its shape**, a tailnet-range host route, not by asking Tailscale. Another VPN or a hostile DHCP server that gives
   this machine a CGNAT `/32` is still trusted. So is a neighbour on the same link that knows this machine's Tailscale address and sends to it there, if the OS
@@ -120,8 +88,7 @@ only take `local` away; every other verdict ignores it.
 - **Lookout** reaches the dashboard by this machine's tailnet host on a plain port, so it is a tailnet peer: it writes while the switch is on, or with the
   switch off when its configured bearer matches `ANSWER_TOKEN`.
 
-The trade-off: every connecting device needs the Tailscale app, so you can't hand the URL
-to someone who isn't on your tailnet.
+The trade-off of Tailscale: every connecting device needs the app, so you can't hand the URL to someone who isn't on your tailnet.
 
 > ⚠️ **If you pick a public tunnel instead** (ngrok, Cloudflare, …), understand what it
 > exposes: *every* read endpoint is open — full transcripts, chat history,
@@ -142,87 +109,32 @@ to someone who isn't on your tailnet.
 
 ## Browser-side guards
 
-Two refusals run in the request listener (`server/index.ts`) before any route, and one pair of headers goes on every response, all from
-`server/lib/request-guard.ts`. None of them is about other machines — the LAN/tailnet trust model above is unchanged — they stop a web page in *your own*
-browser from using the dashboard as a back door.
+Three checks run on every request, before any route or on every response, all from `server/lib/request-guard.ts`, whose header says what each one stops. None is
+about other machines; they stop a web page in *your own* browser from using the dashboard as a back door.
 
-- **Host allowlist (DNS rebinding).** A page on `evil.example` can re-point its own name at `127.0.0.1` and then read every open GET route as
-  same-origin; the browser still sends `Host: evil.example`. Allowed without config: a missing `Host`, IP literals, single-label names (`localhost`, a
-  tailnet short name, a LAN hostname), and `*.localhost`, `*.local`, `*.ts.net`. Anything else is a 403 naming `ALLOWED_HOSTS` — comma-separated exact
-  names, `.suffix` rules (which also match the apex) or `*` to switch the check off. `*` opens **every read route** to a rebinding page from any site
-  the browser visits; writes stay gated, because a loopback request under a name only `*` admitted never earns `local`, and the server prints a warning at
-  startup. Prefer a `.suffix` rule (`.ngrok.app`) over `*`. This is the prod twin of the [Vite guard](../workflows/tailscale-setup.md). The
-  `*.local` and single-label exemptions let LAN readers browse by those names; they are names a LAN peer can answer for, so on a loopback socket they
-  never earn `local` (see **Resolving the peer**).
-- **Cross-site writes (CSRF).** A trusted peer writes with no token and `readJsonBody` ignores Content-Type, so a `no-cors` `text/plain` POST from any
-  site open in that browser would reach the write routes without a preflight. Any non-GET/HEAD/OPTIONS request is refused when `Sec-Fetch-Site` is present and
-  is not `same-origin` or `none`, or — when it is absent — when `Origin` is present and its host differs from `Host` (`Origin: null` included). A request
-  carrying neither header is not a browser and passes, which is how the hooks and `curl` keep working. Another port on localhost counts as cross-site.
-- **Framing (clickjacking).** A site that showed the dashboard in a transparent iframe could steer your click onto **Run now** or a git push. The CSRF check
-  cannot see that: the framed page sends the POST itself, so it is `same-origin`. Every response therefore carries `X-Frame-Options: DENY` and
-  `Content-Security-Policy: frame-ancestors 'none'` (`FRAME_HEADERS`), and the browser refuses to show the frame. The listener sets them before the two
-  refusals; in dev, where Vite serves the page, `server.headers` in `vite.config.ts` does. Lookout's Viewer frames the dashboard on purpose and still works,
-  because it goes through Lookout's own proxy, which drops `X-Frame-Options` and puts the hub's origin in `frame-ancestors`. No setting allows another framer.
-
-The listener also turns a target `new URL` cannot parse (`GET //`, `//%zz`) into a 400; before that check it was an uncaught throw that took the process down.
+- **Host allowlist (DNS rebinding).** Loopback, IP literals, single-label names, `*.localhost`, `*.local` and `*.ts.net` pass without config; any other name is a
+  403 until `ALLOWED_HOSTS` lists it: an exact name, a `.suffix` rule (which also matches the apex) or `*`. `*` opens **every read route** to a rebinding page
+  from any site the browser visits; writes stay gated. Prefer a `.suffix` rule (`.ngrok.app`). This is the prod twin of the
+  [Vite guard](../workflows/tailscale-setup.md).
+- **Cross-site writes (CSRF).** A non-GET request that a browser sends for another site is a 403, another port on localhost included. A request with neither
+  `Sec-Fetch-Site` nor `Origin` is not a browser and passes, which is how the hooks and `curl` keep working.
+- **Framing (clickjacking).** Every response forbids framing, in dev through Vite's `server.headers`. Lookout's Viewer frames the dashboard on purpose and still
+  works, because it goes through Lookout's own proxy, which drops `X-Frame-Options` and puts the hub's origin in `frame-ancestors`. No setting allows another
+  framer.
 
 ## Which route am I on? (the origin badge)
 
-The Board card in the Sessions aside shows a small pill — `local`, `LAN`, `tailnet`, or `public` — saying how
-*your browser* reached the dashboard. `public` is tinted orange, since it's the one worth
-noticing.
-
-- **The same verdict the write gate uses.** `server/lib/origin.ts` (zero-dep, unit-tested in
-  `test/sessions/origin.test.ts`) resolves the peer with `resolvePeer` (above); the value rides on
-  `GET /api/health` as `HealthResponse.origin` and renders via
-  `components/OriginBadge.tsx`. Badge and gate share one function, so they can never disagree.
-- No Tailscale running ⇒ no peer reads `tailnet`, and the badge reads `local`
-  or `LAN`, or `public` for a peer it cannot place. Unreadable address ⇒ `unknown`; absent field (older server) ⇒ no badge at
-  all.
+The pill on the Board card of the Sessions aside is the write gate's own verdict on *your browser*. `public` is the one worth noticing: a tunnel, or an address
+the dashboard cannot place.
 
 Setting Tailscale up, publishing to the tailnet with `pnpm tailnet` and phone usage are in [tailscale-setup.md](../workflows/tailscale-setup.md).
 
-## Invariants
-
-- **⚠️ Classification order is load-bearing:** Tailscale's IPv6 range
-  `fd7a:115c:a1e0::/48` sits *inside* the generic ULA space `fc00::/7`, so the tailnet
-  check must run before the LAN check or every tailnet client reads `lan`.
-- **⚠️ A tailnet-range address proves nothing without the local one.** `100.64.0.0/10` is shared RFC 6598 space, so `resolvePeer` keeps `tailnet` only when the
-  connection arrived on an address `tailnetLocalAddresses` returns: tailnet-range and assigned as a host route (`/32`, or `/128` for IPv6), which is how
-  Tailscale assigns its own. A leased address carries a subnet mask instead. Interface names are not used, because macOS calls every VPN `utunN`. The
-  interfaces are read per request, since Tailscale goes up and down under a running server.
-- **⚠️ `X-Forwarded-For` is honoured only from a loopback socket, and read from the right.** `pnpm tailnet`
-  (`tailscale serve`) proxies on the host, so the socket is `127.0.0.1` and the peer's
-  real tailnet address survives only in that header — without it every tunnel user would
-  read `local`. The write gate decides on it, so the walk order is load-bearing: the
-  left-most entry is whatever the client sent, the right-most non-loopback entry is the one
-  the nearest proxy appended. Reading the left one would let a LAN client behind Vite claim
-  `100.x` and write; never switch back to first-hop parsing.
-- **⚠️ The dev proxy needs `xfwd: true`** (`vite.config.ts`). Vite reaches the API over
-  loopback, so without it every `pnpm dev` client — including a phone on the LAN —
-  classifies as `local`.
-- **⚠️ The dev proxy must stamp `X-Dashboard-Local-Address`** (its `configure` hook, beside `xfwd`) with `req.socket.localAddress`. The API sees only Vite's
-  loopback socket, so without the stamp a CGNAT neighbour who reaches Vite reads `tailnet` and writes. It is set on http-proxy's `start` event, which fires for
-  every request and before the headers are copied, so it replaces a value the client sent. Never move it to `proxyReq`: http-proxy skips that event for a
-  request with an `Expect` header, which let a client drop or forge the stamp (`test/infra/vite-proxy.test.ts`). It can only take `tailnet` away, never grant it.
-
 ## Gotchas
 
-- **`pnpm tailnet` needs no port typed or kept in sync, but a change of `WEB_PORT` leaves the old registration behind** — it reads `WEB_PORT` from
-  `.env` through `loadConfig`, and fronts nothing else. Run it again after a change: over HTTPS that moves 443 to the new port. A plain-HTTP listener keeps its
-  old number, and `up --http`, `down --http` and `status` name it with the command that removes it
-  ([tailscale-setup](../workflows/tailscale-setup.md#after-a-change-of-web_port)). Registering against a port nothing
-  is listening on is allowed and warned about, not refused — the registration persists,
-  and the phone sees a 502 until `pnpm dev` starts. If you edited `WEB_PORT` without
-  restarting `pnpm dev`, that is exactly the state you are in: config is read once, at
-  startup.
-- **The host must be awake.** Tailscale doesn't wake a sleeping machine; disable sleep
-  (or use `caffeinate`) if you rely on away-from-home access.
-- **Docker runs need `ANSWER_TOKEN` to write** — Tailscale runs on the host and forwards to the
-  published ports, and inside the container every client, the desk browser and the hooks
-  included, arrives from the bridge gateway and classifies `lan`. Set the token in the host
-  `.env` (both compose files forward it), in the browser, and in `~/.claude/hooks/dashboard-token` (`$CLAUDE_CONFIG_DIR/hooks/` when that variable
-  is set — the hooks and the installer both follow it). The hooks pass it to curl through a file descriptor (`-H @/dev/fd/N`), never on argv.
+- **After an edit of `WEB_PORT`, restart `pnpm dev` and run `pnpm tailnet` again.** Config is read once, at startup, and tailscaled keeps the old
+  registration ([tailscale-setup](../workflows/tailscale-setup.md#after-a-change-of-web_port)); until both are done the phone sees a 502.
+- **The host must be awake.** Tailscale doesn't wake a sleeping machine; disable sleep (or use `caffeinate`) if you rely on away-from-home access.
+- **Docker runs need `ANSWER_TOKEN` to write**, in three places: [docker](../workflows/docker.md#writes-need-answer_token).
 
 <!-- docs-sync:
   sources:
@@ -234,5 +146,5 @@ Setting Tailscale up, publishing to the tailnet with `pnpm tailnet` and phone us
     - package.json
     - scripts/tailnet.ts
   kind: subsystem
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: ecc8715bd13f0d75051afa114f75b44204c16785
 -->
