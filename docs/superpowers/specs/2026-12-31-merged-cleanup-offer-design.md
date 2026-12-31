@@ -6,7 +6,8 @@ Finished tasks leave a worktree and a branch behind until somebody runs `/git-sy
 that session offers to remove its worktree and branch, and a yes does it.
 
 **Goals:** one offer per merged PR, in the session that opened it, on the user's next message. A yes removes the worktree, the local branch and its copy on
-`origin`, if one is left, and nothing else.
+`origin`, if one is left, and nothing else. A session that was started inside that worktree cannot do this while it is open, so it says so once and asks
+nothing (§3).
 
 **Non-goals** (the first two are the user's calls):
 
@@ -31,18 +32,24 @@ missing tool or slow answer prints nothing, and the next message tries again.
 
 It prints the offer when all of these hold:
 
-1. Somebody can answer: not a routine run, no autopilot run in progress, and `no_dialog` says the session has a place to type.
+1. Somebody can answer: not a routine run, no autopilot run in progress, `no_dialog` says the session has a place to type, and `CLAUDE_CODE_ENTRYPOINT` is not
+   `sdk-cli`, which every `claude -p` stamps, also one started from a terminal.
 2. `GET /api/sessions/<id>/pr` (3 s limit) says the newest PR this session created is `merged`.
-3. This session was not told about that PR before. A marker per session under `<Claude root>/hooks/.merged-offer/` holds the last PR URL, written and pruned
-   the way `remote-decision-hook.sh` does its own.
+3. This session was not told about that PR before. A marker per session under `<Claude root>/hooks/.merged-offer/` holds the last PR URL, written
+   atomically and before the offer is printed: when it cannot be written, nothing is printed. A prompt that finds its PR in the marker touches the file, and
+   markers untouched for 90 days are pruned. The 7 days of `remote-decision-hook.sh` would ask twice about a branch the user kept.
 4. The repo of the session's cwd still has a local branch named like the PR's head, and its last commit is not newer than the merge.
-5. No worktree of that branch has uncommitted files.
+5. No worktree of that branch has uncommitted files, and the branch is not the one checked out in the main checkout, which `finish` never touches.
+6. `git-sync.mjs` is there: `../plugin/skills/git-sync/tools/git-sync.mjs` from the hook's own real path. That copy is as new as the hook, so it has `finish`;
+   the installed plugin is a snapshot and may not.
 
-When 4 or 5 fails, nothing is printed and no marker is written, so the offer can still come later. An open PR costs one local request per message; the server
+When 4, 5 or 6 fails, nothing is printed and no marker is written, so the offer can still come later. An open PR costs one local request per message; the server
 caches what `gh` said for up to 60 s, and a merged state for good.
 
 The text tells the model to do what the user asked first, then ask one question through AskUserQuestion (in prose when it has no such tool), naming the PR,
-branch and worktree path: **Remove them** or **Keep them**. It must not ask when the user's message carries on work on that branch. Only a yes to that question
+branch and worktree path (a branch without a worktree is named alone): **Remove them** or **Keep them**. It carries the whole command, quoted for the shell:
+`cd <main checkout> && node <git-sync.mjs> finish <branch>`. The `cd` matters, since a shell left in the worktree counts as a process there. The main checkout is the first entry of `git worktree list`. It must not ask when the user's
+message carries on work on that branch; the marker is spent all the same, on purpose, and the nightly run takes the branch. Only a yes to that question
 allows the cleanup. No answer, a skip or a no means keep, and the marker keeps the offer from coming back.
 
 ## 2. The cleanup
@@ -60,11 +67,15 @@ It must not clear or reuse the state of a full git-sync run in progress on the s
 
 ## 3. A session that lives inside the worktree
 
-It cannot remove the folder it runs in: `finish` would find the session's own process there and refuse. So on a yes:
+It cannot remove the folder it runs in: `finish` would find the session's own process there and refuse. So the hook's text has a line for a session that runs
+there. Its cwd does not tell: a session started in the main checkout whose shell moved into the worktree runs outside it, and is asked like any other. The hook
+reads the working directories of its ancestor processes instead, from the first one that is not a shell upwards (`lsof`, or `/proc`). When one is in the
+worktree, or they cannot be read and the session's cwd is there:
 
-- **Entered with EnterWorktree:** leave with `ExitWorktree`, `keep`, then run `finish`.
-- **Anything else,** a desktop session or a terminal started in the worktree: say that the folder stays until the session is closed, and that the nightly run
-  takes it. The branch stays with it, because git cannot delete a branch that a worktree has checked out.
+- **Entered with EnterWorktree:** ask, and on a yes leave with `ExitWorktree`, `keep`, then run `finish`.
+- **Anything else,** a desktop session or a terminal started in the worktree: ask nothing, because a yes could do nothing. Say in one sentence that the PR is
+  merged, that the folder stays until the session is closed, and that the nightly run takes it. The branch
+  stays with it, because git cannot delete a branch that a worktree has checked out.
 
 **Why the desktop app gets no answer of its own** (probed 2026-12-31, app build of that day). Its change-directory tool does move the CLI process, but the app
 starts that process through a helper, `Claude.app/Contents/Helpers/disclaimer`, whose own working directory stays in the old folder for as long as the process
@@ -74,8 +85,13 @@ lives, so `finish` still finds a process there. For a session in a worktree the 
 
 - Hook suite in `test/hooks/`: one case per condition in §1, each with its mirror (printed / not printed), plus the marker: once per PR, again for a new PR.
 - git-sync suite: `finish` on a squash-merged branch with a clean worktree; and kept with a reason for each of unmerged, newer commit, dirty, process inside,
-  open PR based on it. The trunk, other branches and other worktrees are unchanged after each.
-- `install-hooks.sh`: one link, one entry. The counts in `.claude/CLAUDE.md` and `docs/workflows/hooks-setup.md` go to eight scripts and ten entries.
+  open PR based on it, open PR on it, ignored files that count, and checked out in the main checkout. Also: a worktree used a minute ago goes; the copy on
+  `origin` goes, and one already gone is no error; each deletion is in `deleted.log` and has its recovery line; a run from a linked worktree is refused; and the
+  state files of a full run are byte-identical afterwards. The trunk, other branches and other worktrees are unchanged after each.
+  `pnpm test:skills` must be green.
+- `install-hooks.sh`: one link, one entry. The counts go to eight scripts and ten entries wherever they stand: `.claude/CLAUDE.md`,
+  `README.md`, `docs/overview.md`, `docs/workflows/remote-answer-setup.md`, `docs/workflows/hooks-setup.md` (also "Three of the seven", "Six of the seven"), the
+  headers of `install-hooks.sh` and `hook-common.sh`, and `test/hooks/install-hooks-settings.test.ts`, which asserts them.
 - `docs/workflows/hooks-setup.md` and git-sync's `SKILL.md` and `references/design.md` describe the offer and `finish`.
 
 ## Calls made here, to correct if wrong
