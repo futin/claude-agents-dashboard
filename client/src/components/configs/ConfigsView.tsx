@@ -30,6 +30,8 @@ export default function ConfigsView() {
   const [selectedKey, setSelectedKey] = usePersistedState<string | null>('configs.item', null);
   const [filter, setFilter] = useState('');
   const grid = useRef<HTMLDivElement>(null);
+  // Set by a pick in the list, spent by the effect that scrolls to it.
+  const revealPick = useRef(false);
   const narrow = useNarrow();
   // Which type the columns are showing — persisted like the section's other
   // state, resolved below so a filter that empties it cannot strand the page.
@@ -69,13 +71,16 @@ export default function ConfigsView() {
   }, [allGroups, selectedKey]);
 
   // Stacked single-column, column 3 opens *below* both lists — far enough down
-  // that picking an item looks like it did nothing. Bring it up. Deselecting
+  // that picking an item looks like it did nothing. Bring it up — from an effect,
+  // since the column is not mounted yet when the click handler runs. Deselecting
   // (clicking the open row again) unmounts the column, so there is nothing to
   // scroll to.
   useEffect(() => {
-    if (selectedKey === null) return;
+    // Only a pick scrolls. The key alone cannot say there was one: it is persisted, so it is also there on a return to the section, and it follows other tabs.
+    if (!revealPick.current) return;
+    revealPick.current = false;
     revealPane(grid.current?.querySelector('.mdetail'), narrow);
-    // Only a pick scrolls: crossing the breakpoint must not.
+    // Not on `narrow`: crossing the breakpoint must not scroll.
   }, [selectedKey]);
 
   if (loading && index === null) return <div className="mgmt-empty">loading config…</div>;
@@ -127,7 +132,11 @@ export default function ConfigsView() {
             selectedKey={selected !== null ? selected.entry.key : null}
             /* clicking the open item closes it — the only way back to two
                columns once the third has arrived */
-            onSelect={e => setSelectedKey(k => (k === e.key ? null : e.key))}
+            onSelect={e => {
+              const opens = e.key !== selectedKey;
+              revealPick.current = opens;
+              setSelectedKey(opens ? e.key : null);
+            }}
           />
         )}
         {selected !== null && <DetailPane entry={selected.entry} groupTitle={selected.groupTitle} />}

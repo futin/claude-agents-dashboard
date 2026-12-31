@@ -1,12 +1,13 @@
 /**
  * `ConfigsView` rendered in a browser with `/api/configs` stubbed: the open item is persisted under `configs.item`, so a reload reopens its file column,
- * and a stored key the scope no longer holds opens nothing (#750).
+ * and a stored key the scope no longer holds opens nothing (#750). On a narrow window only a pick scrolls the page to that column: not a return to the
+ * section, and not a pick another tab made (#1045).
  */
 import assert from 'node:assert';
 
-import { createElement } from 'react';
+import { act, createElement } from 'react';
 
-import { $, click, installDom, json, render, test, type Dom } from '../client-dom.js';
+import { $, click, installDom, json, render, settle, test, type Dom } from '../client-dom.js';
 
 const SKILL = { name: 'demo', description: 'a demo skill', path: '/home/u/.claude/skills/demo/SKILL.md', source: 'user' };
 const scope = { scope: 'global', root: '/home/u/.claude', skills: [SKILL], agents: [], commands: [], rules: [], hooks: [], memory: [], settings: [],
@@ -48,6 +49,55 @@ export async function run(): Promise<number> {
     assert.strictEqual(localStorage.getItem('configs.item'), JSON.stringify(SKILL.path));
     await click($(m.container, '.mitem'));
     assert.strictEqual(localStorage.getItem('configs.item'), 'null');
+    await m.unmount();
+  }));
+
+  // Every page scroll from here on, and a window whose width the case picks: `max-width` queries answer `narrow`, `prefers-reduced-motion` stays off.
+  const scrolls: string[] = [];
+  let narrow = false;
+  dom.window.Element.prototype.scrollIntoView = function (this: { className: string }) { scrolls.push(this.className); };
+  const matchMedia = (query: string) => ({ matches: narrow && query.includes('max-width'), addEventListener() {}, removeEventListener() {} });
+  for (const holder of [globalThis, dom.window]) (holder as unknown as { matchMedia: unknown }).matchMedia = matchMedia;
+
+  tally(await test('narrow: coming back to the section draws the open item and scrolls nothing; the next pick scrolls once (#1045)', async () => {
+    narrow = true;
+    const m = await mount(SKILL.path);
+    // The section switch: the view goes, the provider keeps the loaded index, so the file column is there at the view's first mount.
+    await m.rerender(createElement(ConfigsScopeProvider, null, null));
+    assert.ok(!m.container.querySelector('.mdetail'), 'the view is gone');
+    scrolls.length = 0;
+    await m.rerender(createElement(ConfigsScopeProvider, null, createElement(ConfigsView)));
+    assert.ok(m.container.querySelector('.mdetail'), 'file column drawn');
+    assert.deepStrictEqual(scrolls, [], 'nothing was picked');
+    await click($(m.container, '.mitem'));
+    assert.ok(!m.container.querySelector('.mdetail'), 'the click closed the open item');
+    assert.deepStrictEqual(scrolls, [], 'closing scrolls nothing');
+    await click($(m.container, '.mitem'));
+    assert.strictEqual(scrolls.length, 1, 'the pick scrolls once');
+    assert.match(scrolls[0], /mdetail/);
+    await m.unmount();
+  }));
+
+  tally(await test('narrow: a pick made in another tab opens the item here and scrolls nothing (#1045)', async () => {
+    narrow = true;
+    const m = await mount(null);
+    scrolls.length = 0;
+    const newValue = JSON.stringify(SKILL.path);
+    localStorage.setItem('configs.item', newValue);
+    await act(async () => { window.dispatchEvent(new StorageEvent('storage', { key: 'configs.item', newValue })); });
+    await settle();
+    assert.ok(m.container.querySelector('.mdetail'), 'file column drawn');
+    assert.deepStrictEqual(scrolls, []);
+    await m.unmount();
+  }));
+
+  tally(await test('wide: a pick opens the item beside the list and scrolls nothing', async () => {
+    narrow = false;
+    const m = await mount(null);
+    scrolls.length = 0;
+    await click($(m.container, '.mitem'));
+    assert.ok(m.container.querySelector('.mdetail'), 'file column drawn');
+    assert.deepStrictEqual(scrolls, []);
     await m.unmount();
   }));
 

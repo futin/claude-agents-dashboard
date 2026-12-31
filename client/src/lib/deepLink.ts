@@ -87,6 +87,8 @@ export interface DeepLink {
    * stored tab) and on every call after the first, so an effect that re-runs cannot re-apply it.
    */
   takeTab(): DeepLinkView | null;
+  /** Whether to scroll to the linked run: true on the first call when the link carries one, false on every later call and always without a run. */
+  takeRunReveal(): boolean;
 }
 
 /**
@@ -96,6 +98,7 @@ export interface DeepLink {
 export function createDeepLink(where: Where): DeepLink {
   let read: { session: string | null; view: DeepLinkView | null; run: string | null } | null = null;
   let tabTaken = false;
+  let runRevealed = false;
   const consume = () => {
     if (read) return read;
     const search = where.location.search;
@@ -118,6 +121,11 @@ export function createDeepLink(where: Where): DeepLink {
       tabTaken = true;
       const { session, view } = consume();
       return session ? null : view;
+    },
+    takeRunReveal: () => {
+      if (runRevealed || consume().run === null) return false;
+      runRevealed = true;
+      return true;
     }
   };
 }
@@ -149,4 +157,9 @@ export function deepLinkRun(): string | null {
 /** {@link DeepLink.takeTab} for this page: `AppShell` applies it to the `managementTab` or `routinesTab` setting once; `usage` has no tab to set. */
 export function takeDeepLinkTab(): DeepLinkView | null {
   return page().takeTab();
+}
+
+/** {@link DeepLink.takeRunReveal} for this page: the Runs list scrolls to the linked run once, however often it is mounted again. */
+export function takeDeepLinkRunReveal(): boolean {
+  return page().takeRunReveal();
 }

@@ -12,27 +12,26 @@ import SessionLink from './SessionLink';
 
 /**
  * The Runs page (spec §UI, screen 3): the window's newest {@link RUNS_PAGE} runs, grouped by day, and a page more per `Show 100 more`. A fan-out run is one row with its steps folded; a run with a
- * failed step starts open with only the failures listed and the ok ones counted. `focusRun` (a deep link's `&run=`) starts open and is scrolled to once —
- * the first time it is in the list, so widening the window or clearing a filter still reaches it; until then a note says it is not in the list.
+ * failed step starts open with only the failures listed and the ok ones counted. `focusRun` (a deep link's `&run=`) starts open and is scrolled to once per
+ * page load — the first time it is in the list, so widening the window or clearing a filter still reaches it; until then a note says it is not in the list.
+ * `takeReveal` answers true for that one scroll and is held outside this component, so coming back to Runs does not jump to the run again.
  */
-export default function RunsList({ query, rows, ctl, focusRun, onClearFilters }: {
-  query: RoutineRunsFilter; rows: RoutineJobRow[]; ctl: RoutineCtl; focusRun: string | null; onClearFilters: () => void;
+export default function RunsList({ query, rows, ctl, focusRun, takeReveal, onClearFilters }: {
+  query: RoutineRunsFilter; rows: RoutineJobRow[]; ctl: RoutineCtl; focusRun: string | null; takeReveal: () => boolean; onClearFilters: () => void;
 }) {
-  // Tied to the filter in state rather than by a `key` on this component: a remount would forget the folds and scroll to the linked run again.
+  // Tied to the filter in state rather than by a `key` on this component: a remount would forget the folds.
   const filterKey = JSON.stringify([query.days, query.job, query.outcome, query.runner]);
   const [page, setPage] = useState({ filterKey, limit: RUNS_PAGE });
   if (page.filterKey !== filterKey) setPage({ filterKey, limit: RUNS_PAGE });
   const { data, error } = useRoutineRuns({ ...query, limit: page.limit, focus: focusRun ?? '' });
   const [flip, setFlip] = useState<Record<string, boolean>>({});
   const focusRef = useRef<HTMLDivElement>(null);
-  const scrolled = useRef(false);
   const byName = new Map(rows.map(r => [r.name, r]));
 
   useEffect(() => {
-    // Latched only once the row is mounted: a first answer without the run must leave a later, wider one free to scroll.
-    if (scrolled.current || !focusRun || !data || !focusRef.current) return;
+    // Taken last, once the row is mounted: a first answer without the run must leave a later, wider one free to scroll.
+    if (!focusRun || !data || !focusRef.current || !takeReveal()) return;
     focusRef.current.scrollIntoView({ block: 'center' });
-    scrolled.current = true;
   }, [data, focusRun]);
 
   if (data === null) return <div className="git-empty">{error ? 'Couldn’t load the runs.' : 'Loading runs…'}</div>;
