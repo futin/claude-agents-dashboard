@@ -342,6 +342,7 @@ export async function run(): Promise<number> {
   })) p++; else f++;
 
   if (await test('a read-only folder cannot be edited either, and names already saved still show', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const home = twoAccounts();
     patchAccount(A, { name: 'Timify 1' }, { homeDir: home });
     const dir = path.dirname(fileOf(home));
@@ -484,6 +485,7 @@ export async function run(): Promise<number> {
     assert.equal(accountOf(home, B).removed, false);
     assert.equal(fs.readFileSync(fileOf(home), 'utf8'), before);
     fs.unlinkSync(lock);
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const dir = path.dirname(fileOf(home));
     fs.chmodSync(dir, 0o555);
     try {
@@ -553,6 +555,7 @@ export async function run(): Promise<number> {
   })) p++; else f++;
 
   if (await test('a folder this server may not enter, or whose identity it may not read, holds no new account back (#949)', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     for (const locked of ['.claude-old', '.claude-old/.claude.json']) {
       const home = twoAccounts();
       const old = path.join(home, '.claude-old');
@@ -576,6 +579,7 @@ export async function run(): Promise<number> {
   })) p++; else f++;
 
   if (await test('an account of the desktop app whose login may be in a folder we may not read is "desktop only" until it turns up there (#949)', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const entryOf = (home: string, id: string): any => JSON.parse(fs.readFileSync(fileOf(home), 'utf8')).accounts.find((a: any) => a.accountUuid === id);
     /** B's identity is locked and C is in no folder at all; `then` is what B's file holds once it can be read. */
     const unlock = (then: string): { home: string; opts: { homeDir: string; nowMs: number; desktopUuids: string[] } } => {
@@ -607,6 +611,7 @@ export async function run(): Promise<number> {
   })) p++; else f++;
 
   if (await test('the login that made an account "desktop only" is still looked for when the home or its folder can be seen one after the other (#949)', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const entryOf = (home: string): any => JSON.parse(fs.readFileSync(fileOf(home), 'utf8')).accounts.find((a: any) => a.accountUuid === B);
     const start = (homeLocked: boolean): { home: string; dir: string; identity: string; opts: { homeDir: string; nowMs: number; desktopUuids: string[] } } => {
       const home = twoAccounts();
@@ -643,6 +648,7 @@ export async function run(): Promise<number> {
   })) p++; else f++;
 
   if (await test('a folder another server was given in CLAUDE_CONFIG_DIR stays one to look in for a server that does not know of it (#949)', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const prev = process.env.CLAUDE_CONFIG_DIR;
     try {
       // Outside the home, and in it under a name the listing does not take for a login folder.
@@ -671,6 +677,7 @@ export async function run(): Promise<number> {
   })) p++; else f++;
 
   if (await test('a folder to look in stays while its identity is half-written, and goes when the folder is gone (#949)', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const home = twoAccounts();
     const dir = path.join(home, '.claude-b');
     const identity = path.join(dir, '.claude.json');

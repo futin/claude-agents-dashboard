@@ -76,6 +76,7 @@ export function run(): number {
   if (test('a folder that cannot be written says so instead of throwing', () => {
     const home = newHome();
     assert.equal(canRecordLaunches(home), true, 'the folder is made on first use');
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const dir = path.dirname(fileOf(home));
     fs.mkdirSync(dir);
     fs.chmodSync(dir, 0o555);

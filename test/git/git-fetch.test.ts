@@ -7,8 +7,8 @@
  * cwd-relative) and a tmp `$HOME` (the transcripts hang off it), turns the Claude-root filter off, and restores the runner, the clock override, the
  * settings and the module's own state either side. A case plants one transcript per repo and pins it with `setPinned`.
  *
- * The schedule cases drive `tickGitFetch` by hand with `overrideFetchClock(() => t)` and a `let t` the case advances; the timer's own `setInterval` is not
- * tested (it is one line over the tick).
+ * The schedule cases drive `tickGitFetch` by hand with `overrideFetchClock(() => t)` and a `let t` the case advances. The timer's own case replaces the global
+ * `setInterval` and calls the tick it was given, so no case waits for a real second.
  */
 import assert from 'node:assert';
 import { spawn } from 'node:child_process';
@@ -22,7 +22,7 @@ import { loadConfig } from '../../server/lib/config.js';
 import type { Config } from '../../server/lib/config.js';
 import {
   FETCH_ARGS, classifyFetchError, fetchAll, fetchInFlight, getFetchClock, isGitWatched, lastFetchFor, makeFetchRunner, markGitWatched, overrideFetchClock,
-  overrideFetchRunner, resetGitFetch, tickGitFetch,
+  overrideFetchRunner, resetGitFetch, startGitFetchTimer, stopGitFetchTimer, tickGitFetch,
 } from '../../server/lib/git-fetch.js';
 import { gitBin } from '../../server/lib/git-bin.js';
 import { repoIdentity } from '../../server/lib/git-identity.js';
@@ -1105,6 +1105,54 @@ export async function run(): Promise<number> {
       assert.strictEqual(bothReleased, true);
       again();
       assert.strictEqual(anyRepoLockHeld(), false);
+    });
+  }));
+
+  check(await test('the timer: a second start replaces the first, one unref\'d second apart; a tick that throws is no unhandled rejection; stop leaves none', async () => {
+    await withGitFetch(async ({ cfg }) => {
+      interface Interval { tick: () => void; ms: number; unrefs: number }
+      const live = new Set<Interval>();
+      const real = { set: globalThis.setInterval, clear: globalThis.clearInterval };
+      const escaped: unknown[] = [];
+      const onRejection = (r: unknown): void => { escaped.push(r); };
+      process.on('unhandledRejection', onRejection);
+      globalThis.setInterval = ((tick: () => void, ms: number) => {
+        const made = { tick, ms, unrefs: 0, unref() { this.unrefs++; return this; } };
+        live.add(made);
+        return made;
+      }) as unknown as typeof setInterval;
+      globalThis.clearInterval = ((made: Interval) => { live.delete(made); }) as unknown as typeof clearInterval;
+      try {
+        startGitFetchTimer(cfg);
+        startGitFetchTimer(cfg);
+        assert.deepStrictEqual([...live].map(i => [i.ms, i.unrefs]), [[1000, 1]]);
+        const [{ tick }] = live;
+
+        setSecs(60);
+        let reads = 0;
+        overrideFetchClock(() => { reads++; return 1_000_000; });
+        markGitWatched();
+        reads = 0;
+        tick();
+        assert.ok(reads > 0, 'the interval runs the tick, which asks the clock');
+        // Nobody awaits the fetch that tick started, so it has to be over before the clock throws: its own rejection would be counted as the timer's.
+        await until(() => !fetchInFlight(), 'the ticked fetch to end');
+
+        let threw = 0;
+        overrideFetchClock(() => { threw++; throw new Error('no clock'); });
+        tick();
+        await sleep(20);
+        assert.ok(threw > 0, 'the tick met the clock that throws');
+        assert.deepStrictEqual(escaped, []);
+
+        stopGitFetchTimer();
+        assert.strictEqual(live.size, 0);
+      } finally {
+        stopGitFetchTimer();
+        globalThis.setInterval = real.set;
+        globalThis.clearInterval = real.clear;
+        process.off('unhandledRejection', onRejection);
+      }
     });
   }));
 

@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { SHARED_ITEMS } from '../../server/lib/account-folders.js';
 import {
@@ -13,10 +14,12 @@ import {
 import { machineAccounts } from '../../server/lib/account-of.js';
 import { patchAccount } from '../../server/lib/account-store.js';
 import { testAsync } from '../api-harness.js';
+import { runTsx } from '../tsx-child.js';
 
 const A = 'aaaaaaaa-1111-4111-8111-111111111111';
 const B = 'bbbbbbbb-2222-4222-8222-222222222222';
 const C = 'cccccccc-3333-4333-8333-333333333333';
+const LOGIN_MODULE = pathToFileURL(path.resolve(import.meta.dirname, '..', '..', 'server', 'lib', 'account-login.ts')).href;
 const DIRS = ['agents', 'commands', 'hooks', 'plugins', 'skills', 'projects'];
 
 class FakeChild extends EventEmitter implements SignInChild {
@@ -460,6 +463,43 @@ export async function run(): Promise<number> {
     await over();
     assert.deepEqual([signInState()?.accountUuid, signInState()?.state], [B, 'already']);
     mainIsWhole(b);
+  }))) p++; else f++;
+
+  // In a process of its own: `process.emit('exit')` here would run every other exit hook of the test run too.
+  if (await testAsync('a server that exits while a sign-in is open stops Claude and removes the folder it made', () => bed(async b => {
+    const signals = b.path('signals'), made = b.path('.claude-account3'), script = b.path('exits.mts');
+    fs.writeFileSync(script, `
+      import { EventEmitter } from 'node:events';
+      import fs from 'node:fs';
+      const { setSignInDeps, signInState, startSignIn } = await import(${JSON.stringify(LOGIN_MODULE)});
+      setSignInDeps({ spawner: () => {
+        const child = Object.assign(new EventEmitter(), { kill: (s: string) => { fs.appendFileSync(${JSON.stringify(signals)}, s); return true; } });
+        process.nextTick(() => child.emit('spawn'));
+        return child;
+      } });
+      const started = await startSignIn({ command: 'claude' });
+      console.log(JSON.stringify([started, signInState()?.state, fs.existsSync(${JSON.stringify(made)})]));
+      process.exit(0);
+    `);
+    const r = runTsx([script]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), [{ ok: true }, 'waiting', true]);
+    assert.equal(fs.readFileSync(signals, 'utf8'), 'SIGTERM');
+    assert.ok(!fs.existsSync(made));
+    mainIsWhole(b);
+  }))) p++; else f++;
+
+  if (await testAsync('a home where no login folder can be made says so, starts nothing, and is asked again by the next start', () => bed(async b => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
+    fs.chmodSync(b.home, 0o555);
+    try {
+      assert.deepEqual(await start({}), { ok: false, error: 'a login folder cannot be made here' });
+      assert.deepEqual([b.starts.length, signInState(), await cancelSignIn()], [0, null, false]);
+    } finally {
+      fs.chmodSync(b.home, 0o755);
+    }
+    assert.deepEqual(await start({}), { ok: true });
+    assert.equal(b.starts[0]!.dir, b.path('.claude-account3'));
   }))) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

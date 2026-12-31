@@ -236,6 +236,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (shell('shell: a failed ledger write still never pushes the same episode twice, and never throws', ({ sent, home, file }) => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const ro = path.dirname(file);
     fs.mkdirSync(ro, { recursive: true });
     fs.chmodSync(ro, 0o555);

@@ -112,6 +112,8 @@ export async function run(): Promise<number> {
     const cases: [unknown[], string | null, string][] = [
       [[rateLimit], 'rate-limit', 'error: rate_limit'],
       [[assistantText('API Error: 429 {"type":"error"}', { isApiErrorMessage: true })], 'rate-limit', '429 text on an API error'],
+      [[assistantText('Rate limit exceeded', { isApiErrorMessage: true })], 'rate-limit', '"rate limit" text on an API error'],
+      [[assistantText('usage limit reached', { isApiErrorMessage: true })], 'rate-limit', '"usage limit" text on an API error'],
       [[assistantText('the rate limit is fine')], null, 'an ordinary reply mentioning rate limit'],
       [[assistantText('API Error: 500 overloaded', { isApiErrorMessage: true, error: 'server_error' })], null, 'server_error'],
       [[rejected], 'rejected', 'rejected tool use'],

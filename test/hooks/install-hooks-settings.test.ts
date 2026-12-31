@@ -527,6 +527,7 @@ export function run(): number {
   // A file locked read-only against edits is still merged into, stays read-only, and leaves no temp file behind — copying the mode onto the temp file
   // first made its write fail while the installer printed "written" and exited 0 (#599 review).
   if (test('a 0444 settings.json is installed into and stays 0444, with no temp file left', fresh(s => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root may write a 0444 file, so the installer leaves it 0644)'); return; }
     write(s, FOREIGN);
     fs.chmodSync(s.settings, 0o444);
     const r = install(s);
@@ -567,6 +568,7 @@ export function run(): number {
   if (test('a symlinked settings.json keeps its target’s mode: 0600 stays 0600, 0444 stays 0444', fresh(s => {
     const target = linkSettings(s, JSON.stringify(FOREIGN, null, 2) + '\n');
     for (const [mode, flags, rows] of [[0o600, [], ENTRY_ROWS.length], [0o444, ['--uninstall'], 0]] as [number, string[], number][]) {
+      if (mode === 0o444 && process.getuid?.() === 0) { console.log('    (skipped: root may write a 0444 file, so the installer leaves it 0644)'); continue; }
       fs.chmodSync(target, mode);
       const r = install(s, ...flags);
       assert.strictEqual(r.status, 0, r.out);

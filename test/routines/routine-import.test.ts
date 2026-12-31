@@ -187,6 +187,7 @@ export function run(): number {
     assert.strictEqual(marker(s).count, 0);
   });
   t('a crash mid-import leaves no jobs/ and no marker; the next call cleans the temp folder and imports both', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const s = sandbox();
     const old = path.join(s.home, 'claude-global', 'routines');
     plant(old, { 'a.md': ENABLED_BOTH, 'b.md': ENABLED_BOTH });
