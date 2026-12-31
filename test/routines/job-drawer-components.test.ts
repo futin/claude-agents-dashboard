@@ -47,6 +47,9 @@ export async function run(): Promise<number> {
   const wait = (ms = 20) => act(async () => { await new Promise(r => setTimeout(r, ms)); });
   const back = async () => { await act(async () => { window.history.back(); }); await wait(); };
 
+  // One store for the whole process: a suite that ran before may have left its token in it.
+  answerTokenStore.set('');
+
   let listing: RoutinesResponse = routines;
   /** Answers a PUT, POST or DELETE of a job; the tests of late replies set it. */
   let write: () => unknown = () => json({}, 404);
