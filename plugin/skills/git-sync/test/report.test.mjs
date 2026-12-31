@@ -671,14 +671,18 @@ test('B5.5 an unreadable ruleset warns that the trunk was treated as PR-only', (
 })
 
 test('B5.5b a GitHub survey with gh absent warns that open-PR protection was off; any other survey does not', (t) => {
-  const reportFor = (remoteKind, gh) => {
+  const reportFor = (remoteKind, gh, downgraded = false) => {
     const w = world(t)
-    writeStates(w, { survey: { ...surveyPrOnly(0, null, 'no-rule'), trunkPrOnly: false, remoteKind, gh } })
+    writeStates(w, { survey: { ...surveyPrOnly(0, null, 'no-rule'), trunkPrOnly: false, remoteKind, gh, downgraded } })
     return reportOf(w).markdown
   }
+  const warningsOf = (markdown) => markdown.split('## Warnings\n')[1]?.split('\n## ')[0].trim()
+  const off = 'gh absent: open-PR protection was off; merged branches were judged by git proofs only'
   const absent = reportFor('github', 'absent')
-  const warnings = absent.split('## Warnings\n')[1]?.split('\n## ')[0].trim()
-  assert.equal(warnings, 'gh absent: open-PR protection was off; merged branches were judged by git proofs only', absent)
+  assert.equal(warningsOf(absent), `${off}; no branch with a copy on origin was deleted`, absent)
+  // A downgraded repo deletes nothing on origin anyway, so there the second half would say nothing.
+  const downgraded = reportFor('github', 'absent', true)
+  assert.ok(warningsOf(downgraded).split('\n').includes(off), downgraded)
 
   for (const [remoteKind, gh] of [['github', 'ok'], ['github', 'unavailable'], ['other', 'absent']]) {
     const markdown = reportFor(remoteKind, gh)
