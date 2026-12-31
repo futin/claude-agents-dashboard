@@ -1,5 +1,5 @@
 /** `ResumePanel` mounted in a browser: the ended-session composer, the suggestion and next-step routes into it, `onDraft`, the resume POST from the button
- * and from Enter, the "resuming" note and its 15s reset, and the token prompt and error lines a refused resume draws. */
+ * and from Enter, the "resuming" note and its 15s reset, the token prompt and error lines a refused resume draws, and the minimised stub. */
 import assert from 'node:assert';
 
 import { act, createElement as h, useState } from 'react';
@@ -66,6 +66,7 @@ export async function run(): Promise<number> {
   const mount = (props: Props = {}) => render(h(ResumePanel, { session: SESSION, suggestion: null, ...props }));
   const box = (m: Mounted) => $<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback');
   const send = (m: Mounted) => $<HTMLButtonElement>(m.container, '.qp-actions .qp-send');
+  const minimise = (m: Mounted) => $<HTMLButtonElement>(m.container, '[aria-label="Minimise this panel"]');
   const spawnBodies = () => dom.calls.filter(c => c.url === '/api/spawn').map(c => JSON.parse(String(c.init?.body)));
 
   try {
@@ -250,6 +251,39 @@ export async function run(): Promise<number> {
       assert.strictEqual(headers.Authorization, 'Bearer tok-r');
       await m.unmount();
       localStorage.clear();
+    }));
+
+    tally(await test('minimise leaves a one-line stub and takes the composer off; expanding brings the typed text back', async () => {
+      serve();
+      const m = await mount({ suggestion: 'ship it' });
+      await typeInto(box(m), 'half a reply');
+      await click(minimise(m));
+      assert.ok(m.container.querySelector('textarea') === null, 'no composer in the stub');
+      assert.strictEqual($(m.container, '.qpanel.min.resume .qp-badge').textContent, 'session ended');
+      assert.strictEqual($(m.container, '.qpanel.min .qp-hint').textContent, 'tap to send a follow-up');
+      assert.strictEqual(composer.at(-1), false);
+      await click($(m.container, '.qp-minrow'));
+      assert.strictEqual(box(m).value, 'half a reply');
+      assert.strictEqual(composer.at(-1), true);
+      await m.unmount();
+    }));
+
+    tally(await test('minimise is locked while a resume or a continue is out, so a refusal always has a panel to show in', async () => {
+      let answer: (v: unknown) => void = () => {};
+      serve(() => new Promise(r => { answer = r; }));
+      const other = { accountUuid: 'acc-2', name: 'Second' } as ContinueOffer['targets'][number];
+      const m = await mount({ continueOn: { copy: false, targets: [other] } });
+      await typeInto(box(m), 'carry on');
+      for (const [start, error] of [['.qp-actions .qp-send', '.qp-note'], ['.cont-go', '.cont-err']]) {
+        assert.strictEqual(minimise(m).disabled, false, start);
+        await click($(m.container, start));
+        assert.strictEqual(minimise(m).disabled, true, `${start}: locked while out`);
+        await act(async () => { answer(json({ error: 'no room' }, 409)); });
+        await settle();
+        assert.strictEqual(minimise(m).disabled, false, `${start}: free once answered`);
+        assert.strictEqual($(m.container, error).textContent, 'no room');
+      }
+      await m.unmount();
     }));
 
     tally(await test('a dictated take is appended to the box', async () => {

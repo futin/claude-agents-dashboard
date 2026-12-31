@@ -33,6 +33,10 @@ export function run(): number {
     assert.strictEqual(collapsedSummary({ kind: 'message', secsLeft: 42 }), 'closes in 42s');
   })) p++; else f++;
 
+  if (test('an ended session says what expanding is for', () => {
+    assert.strictEqual(collapsedSummary({ kind: 'resume' }), 'tap to send a follow-up');
+  })) p++; else f++;
+
   if (test('a long window counts down in minutes', () => {
     assert.strictEqual(collapsedSummary({ kind: 'message', secsLeft: 180 }), 'closes in 3m');
   })) p++; else f++;
