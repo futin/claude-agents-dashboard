@@ -122,7 +122,8 @@ test('IS5 nothing starts for a remote that is not GitHub or once gh was found ab
 const FRESH = (n) => `issue #${n} closed less than 24 hours ago`
 const LATE = (n) => `issue #${n} closed, but the branch has a later commit`
 const EARLY = (n) => `issue #${n} closed, but the branch is older than the issue`
-const DIRTY = (n) => `issue #${n} closed, but its worktree has uncommitted or ignored files`
+const IGNORED = (n) => `issue #${n} closed, but its worktree has ignored files`
+const EDITED = (n) => `issue #${n} closed, but its worktree has a file changed after the issue closed`
 
 test('IS6 issueHold: a day after the closing, both ends of the issue included, the first reason that applies', () => {
   const closed = { createdAt: 500000, closedAt: 1000000 }
@@ -170,7 +171,7 @@ test('IS7 survey --source github: only a branch that passes every line is done, 
   assert.deepEqual(s.autoModes, { merged: false, clean: false, source: 'github' })
   const kept = {
     'open/811': null, 'gone/812': null, 'fresh/813': FRESH(813), 'late/814': LATE(814), 'late/815': LATE(815), 'early/816': EARLY(816), 'review/817': null,
-    'lock/818': null, 'landed/820': null, 'new/821': null, 'dirty/822': DIRTY(822), 'twice/823': DIRTY(823), 'late/801-again': LATE(801),
+    'lock/818': null, 'landed/820': null, 'new/821': null, 'dirty/822': IGNORED(822), 'twice/823': EDITED(823), 'late/801-again': LATE(801),
   }
   for (const [name, why] of Object.entries(kept)) {
     const rec = recs.get(name)

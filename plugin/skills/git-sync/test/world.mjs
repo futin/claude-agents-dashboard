@@ -357,6 +357,16 @@ export function world(t, { host = 'github.com' } = {}) {
     fs.chmodSync(file, 0o755)
   }
 
+  // Puts a `git` in front of the real one that runs a line of shell before or after each call with the argument `word`. `before` may `exit`, and the call is
+  // then not made; whatever `after` does, the call's own exit code stands.
+  function hookGit(word, { before = ':', after = ':' }) {
+    const file = path.join(stubsDir, 'git')
+    const real = `'${path.join(binDir, 'git')}' "$@"`
+    const lines = ['#!/bin/sh', `case " $* " in *' ${word} '*)`, before, real, 'code=$?', after, 'exit $code;;', 'esac', `exec ${real}`, '']
+    fs.writeFileSync(file, lines.join('\n'), { mode: 0o755 })
+    fs.chmodSync(file, 0o755)
+  }
+
   // Signs every commit made from here on with a fake gpg, and turns `log.showSignature` on: git then prints the three verifier lines before each signed
   // commit it logs, on stdout. The program answers git's two calls, `-bsau <key>` to sign and `--verify` to check.
   function signCommits() {
@@ -413,5 +423,5 @@ export function world(t, { host = 'github.com' } = {}) {
     return context(dir, { env })
   }
 
-  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, ghKnows, calls, cli, start, stallPush, partialClone, logFetches, logGit, failGit, signCommits, stubLfs, ctx, rules }
+  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, ghKnows, calls, cli, start, stallPush, partialClone, logFetches, logGit, failGit, hookGit, signCommits, stubLfs, ctx, rules }
 }

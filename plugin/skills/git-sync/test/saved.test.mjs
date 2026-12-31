@@ -4,8 +4,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
-import { world } from './world.mjs'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { world, issueNode } from './world.mjs'
 import { inspectWorktree, repo, saveWorktree } from '../tools/git-sync.mjs'
 
 const BRANCH = 'backlog/901'
@@ -411,7 +412,7 @@ test('SW9 an edit of the same size in the second the index was written is saved'
   assert.equal(blob(s, `${sha}^2:one.txt`).toString(), 'aaaa\n')
 })
 
-test('SW10 an edit that a file monitor missed is saved', (t) => {
+test('SW9b an edit that a file monitor missed is saved', (t) => {
   const s = setup(t)
   const hook = path.join(s.w.root, 'monitor')
   fs.writeFileSync(hook, `#!/bin/sh\nprintf 'token\\0'\n`, { mode: 0o755 })
@@ -426,7 +427,7 @@ test('SW10 an edit that a file monitor missed is saved', (t) => {
   assert.equal(blob(s, `${sha}:one.txt`).toString(), 'changed\n')
 })
 
-test('SW11 a config that hides untracked files does not hide them from the save', (t) => {
+test('SW9c a config that hides untracked files does not hide them from the save', (t) => {
   const s = setup(t)
   s.git('config', 'status.showUntrackedFiles', 'no')
   s.write('new/file.txt', 'new\n')
@@ -435,7 +436,7 @@ test('SW11 a config that hides untracked files does not hide them from the save'
   assert.equal(blob(s, `${sha}:new/file.txt`).toString(), 'new\n')
 })
 
-test('SW12 a save whose tree was never stored, or whose ref cannot be written, throws', (t) => {
+test('SW9d a save whose tree was never stored, or whose ref cannot be written, throws', (t) => {
   const s = setup(t)
   dirty(s)
   const looked = inspectWorktree(s.r, s.wt, CLOSED_AT)
@@ -443,4 +444,363 @@ test('SW12 a save whose tree was never stored, or whose ref cannot be written, t
   const stored = inspectWorktree(s.r, s.wt, CLOSED_AT, { store: true })
   s.w.git(s.w.a, 'update-ref', `refs/git-sync/saved/${BRANCH}`, 'HEAD')
   assert.throws(() => saveWorktree(s.r, BRANCH, stored), /update-ref/)
+})
+
+// From here on the whole way through the CLI (R76): issue 901 was closed 3 days ago, and its branch still has a worktree with edits.
+const DAY = { GIT_SYNC_WORKTREE_REST_SECS: '86400' }
+const SURVEY = ['survey', '--source', 'github', '--no-questions']
+const CLOSED = 'issue #901 closed, but its worktree'
+
+function phase(w, args, env) {
+  const { status, stdout, stderr, json } = w.cli(w.a, args, env)
+  assert.equal(status, 0, stdout + stderr)
+  return json
+}
+const outcomes = ({ results }) => results.map((r) => [r.kind, r.target, r.status, r.reason])
+const savedRefs = (w) => {
+  const out = w.git(w.a, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/git-sync/')
+  return out.split('\n').filter(Boolean).map((line) => line.split(' '))
+}
+const heads = (w, dir) => w.git(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/').split('\n')
+const record = (s) => s.branches.find((b) => b.name === BRANCH)
+const read = (dir, file) => fs.readFileSync(path.join(dir, file), 'utf8')
+
+function tree(w, name) {
+  const wt = path.join(fs.realpathSync(w.root), name)
+  w.git(w.a, 'worktree', 'add', '-q', '-f', wt, BRANCH)
+  return wt
+}
+// Writes a file into a worktree, with a time before the closing as everything there gets.
+function edit(wt, file = 'one.txt', content = 'edited\n') {
+  fs.writeFileSync(path.join(wt, file), content)
+  backdate(wt)
+}
+
+// `backlog/901` in the worktree `<root>/wt x`, its one commit `days` old, with one edit there. `merged`: that commit is on the trunk, and on origin's too
+// unless `published` is false. `unstarted`: the branch has no commit of its own. `pushed`: origin has the branch.
+function leftover(t, { days = 10, merged = false, published = true, unstarted = false, pushed = false } = {}) {
+  const w = world(t)
+  const { git, a } = w
+  fs.appendFileSync(path.join(a, '.git', 'info', 'exclude'), '.env\n')
+  for (const name of ['one', 'two']) w.commit(a, { file: `${name}.txt`, content: `${name}\n`, msg: name, daysAgo: 20 })
+  git(a, 'push', '-q', 'origin', 'main')
+  git(a, 'switch', '-q', '-c', BRANCH)
+  if (!unstarted) w.commit(a, { file: 'work.txt', content: 'work\n', msg: 'work', daysAgo: days })
+  git(a, 'switch', '-q', 'main')
+  if (merged) git(a, 'merge', '-q', '--ff-only', BRANCH)
+  if (merged && published) git(a, 'push', '-q', 'origin', 'main')
+  if (pushed) git(a, 'push', '-q', 'origin', BRANCH)
+  const wt = tree(w, 'wt x')
+  edit(wt)
+  w.ghKnows({}, { issues: { 901: issueNode() } })
+  return { w, wt, tip: git(a, 'rev-parse', BRANCH) }
+}
+async function processIn(t, dir) {
+  const child = spawn('/bin/sleep', ['120'], { cwd: dir, stdio: 'ignore' })
+  t.after(() => child.kill('SIGKILL'))
+  await once(child, 'spawn')
+}
+function planned(w) {
+  phase(w, SURVEY)
+  return phase(w, ['plan']).actions
+}
+
+test('SW10 a dirty worktree of a done issue is saved, removed, and its branch deleted', (t) => {
+  const { w, wt, tip } = leftover(t)
+  edit(wt, 'new.txt', 'new\n')
+  const asking = phase(w, ['survey', '--source', 'github'])
+  assert.deepEqual([asking.rounds, asking.unattended, asking.auto], [[], {}, { issueDone: [BRANCH] }])
+  const s = phase(w, SURVEY)
+  assert.deepEqual([s.issueDoneSet, s.mergedSet, s.rounds, s.unasked], [[BRANCH], [], [], []])
+  assert.deepEqual(savedRefs(w), [], 'a survey saves nothing')
+
+  assert.deepEqual(phase(w, ['plan']).actions, [
+    { kind: 'remove-worktree', target: wt, expectTip: tip, force: true, expectDirty: 2, basis: 'issue-done', issue: 901, branch: BRANCH, save: true },
+    { kind: 'delete-local', target: BRANCH, expectTip: tip, basis: 'issue-done', issue: 901 },
+  ])
+  const applied = phase(w, ['apply'])
+  assert.deepEqual(outcomes(applied), [['remove-worktree', wt, 'done', null], ['delete-local', BRANCH, 'done', null]])
+  const [[ref, sha], ...more] = savedRefs(w)
+  assert.deepEqual(more, [])
+  assert.match(ref, /^refs\/git-sync\/saved\/backlog\/901\/\d{8}-\d{6}$/)
+  assert.deepEqual(applied.results[0].saved, { ref, sha })
+  assert.equal(fs.existsSync(wt), false)
+  assert.deepEqual(heads(w, w.a), ['main'])
+  assert.equal(w.git(w.a, 'show', `${ref}:one.txt`), 'edited')
+  assert.equal(w.git(w.a, 'show', `${ref}:new.txt`), 'new')
+  assert.equal(w.git(w.a, 'rev-parse', `${ref}^1`), tip)
+})
+
+test('SW11 the report and the log say where the edits went', (t) => {
+  const { w, wt } = leftover(t)
+  planned(w)
+  phase(w, ['apply'])
+  const [[ref, sha]] = savedRefs(w)
+  const { markdown } = phase(w, ['report'])
+  assert.ok(markdown.includes(`\n- ${wt}: removed, its edits saved as ${ref}\n  \`git worktree add '${wt}' ${sha}\`\n`), markdown)
+  const lines = read(w.a, '.git/git-sync/deleted.log').trim().split('\n').map((line) => line.split('\t'))
+  assert.deepEqual(lines.map((f) => [f.length, f[2], f[3]]), [[5, BRANCH, 'saved'], [5, BRANCH, 'local']])
+  assert.equal(lines[0][4], sha)
+})
+
+test('SW12 a path with a space gives a command that works', (t) => {
+  const { w, wt } = leftover(t)
+  planned(w)
+  phase(w, ['apply'])
+  assert.equal(fs.existsSync(wt), false)
+  const line = /^ {2}`(git worktree add .*)`$/m.exec(phase(w, ['report']).markdown)[1]
+  const res = spawnSync('/bin/sh', ['-c', line], { cwd: w.a, env: w.env, encoding: 'utf8' })
+  assert.equal(res.status, 0, res.stderr)
+  assert.equal(read(wt, 'one.txt'), 'edited\n')
+})
+
+// Each case fails one line. A branch 45 days old is abandoned, and the reason of one of those also gets R75's own words about who uses its worktree.
+const OPEN = { ...issueNode(), state: 'OPEN', stateReason: null, closedAt: null }
+const KEEPS = {
+  'a file newer than the closing': {
+    spoil: ({ wt }) => fs.utimesSync(path.join(wt, 'one.txt'), daysAgo(2), daysAgo(2)), why: `${CLOSED} has a file changed after the issue closed`,
+  },
+  'a key': { spoil: ({ wt }) => edit(wt, 'notes.txt', `key ${AWS_TOKEN}\n`), why: `${CLOSED} holds a secret, junk or too large file` },
+  'an ignored file': { spoil: ({ wt }) => edit(wt, '.env', 'KEY=1\n'), why: `${CLOSED} has ignored files` },
+  'a worktree used recently': { env: DAY, why: `${CLOSED} was used in the last 24 hours` },
+  'a process in it': { spoil: ({ wt }, t) => processIn(t, wt), why: new RegExp(`limit; ${CLOSED} is in use: sleep \\(pid \\d+, under a minute\\)$`) },
+  'an open issue': { spoil: ({ w }) => w.ghKnows({}, { issues: { 901: OPEN } }), why: null },
+  'no --source github': { flags: ['survey', '--no-questions'], why: null },
+}
+for (const [name, { spoil = () => {}, env, flags = SURVEY, why }] of Object.entries(KEEPS)) {
+  test(`SW13 each line alone keeps the worktree and branch, and writes no ref: ${name}`, async (t) => {
+    const x = leftover(t, { days: 45 })
+    await spoil(x, t)
+    const s = phase(x.w, flags, env)
+    const { reason } = record(s)
+    assert.deepEqual(s.issueDoneSet ?? [], [])
+    if (why instanceof RegExp) assert.match(reason, why)
+    else if (why !== null) assert.ok(reason.endsWith(`limit; ${why}`), reason)
+    else assert.doesNotMatch(reason, /issue #/)
+    assert.deepEqual(phase(x.w, ['plan'], env).actions, [])
+    phase(x.w, ['apply'], env)
+    assert.deepEqual([fs.existsSync(x.wt), heads(x.w, x.w.a), savedRefs(x.w)], [true, [BRANCH, 'main'], []])
+  })
+}
+
+test('SW14 one worktree that cannot be saved keeps the whole branch', (t) => {
+  const { w, wt } = leftover(t)
+  const second = tree(w, 'wt y')
+  edit(second, 'notes.txt', 'fine\n')
+  assert.deepEqual(phase(w, SURVEY).issueDoneSet, [BRANCH], 'two that can be saved')
+  edit(second, 'notes.txt', `key ${AWS_TOKEN}\n`)
+  const s = phase(w, SURVEY)
+  assert.deepEqual(s.issueDoneSet, [])
+  assert.ok(record(s).reason.endsWith(`${CLOSED} holds a secret, junk or too large file`), record(s).reason)
+  assert.deepEqual(phase(w, ['plan']).actions, [])
+  phase(w, ['apply'])
+  assert.deepEqual([fs.existsSync(wt), fs.existsSync(second), savedRefs(w)], [true, true, []])
+})
+
+test('SW14 a clean second worktree that a process runs in, or that was used recently, keeps the whole branch', async (t) => {
+  const { w, wt } = leftover(t)
+  const second = tree(w, 'wt y')
+  assert.deepEqual(phase(w, SURVEY).issueDoneSet, [BRANCH], 'a clean one that nobody uses')
+
+  const gitDir = w.git(wt, 'rev-parse', '--absolute-git-dir')
+  for (const file of fs.readdirSync(gitDir, { recursive: true })) fs.utimesSync(path.join(gitDir, file), daysAgo(5), daysAgo(5))
+  const used = phase(w, SURVEY, DAY)
+  assert.deepEqual([used.worktrees.map((x) => x.rested), used.issueDoneSet], [[true, false], []])
+  assert.ok(record(used).reason.endsWith(`${CLOSED} was used in the last 24 hours`), record(used).reason)
+
+  await processIn(t, second)
+  const s = phase(w, SURVEY)
+  assert.deepEqual(s.issueDoneSet, [])
+  assert.match(record(s).reason, /its worktree is in use: sleep/)
+  assert.deepEqual(phase(w, ['plan']).actions, [])
+  phase(w, ['apply'])
+  assert.deepEqual([fs.existsSync(wt), fs.existsSync(second), savedRefs(w)], [true, true, []])
+})
+
+test('SW15 a merged branch with a dirty worktree is saved on the merged basis, both sides go', (t) => {
+  const { w, wt, tip } = leftover(t, { merged: true, pushed: true })
+  const clean = tree(w, 'wt y')
+  const s = phase(w, ['survey', '--source', 'github'])
+  assert.deepEqual([record(s).bucket, s.issueDoneSet, s.mergedSet, s.rounds, s.unattended], ['merged', [BRANCH], [], [], {}])
+  const proven = { basis: 'merged', proof: 'M1' }
+  assert.deepEqual(phase(w, ['plan']).actions, [
+    { kind: 'remove-worktree', target: wt, expectTip: tip, force: true, expectDirty: 1, ...proven, issue: 901, branch: BRANCH, save: true },
+    { kind: 'remove-worktree', target: clean, expectTip: tip, force: false, expectDirty: 0, ...proven },
+    { kind: 'delete-remote', target: BRANCH, expectTip: tip, ...proven, localTip: tip },
+    { kind: 'delete-local', target: BRANCH, expectTip: tip, ...proven },
+  ])
+  assert.deepEqual(outcomes(phase(w, ['apply'])).map((o) => o.slice(2)), Array(4).fill(['done', null]))
+  assert.equal(savedRefs(w).length, 1)
+  assert.deepEqual([wt, clean].map((dir) => fs.existsSync(dir)), [false, false])
+  assert.deepEqual([heads(w, w.a), heads(w, w.origin)], [['main'], ['main']])
+})
+
+test('SW16 a merge that is only on the local trunk keeps it', (t) => {
+  const { w, wt } = leftover(t, { merged: true, published: false, pushed: true })
+  assert.equal(planned(w).length, 3)
+  assert.deepEqual(outcomes(phase(w, ['apply'])), [
+    ['remove-worktree', wt, 'skipped', 'not-merged-on-origin'], ['delete-remote', BRANCH, 'skipped', 'not-merged-on-origin'],
+    ['delete-local', BRANCH, 'skipped', 'checked-out-in-worktree'],
+  ])
+  assert.deepEqual([read(wt, 'one.txt'), savedRefs(w)], ['edited\n', []])
+})
+
+test('SW17 a merged branch that may hold a commit found nowhere else is kept', (t) => {
+  const { w, wt } = leftover(t, { unstarted: true })
+  const before = phase(w, SURVEY)
+  assert.deepEqual([record(before).unstarted, record(before).empty, before.issueDoneSet], [true, true, [BRANCH]], 'without such a commit it is done')
+  w.commit(wt, { file: 'only.txt', content: 'only here\n', msg: 'only here' })
+  w.git(wt, 'reset', '-q', '--hard', 'HEAD~1')
+  edit(wt)
+  const s = phase(w, SURVEY)
+  assert.deepEqual([record(s).unstarted, record(s).empty, s.issueDoneSet], [true, false, []])
+  assert.ok(record(s).reason.endsWith('; issue #901 closed, but the branch or its worktree may hold a commit found nowhere else'), record(s).reason)
+  assert.deepEqual(phase(w, ['plan']).actions, [])
+})
+
+for (const call of ['commit-tree', 'update-ref']) {
+  test(`SW18 a save that cannot be written removes nothing: ${call}`, (t) => {
+    const { w, wt } = leftover(t)
+    planned(w)
+    w.hookGit(call, { before: `echo 'fatal: planted failure' >&2; exit 128` })
+    const applied = phase(w, ['apply'])
+    assert.deepEqual(outcomes(applied), [
+      ['remove-worktree', wt, 'failed', 'save-failed'], ['delete-local', BRANCH, 'skipped', 'checked-out-in-worktree'],
+    ])
+    assert.match(applied.results[0].detail, /planted failure/)
+    assert.ok(!('saved' in applied.results[0]))
+    assert.deepEqual([read(wt, 'one.txt'), savedRefs(w)], ['edited\n', []])
+    assert.ok(phase(w, ['report']).markdown.includes(`- ${wt}: failed (save-failed (saving its edits failed)): `))
+  })
+}
+
+const REOPENED = { ...OPEN, stateReason: 'REOPENED' }
+const AGAIN = {
+  'the issue was reopened': { change: ({ w }) => w.ghKnows({}, { issues: { 901: REOPENED } }), reason: 'issue-not-confirmed' },
+  'the worktree was used': { env: DAY, reason: 'worktree-used-recently', text: 'used in the last 24 hours' },
+  'a secret came into a changed file': {
+    change: ({ wt }) => edit(wt, 'one.txt', `key ${AWS_TOKEN}\n`), reason: 'not-saveable', text: 'its edits cannot be saved',
+    detail: 'holds a secret, junk or too large file',
+  },
+}
+for (const [name, { change = () => {}, env, reason, text, detail }] of Object.entries(AGAIN)) {
+  test(`SW19 apply looks again: ${name}`, (t) => {
+    const x = leftover(t)
+    planned(x.w)
+    change(x)
+    const now = read(x.wt, 'one.txt')
+    const applied = phase(x.w, ['apply'], env)
+    assert.deepEqual(outcomes(applied), [['remove-worktree', x.wt, 'skipped', reason], ['delete-local', BRANCH, 'skipped', 'checked-out-in-worktree']])
+    assert.equal(applied.results[0].detail, detail)
+    assert.deepEqual([read(x.wt, 'one.txt'), savedRefs(x.w)], [now, []])
+    const line = `- ${x.wt}: skipped (${reason} (${text}))${detail ? `: ${detail}` : ''}\n`
+    if (text) assert.ok(phase(x.w, ['report']).markdown.includes(line), line)
+  })
+}
+
+// What somebody does between the save and the removal. A file gets an old time, so that only the look at the one thing that changed can see it.
+const written = (file, text) => `echo '${text}' > '${file}'; /usr/bin/touch -t 202601010000 '${file}'`
+const gitIn = (w, dir, args) => `'${w.root}/bin/git' -C '${dir}' ${args}`
+const BETWEEN = {
+  'a tracked file': { act: ({ wt }) => written(`${wt}/one.txt`, 'later'), check: ({ wt }) => assert.equal(read(wt, 'one.txt'), 'later\n') },
+  'a new ignored file': { act: ({ wt }) => written(`${wt}/.env`, 'KEY=1'), check: ({ wt }) => assert.equal(read(wt, '.env'), 'KEY=1\n') },
+  'only the index': {
+    act: ({ w, wt }) => gitIn(w, wt, 'add one.txt'), check: ({ w, wt }) => assert.equal(w.git(wt, 'diff', '--cached', '--name-only'), 'one.txt'),
+  },
+  'a lock': { act: ({ w, wt }) => gitIn(w, w.a, `worktree lock '${wt}'`) },
+  'another branch': { act: ({ w, wt }) => gitIn(w, wt, 'checkout -q -b other'), left: 'removal-skipped' },
+  'a process': {
+    act: ({ w, wt }) => `(cd '${wt}' && exec /bin/sleep 60) </dev/null >/dev/null 2>&1 & echo $! > '${w.root}/sleep.pid'`,
+    end: ({ w }) => process.kill(Number(read(w.root, 'sleep.pid')), 'SIGKILL'),
+  },
+}
+for (const [name, { act, check = () => {}, end = () => {}, left = 'checked-out-in-worktree' }] of Object.entries(BETWEEN)) {
+  test(`SW20 a change between the save and the removal keeps the worktree: ${name}`, (t) => {
+    const x = leftover(t)
+    planned(x.w)
+    x.w.hookGit('update-ref', { after: act(x) })
+    let applied
+    try {
+      applied = phase(x.w, ['apply'])
+    } finally {
+      end(x)
+    }
+    assert.deepEqual(outcomes(applied), [['remove-worktree', x.wt, 'skipped', 'worktree-changed'], ['delete-local', BRANCH, 'skipped', left]])
+    assert.ok(fs.existsSync(path.join(x.wt, 'one.txt')))
+    check(x)
+    const [[ref, sha]] = savedRefs(x.w)
+    assert.deepEqual(applied.results[0].saved, { ref, sha })
+    assert.equal(x.w.git(x.w.a, 'show', `${ref}:one.txt`), 'edited')
+    const { markdown } = phase(x.w, ['report'])
+    const lines = `\n- ${x.wt}: skipped (worktree-changed); a copy is saved as ${ref}\n  \`git worktree add '${x.wt}' ${sha}\`\n`
+    assert.ok(markdown.includes(lines), markdown)
+  })
+}
+
+test('SW20 an error after the save still names the copy', (t) => {
+  const { w, wt } = leftover(t)
+  planned(w)
+  const flag = path.join(w.root, 'saved')
+  w.hookGit('update-ref', { after: `: > '${flag}'` })
+  const stub = path.join(w.root, 'stubs', 'git')
+  const fails = `\nif [ -e '${flag}' ]; then case " $* " in *' worktree list '*) exit 128;; esac; fi\n`
+  fs.writeFileSync(stub, fs.readFileSync(stub, 'utf8').replace('\n', fails))
+  const applied = phase(w, ['apply'])
+  const [[ref, sha]] = savedRefs(w)
+  assert.deepEqual(outcomes(applied)[0], ['remove-worktree', wt, 'failed', 'git-failed'])
+  assert.deepEqual(applied.results[0].saved, { ref, sha })
+  assert.equal(read(wt, 'one.txt'), 'edited\n')
+})
+
+test('SW21 neither copy of the branch goes when its removal did not run', (t) => {
+  const { w, wt } = leftover(t, { merged: true, pushed: true })
+  planned(w)
+  w.ghKnows({}, { issues: { 901: REOPENED } })
+  assert.deepEqual(outcomes(phase(w, ['apply'])), [
+    ['remove-worktree', wt, 'skipped', 'issue-not-confirmed'], ['delete-remote', BRANCH, 'skipped', 'checked-out-in-worktree'],
+    ['delete-local', BRANCH, 'skipped', 'checked-out-in-worktree'],
+  ])
+  assert.deepEqual([heads(w, w.a), heads(w, w.origin)], [[BRANCH, 'main'], [BRANCH, 'main']])
+  assert.deepEqual([read(wt, 'one.txt'), savedRefs(w)], ['edited\n', []])
+})
+
+test('SW21 neither copy goes when the worktree left the branch with its edits', (t) => {
+  const { w, wt, tip } = leftover(t, { merged: true, pushed: true })
+  planned(w)
+  w.git(wt, 'checkout', '-q', '--detach')
+  assert.deepEqual(outcomes(phase(w, ['apply'])), [
+    ['remove-worktree', wt, 'skipped', 'head-moved'], ['delete-remote', BRANCH, 'skipped', 'removal-skipped'],
+    ['delete-local', BRANCH, 'skipped', 'removal-skipped'],
+  ])
+  assert.deepEqual([w.git(w.a, 'rev-parse', BRANCH), w.git(w.origin, 'rev-parse', BRANCH)], [tip, tip])
+  assert.deepEqual([read(wt, 'one.txt'), savedRefs(w)], ['edited\n', []])
+  assert.ok(phase(w, ['report']).markdown.includes('removal-skipped (the removal of its worktree did not run)'))
+})
+
+// The survey and each look run git in the worktree, and none of that may count as somebody's use of it.
+test('SW22 with the real 24 hours, a worktree left alone for longer goes', (t) => {
+  const { w, wt } = leftover(t)
+  const dir = path.join(w.a, '.git', 'worktrees')
+  for (const file of fs.readdirSync(dir, { recursive: true })) fs.utimesSync(path.join(dir, file), daysAgo(2), daysAgo(2))
+  assert.deepEqual(phase(w, SURVEY, DAY).issueDoneSet, [BRANCH])
+  phase(w, ['plan'], DAY)
+  assert.deepEqual(outcomes(phase(w, ['apply'], DAY)), [['remove-worktree', wt, 'done', null], ['delete-local', BRANCH, 'done', null]])
+})
+
+test('SW23 apply refuses a plan that would remove edits without the save, or that lacks what the save is checked by', (t) => {
+  const { w, wt, tip } = leftover(t, { merged: true, pushed: true })
+  const actions = planned(w)
+  const file = path.join(w.root, 'plan.json')
+  const bad = [
+    [0, { issue: undefined }, /\bissue\b/], [0, { issue: '901' }, /\bissue\b/], [0, { branch: undefined }, /\bbranch\b/], [0, { branch: '' }, /\bbranch\b/],
+    [0, { save: 'true' }, /\bsave\b/], [0, { save: false }, /\bsave\b/], [0, { save: undefined, basis: 'issue-done' }, /\bsave\b/],
+    [1, { localTip: undefined }, /\blocalTip\b/], [1, { localTip: 'main' }, /\blocalTip\b/],
+  ]
+  for (const [i, change, why] of bad) {
+    fs.writeFileSync(file, JSON.stringify({ actions: actions.map((a, k) => (k === i ? { ...a, ...change } : a)) }))
+    const { status, json } = w.cli(w.a, ['apply', '--plan', file])
+    assert.deepEqual([status, json.stop], [2, 'bad-plan'], JSON.stringify(change))
+    assert.match(json.detail.why, why)
+  }
+  assert.deepEqual([read(wt, 'one.txt'), savedRefs(w), w.git(w.origin, 'rev-parse', BRANCH)], ['edited\n', [], tip])
 })
