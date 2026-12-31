@@ -92,8 +92,8 @@ outside a secure context, so a plain-http tailnet URL or LAN IP can never record
 went from "nicer bookmark" to "the only way a phone dictates" without any change of its own.
 
 **Never Funnel.** Every read endpoint here is open — full transcripts, chat history,
-`/api/git-stats` repo paths and branch names, `/api/configs/file` config bodies (settings and plugin-manifest `env` / `headers` / `apiKeyHelper` values redacted, secret-shaped strings scrubbed, the rest readable) — and
-with `CLAUDE_BIN` set, [spawn](../subsystems/spawn.md) starts
+`/api/git-stats` repo paths and branch names, `/api/configs/file` config bodies (settings and plugin-manifest `env` / `headers` / `apiKeyHelper` values redacted, secret-shaped strings scrubbed, the rest readable),
+the routine files, the routine run log and the errors of failed launches (secret-shaped strings scrubbed) — and with `CLAUDE_BIN` set, [spawn](../subsystems/spawn.md) starts
 a real Claude Code session on this machine. The tailnet *is* the perimeter;
 `tailscale funnel` is the one command that removes it. `test/infra/tailnet.test.ts` asserts the
 word never appears in the script.
@@ -169,5 +169,5 @@ does not work on it.
     - vite.config.ts
     - scripts/tailnet.ts
   kind: workflow
-  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
+  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
 -->

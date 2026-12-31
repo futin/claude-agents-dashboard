@@ -64,10 +64,8 @@ exemption is `pkill`-only; `killall` is refused in every form, since it kills ev
 process of that name by definition. Its refusal names the two shapes that are allowed
 instead — a pid you recorded, or `pkill -f "$PWD/…"`. `$PWD` counts as the session's directory only when no `cd`, `pushd` or `popd` comes earlier in the
 same command (a literal path under it is allowed either way), and a pattern with a `|` inside it is refused, since `-f` reads an extended regex and
-`"$PWD/x|vite"` matches every vite on the machine. The name is judged as the shell resolves it — `/usr/bin/pkill`, `\pkill` and `'pkill'` are all `pkill` —
-and behind any wrapper that runs it, the wrapper's own options included (`sudo -u root`, `timeout -s KILL 5`, `nice -n 5`, `env -i`, `xargs -r`, `sh -c '…'`
-and the rest the script's header lists); `… | xargs pkill -f` is refused with or without a pattern written, anchored or not, since `xargs` appends its
-own. A `pgrep` in a command that also runs `kill` — `kill $(pgrep -f vite)`, `pgrep -f vite | xargs kill` — is the same match one step removed, so it is
+`"$PWD/x|vite"` matches every vite on the machine. The name is judged under every spelling and
+behind every wrapper the script's header lists; `… | xargs pkill -f` is refused even when anchored, since `xargs` appends its own patterns. A `pgrep` in a command that also runs `kill` — `kill $(pgrep -f vite)`, `pgrep -f vite | xargs kill` — is the same match one step removed, so it is
 judged by `pkill`'s rules: refused unless anchored. The check is per command, not per pipe, so a `pgrep` beside a `kill` it does not feed is refused too. What still gets through by design — a command held in a variable, a script file, `find … -exec`, a wrapper option it does not list — is in that
 header's *Known limits*.
 
@@ -212,5 +210,5 @@ you discover it as silence.
     - scripts/kill-guard-hook.sh
     - package.json
   kind: workflow
-  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
+  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
 -->
