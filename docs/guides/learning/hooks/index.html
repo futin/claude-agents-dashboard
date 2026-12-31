@@ -287,7 +287,7 @@ TOOL=$(printf '%s' "$INPUT" | jq -r '.tool_name // empty' 2&gt;/dev/null)
     }
   }'</code></pre>
 <p>The reason is written to be read as an answer, not as a refusal:</p>
-<pre><code>// server/lib/pending.ts:178-179
+<pre><code>// server/lib/pending.ts:179-180
 return `The user answered via the dashboard (not the terminal dialog) — ${lines[0]}. `
   + 'Treat this as the user\'s selection and continue; do not ask again.';</code></pre>
 <p><strong>What it does:</strong> the tool call fails, and the failure message tells the model what you picked. The model reads denial reasons and adapts — that behaviour already existed — so a denial whose reason names your choice is functionally an answer.</p>
@@ -315,7 +315,7 @@ jq -cn --arg r "$REASON" '{decision: "block", reason: $r}'</code></pre>
 <pre><code># scripts/ask-remote-hook.sh:146-146
 # 6. Fallback: the prose, composed server-side (pending.ts composeReason), never here.</code></pre>
 <p><strong>Why prose lives in TypeScript and not in the shell:</strong> it is testable there. <code>composeReason</code> is a pure function over questions and answers, and it has real logic — a single question gets one sentence, several get a bulleted list:</p>
-<pre><code>// server/lib/pending.ts:171-184
+<pre><code>// server/lib/pending.ts:172-185
 export function composeReason(questions: PendingQuestionItem[], answers: QuestionAnswer[]): string {
   const byIndex = new Map(answers.map(a =&gt; [a.index, a.selected]));
   const lines = questions.map((q, i) =&gt; {
@@ -389,7 +389,7 @@ export function composeReason(questions: PendingQuestionItem[], answers: Questio
         stroke="var(--line)" stroke-width="1.5" marker-end="url(#ar-held)"/><text x="484" y="378" fill="var(--muted)" font-size="11" text-anchor="start">settle → clear, delete, resolve</text><line x1="440" y1="409" x2="88" y2="409" stroke="var(--accent)"
     stroke-width="1.5" marker-end="url(#ar-held)"/><text x="264" y="403" fill="var(--muted)" font-size="11" text-anchor="middle">resolve fires → curl returns</text></svg></div><p class="caption">The handler’s job is to NOT answer. The socket stays open until the store settles the entry.</p>
 <p>The whole mechanism is six lines:</p>
-<pre><code>// server/api.ts:1017-1023
+<pre><code>// server/api.ts:1018-1024
 let questionId = '';
 res.on('close', () =&gt; { if (questionId) cancelPending(sessionId, questionId); });
 questionId = register(sessionId, questions, clampTimeout(body.timeoutMs), (result: WaitResult) =&gt; {
@@ -398,7 +398,7 @@ questionId = register(sessionId, questions, clampTimeout(body.timeoutMs), (resul
 });
 if (res.destroyed) cancelPending(sessionId, questionId);</code></pre>
 <p><strong>Why the push comes last:</strong></p>
-<pre><code>// server/api.ts:1025-1026
+<pre><code>// server/api.ts:1026-1027
 // Last, so a refused registration never pushes. Returns immediately — the
 // response above stays held either way.</code></pre>
 <p>Every gate that can reject the registration runs before <code>maybeSend</code>, so you never get a "question waiting" buzz for a question that was rejected as malformed.</p>
@@ -413,7 +413,7 @@ if (res.destroyed) cancelPending(sessionId, questionId);</code></pre>
 <div class="tablewrap"><table><thead><tr><th></th><th>injected <code>resolve</code> (chosen)</th><th>store the <code>res</code></th></tr></thead><tbody><tr><td>Unit-testable</td><td><code>test/chat/pending.test.ts</code> passes a plain function and asserts on what it gets</td><td>Needs a fake socket, or a real server per test</td></tr><tr><td>Coupling</td><td>Store knows nothing about HTTP</td><td>Store owns transport <em>and</em> lifecycle</td></tr><tr><td>Reuse</td><td>One <code>createWaitStore</code> behind 3 stores</td><td>Re-derived 3×</td></tr><tr><td>Cost</td><td>An indirection, and the handler must guard <code>writableEnded</code> itself</td><td>Slightly less ceremony</td></tr></tbody></table></div>
 <p>That <code>writableEnded</code> guard is the price paid. The store promises to fire <code>resolve</code> at most once, but the <em>response</em> can die independently of the store, so the handler double-checks before writing to it.</p>
 <h3 id="held-socket--3-settle-is-the-entire-state-machine">3. <code>settle</code> is the entire state machine</h3>
-<pre><code>// server/lib/wait-store.ts:113-120
+<pre><code>// server/lib/wait-store.ts:108-115
   const settle = (entry: E, result: R): void =&gt; {
     if (settled.has(entry)) return;
     settled.add(entry);
@@ -445,19 +445,19 @@ if (res.destroyed) cancelPending(sessionId, questionId);</code></pre>
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="310" y="306">Cancelled</text></g><text x="414" y="306" fill="var(--muted)" font-size="11" text-anchor="start">no resolve — nobody left</text><line x1="358" y1="54" x2="300" y2="280" stroke="var(--line)"
     stroke-width="1.5" marker-end="url(#ar-race)"/><text x="208" y="306" fill="var(--muted)" font-size="11" text-anchor="end">socket closes</text></svg></div><p class="caption">Only Cancelled skips resolve — a closed socket means there is nobody left to answer to.</p>
 <p><code>Cancelled</code> is the one that needed care. The hook dying — Ctrl-C, CLI hook timeout, session interrupted — shows up only as a closed socket:</p>
-<pre><code>// server/api.ts:1013-1016
+<pre><code>// server/api.ts:1014-1017
 // The hook's socket closing IS the signal that nobody is waiting any more
 // (session interrupted, hook killed, CLI hook timeout). Listen before
 // registering, and re-check after, so a socket that dies during the body read
 // can't leave an entry parked until its deadline.</code></pre>
 <p><strong>Why both a listener and a re-check:</strong> <code>readJsonBody</code> is <code>await</code>ed, so the socket can die <em>during</em> the body read — before the listener is attached, after which <code>close</code> never fires again. The <code>res.destroyed</code> re-check catches exactly that window.</p>
 <p><strong>Why <code>cancel</code> takes a <code>questionId</code>:</strong></p>
-<pre><code>// server/lib/pending.ts:297-299
+<pre><code>// server/lib/pending.ts:298-300
 export function cancel(sessionId: string, questionId: string): void {
   store.cancel(sessionId, entry =&gt; entry.questionId === questionId);
 }</code></pre>
 <p>The shared store runs that predicate, and drops the entry only when it passes:</p>
-<pre><code>// server/lib/wait-store.ts:138-144
+<pre><code>// server/lib/wait-store.ts:132-138
     cancel(sessionId, isCurrent) {
       const entry = entries.get(sessionId);
       if (!entry || !isCurrent(entry)) return;
@@ -467,7 +467,7 @@ export function cancel(sessionId: string, questionId: string): void {
     },</code></pre>
 <p>The map is keyed by session, so a re-registration replaces the entry. Without the id check, a <em>late</em> socket-close from the dead first wait would delete the <em>live</em> second one. The id makes every terminal operation idempotent per entry. The browser echoes it back when answering too, which is what makes a stale phone tab 404 instead of answering the wrong question.</p>
 <h3 id="held-socket--5-no-locking-and-the-invariant-that-makes-that-safe">5. No locking, and the invariant that makes that safe</h3>
-<pre><code>// server/lib/pending.ts:265-269
+<pre><code>// server/lib/pending.ts:266-270
 /**
  * Answer (or dismiss) a session's pending question. Synchronous by design:
  * Node is single-threaded, so two tabs submitting at once means the first wins
@@ -483,7 +483,7 @@ export function cancel(sessionId: string, questionId: string): void {
  * the map, `settle`, supersede-on-register, the stale-id-safe `cancel`, the test reset, and the 5 s `backAtDesk()` sweep.</code></pre>
 <p>The <em>state machine</em> is one; the <em>types</em> share nothing. <code>pending.ts</code> validates a structured answer against the questions it claims to answer; <code>messages.ts</code> takes a string; <code>plans.ts</code> has one verdict. These used to be three copies. <code>createWaitStore&lt;E, R&gt;</code> is parameterized over the entry type, which carries the payload, and the result type, which is the verdict union. Validation never enters it: each store checks a submission before it settles the entry. Each store keeps its own module for what differs, and its call site passes only what the shared code cannot know.</p>
 <p><code>pending.ts</code> also carries validation the others don't need, and it is worth noting what it <em>declines</em> to check:</p>
-<pre><code>// server/lib/pending.ts:143-144
+<pre><code>// server/lib/pending.ts:144-145
  * Values are deliberately NOT checked against the option labels: the terminal
  * dialog always offers a free-text "Other", and the panel mirrors that.</code></pre>
 <p>Rejecting unknown values would be the obvious "safer" choice and would break the free-text path that the terminal dialog has always had. The caps (<code>SELECTED_CAP = 500</code>) do the memory-safety job instead.</p>
@@ -615,7 +615,7 @@ const MATCHER = new RegExp(
 <p>They chose the <em>model's</em> reading experience over the parser's. The first version paid for that with two hand-kept copies of the prose — the wrapper in <code>messages.ts</code> and a hand-written <code>REMOTE_MESSAGE_RE</code> regex in <code>chat.ts</code> — and a test pinning them together. That copy is gone: both directions now derive from <a href="../../../../server/lib/remote-message-prose.ts"><code>remote-message-prose.ts</code></a>, so they cannot drift apart. One constraint survives the refactor, and the module's header names it: every transcript already on disk carries the old wording, so changing the constants would stop past follow-ups unwrapping.</p>
 <h3 id="stop-loop--6-three-stores-one-reaper-policy">6. Three stores, one reaper policy</h3>
 <p><code>pending.ts</code> and <code>plans.ts</code> wait for you to <em>answer something</em>. <code>messages.ts</code> waits for you to <em>maybe say something</em>. All three release a hold when you walk back to your desk, and all three ask the same question to decide it:</p>
-<pre><code>// server/lib/idle.ts:89-97
+<pre><code>// server/lib/idle.ts:90-98
 export async function backAtDesk(): Promise&lt;boolean&gt; {
   const thresholdSecs = getSettings().idleSecs;
   // Checked before the read, not inside `atDesk`: the reading costs an `ioreg`
@@ -627,22 +627,28 @@ export async function backAtDesk(): Promise&lt;boolean&gt; {
 }</code></pre>
 <p>It is async because the <code>ioreg</code> reading runs off the event loop: the server keeps answering while the spawn is in flight, which is also why every caller below <code>await</code>s it.</p>
 <p><strong>Why:</strong> when you walk back to your desk, the right behaviour is for the session to go back to the terminal immediately — not to make you find a phone panel and dismiss it. Each store settles such a hold as <code>released</code>.</p>
-<p>This policy first lived only in <code>messages.ts</code>, which is why held questions and plans used to sit parked until their deadlines. <code>idle.ts</code> now owns it, and <a href="../../../../server/lib/wait-store.ts"><code>wait-store.ts</code></a> runs it: each store's <code>sweepIdle()</code> is a one-line call into the shared sweep.</p>
-<pre><code>// server/lib/wait-store.ts:149-154
-    async sweepIdle() {
-      const release = releasableEntries();
-      if (release.length === 0) return 0; // nothing to release — don't spawn ioreg
-      if (!(await backAtDesk())) return 0;
-      return release.filter(entry =&gt; releaseIfHeld(entry)).length;
-    },</code></pre>
+<p>This policy first lived only in <code>messages.ts</code>, which is why held questions and plans used to sit parked until their deadlines. <code>idle.ts</code> now owns it, and <a href="../../../../server/lib/wait-store.ts"><code>wait-store.ts</code></a> runs it for all three stores at once, in <code>reapIdle</code>:</p>
+<pre><code>// server/lib/wait-store.ts:81-92
+export async function reapIdle(): Promise&lt;number&gt; {
+  if (reaping) return 0;
+  const release = [...stores].flatMap(s =&gt; s.releasable());
+  if (release.length === 0) return 0;
+  reaping = true;
+  try {
+    if (!(await backAtDesk())) return 0;
+  } finally {
+    reaping = false;
+  }
+  return release.filter(r =&gt; r()).length;
+}</code></pre>
 <p>The await opens a window: you can answer a hold from the phone while the reading is in flight. <code>releaseIfHeld</code> settles an entry as <code>released</code> only if nothing settled it meanwhile, so an answer that lands during the read keeps its answer.</p>
 <p>What differs per store is an option. <code>messages.ts</code> is the one that passes it, because it skips headless holds:</p>
 <pre><code>// server/lib/messages.ts:48-49
-  // The headless exemption — see {@link sweepIdle}: a `claude -p` session has no terminal to come back to, so the dashboard window stays its only channel.
+  // The headless exemption from `reapIdle`: a `claude -p` session has no terminal to come back to, so the dashboard window stays its only channel.
   releasable: entry =&gt; !entry.headless</code></pre>
 <p>A dashboard-spawned <code>claude -p</code> session has no terminal, so coming back to the desk gives you no other way to reply. Its hold stays open until you answer, dismiss it or it times out.</p>
 <p>And the reaper self-terminates. There is one, shared by all three stores. Each tick asks <code>backAtDesk()</code> once, not once per store, and only with something to release:</p>
-<pre><code>// server/lib/wait-store.ts:100-106
+<pre><code>// server/lib/wait-store.ts:95-101
 function ensureReaper(): void {
   if (reaper) return;
   reaper = setInterval(() =&gt; {
@@ -655,7 +661,7 @@ function ensureReaper(): void {
 <div class="tablewrap"><table><thead><tr><th></th><th>on-demand reaper (chosen)</th><th>always-on interval</th></tr></thead><tbody><tr><td>Work when idle</td><td>None — no timer runs</td><td>17,280 ticks/day to find every store empty</td></tr><tr><td>Holds the process open</td><td>No — <code>unref()</code></td><td>Needs <code>unref()</code> anyway</td></tr><tr><td>Complexity</td><td><code>ensureReaper</code> + <code>stopReaperIfEmpty</code></td><td>One line at boot</td></tr></tbody></table></div>
 <p>The stores are empty the overwhelming majority of the time, so an always-on timer would have nothing to do for most of its life. The <code>ioreg</code> cost is a separate guard: <code>reapIdle</code> calls <code>backAtDesk()</code> only with something to release, so an idle server and a headless-only hold never spawn it.</p>
 <p>Note the fail direction. It is the <em>same</em> as the hook's, never act on a guess. Here that keeps the hold open, where the hook's guess keeps the dialog in the terminal:</p>
-<pre><code>// server/lib/idle.ts:79-84
+<pre><code>// server/lib/idle.ts:80-85
  * Fail directions, both deliberately "stay held":
  *  - unreadable idle (Docker, non-macOS) → false. Never end a wait on a guess;
  *    the deadline timer is the reaper of last resort. Same direction
@@ -754,7 +760,7 @@ command -v jq &gt; /dev/null 2&gt;&amp;1 || exit 0</code></pre>
 [ "$IDLE_MIN_S" != "0" ] &amp;&amp; at_desk "$IDLE_MIN_S" &amp;&amp; exit 0</code></pre>
 <p>Cost of guessing wrong: a dialog hidden from someone sitting right there. <strong>The session looks hung for up to ten minutes.</strong></p>
 <p><strong>b) <code>notify.ts</code> — unknown idle → DO push.</strong></p>
-<pre><code>// server/lib/notify.ts:92-100
+<pre><code>// server/lib/notify.ts:93-101
 async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Promise&lt;boolean&gt; {
   if (!policy.requireAfk) return true;
   const idle = await ctx.readIdle();
@@ -765,7 +771,7 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
   return !(idle !== null &amp;&amp; idle &lt; ctx.thresholdSecs);
 }</code></pre>
 <p>Cost of guessing wrong: <strong>one unnecessary buzz.</strong> The comment names the other call site explicitly and explains the inversion — this is the clearest example in the repo of a fail direction being derived rather than inherited from a house rule.</p>
-<p><strong>c) <code>idle.ts</code> <code>backAtDesk</code> (the shared reaper, and every store's <code>sweepIdle</code>) — unknown idle → do NOT release.</strong></p>
+<p><strong>c) <code>idle.ts</code> <code>backAtDesk</code> (asked by <code>reapIdle</code>, the one reaper all three stores share) — unknown idle → do NOT release.</strong></p>
 <p>Cost of guessing wrong: <strong>a turn ends that you were about to reply to.</strong> So the deadline timer stays the reaper of last resort.</p>
 <div class="diagram"><svg viewBox="0 0 620 300" role="img" xmlns="http://www.w3.org/2000/svg">
       <title>One unreadable signal, three call sites, three opposite defaults — each derived from its own cost of being wrong</title><defs><marker id="ar-dirs" viewBox="0 0 10 10" refX="9" refY="5"
@@ -786,7 +792,7 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="522" y="154.66666666666666">worst case:</text><text x="522" y="168.66666666666666">one extra buzz</text></g><line x1="400" y1="158" x2="436" y2="158" stroke="var(--line)"
     stroke-width="1.5" marker-end="url(#ar-dirs)"/><rect x="232" y="236" width="168" height="56" rx="6" fill="var(--panel)" stroke="var(--line)" stroke-width="1.5"/>
     <g fill="var(--fg)" font-size="12" text-anchor="middle"
-       font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="316" y="260.5">sweepIdle</text><text x="316" y="275.5">don't release</text></g><line x1="170" y1="154" x2="230" y2="264" stroke="var(--line)"
+       font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="316" y="260.5">reapIdle</text><text x="316" y="275.5">don't release</text></g><line x1="170" y1="154" x2="230" y2="264" stroke="var(--line)"
     stroke-width="1.5" marker-end="url(#ar-dirs)"/><rect x="438" y="236" width="168" height="56" rx="6" fill="var(--panel)" stroke="var(--line)" stroke-width="1.5"/>
     <g fill="var(--fg)" font-size="11" text-anchor="middle"
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="522" y="260.6666666666667">worst case:</text><text x="522" y="274.6666666666667">hold runs to deadline</text></g><line x1="400" y1="264" x2="436" y2="264" stroke="var(--line)"
@@ -973,11 +979,11 @@ export function notifyGateOpen(
   if (policy.requireAutoMode &amp;&amp; !AUTO_MODES.has(ctx.permissionMode ?? '')) return false;
   return true;
 }</code></pre>
-<p><code>shouldNotify</code> is this gate <code>&amp;&amp;</code> the <code>requireAfk</code> clause, the only one that reads idle, so a push whose policy forces <code>requireAfk</code> off decides without waiting on <code>ioreg</code>.</p>
+<p><code>maybeSend</code> asks this gate first and then <code>afkClausePasses</code>, the <code>requireAfk</code> clause and the only one that reads idle, so a push whose policy forces <code>requireAfk</code> off decides without waiting on <code>ioreg</code>.</p>
 <p><code>requireAutoMode</code> is the reason <code>permissionMode</code> is threaded through every hook POST — you will see <code>--arg pm "$PERM_MODE"</code> in all four POSTing scripts, with the note <em>"Absent on older CLIs, which simply never satisfy that layer."</em> A missing field disables one policy layer rather than erroring.</p>
 <p><strong>Stack 4 — the wait endpoint vs the answer endpoint.</strong> One asymmetry that reads as a slip until you follow it through. <code>serveQuestionWait</code> gates on <code>getState(config).remoteAnswer</code> (env <strong>and</strong> toggle); <code>serveSessionAnswer</code> gates on <code>config.remoteAnswer</code> (env only).</p>
 <p>So flipping the toggle off stops <em>new</em> waits from registering but does not strand one already held. And the toggle handler releases the held ones deliberately:</p>
-<pre><code>// server/lib/pending.ts:303-313
+<pre><code>// server/lib/pending.ts:304-314
 /**
  * Hand every waiting question back to its terminal dialog. Used when the toggle
  * is switched off: "stop accepting remote answers" should release the waits it
@@ -991,7 +997,7 @@ export function dismissAll(): number {
 }</code></pre>
 <p><strong>Why not gate the answer endpoint on the toggle too:</strong> a wait that is <em>already held</em> has a hook blocked on it. Refusing the answer would leave that hook waiting out its full deadline with no way to resolve early — the exact opposite of what "stop accepting remote answers" should mean. Turning the switch off releases what it owns; it does not orphan it.</p>
 <h3 id="config--5-the-values-in-one-table">5. The values, in one table</h3>
-<div class="tablewrap"><table><thead><tr><th>Constant</th><th>Value</th><th>Where</th></tr></thead><tbody><tr><td><code>DEFAULT_IDLE_SECS</code></td><td>60</td><td><a href="../../../../server/lib/settings.ts"><code>settings.ts:45</code></a></td></tr><tr><td><code>MAX_IDLE_SECS</code></td><td>3600</td><td><code>settings.ts:47</code></td></tr><tr><td><code>DEFAULT_ANSWER_SECS</code></td><td>600</td><td><code>settings.ts:50</code></td></tr><tr><td><code>MIN_ANSWER_SECS</code> / <code>MAX_ANSWER_SECS</code></td><td>5 / 1800</td><td><code>settings.ts:52-53</code></td></tr><tr><td><code>DEFAULT_TIMEOUT_MS</code></td><td>600_000</td><td><a href="../../../../server/lib/pending.ts"><code>pending.ts:46</code></a></td></tr><tr><td><code>MIN_TIMEOUT_MS</code> / <code>MAX_TIMEOUT_MS</code></td><td>5_000 / 1_800_000</td><td><code>pending.ts:47-48</code></td></tr><tr><td><code>PERMISSION_TTL_MS</code></td><td>30 min</td><td><a href="../../../../server/lib/permissions.ts"><code>permissions.ts:26</code></a></td></tr><tr><td>idle reaper interval</td><td>5s</td><td><a href="../../../../server/lib/wait-store.ts"><code>wait-store.ts:93</code></a></td></tr><tr><td><code>TEXT_CAP</code> (follow-up)</td><td>4000</td><td><code>messages.ts:27</code></td></tr><tr><td><code>QUESTION_CAP</code> / <code>LABEL_CAP</code> / <code>DESCRIPTION_CAP</code></td><td>2000 / 200 / 500</td><td><code>pending.ts:39-41</code></td></tr><tr><td>CLI Stop-block cap</td><td>8</td><td><code>CLAUDE_CODE_STOP_HOOK_BLOCK_CAP</code></td></tr><tr><td>hook <code>timeout</code> (blocking)</td><td>630</td><td><code>~/.claude/settings.json</code></td></tr><tr><td>hook <code>timeout</code> (display-only)</td><td>5</td><td><code>~/.claude/settings.json</code></td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Constant</th><th>Value</th><th>Where</th></tr></thead><tbody><tr><td><code>DEFAULT_IDLE_SECS</code></td><td>60</td><td><a href="../../../../server/lib/settings.ts"><code>settings.ts:45</code></a></td></tr><tr><td><code>MAX_IDLE_SECS</code></td><td>3600</td><td><code>settings.ts:47</code></td></tr><tr><td><code>DEFAULT_ANSWER_SECS</code></td><td>600</td><td><code>settings.ts:50</code></td></tr><tr><td><code>MIN_ANSWER_SECS</code> / <code>MAX_ANSWER_SECS</code></td><td>5 / 1800</td><td><code>settings.ts:52-53</code></td></tr><tr><td><code>DEFAULT_TIMEOUT_MS</code></td><td>600_000</td><td><a href="../../../../server/lib/pending.ts"><code>pending.ts:46</code></a></td></tr><tr><td><code>MIN_TIMEOUT_MS</code> / <code>MAX_TIMEOUT_MS</code></td><td>5_000 / 1_800_000</td><td><code>pending.ts:47-48</code></td></tr><tr><td><code>PERMISSION_TTL_MS</code></td><td>30 min</td><td><a href="../../../../server/lib/permissions.ts"><code>permissions.ts:26</code></a></td></tr><tr><td>idle reaper interval</td><td>5s</td><td><a href="../../../../server/lib/wait-store.ts"><code>wait-store.ts:88</code></a></td></tr><tr><td><code>TEXT_CAP</code> (follow-up)</td><td>4000</td><td><code>messages.ts:27</code></td></tr><tr><td><code>QUESTION_CAP</code> / <code>LABEL_CAP</code> / <code>DESCRIPTION_CAP</code></td><td>2000 / 200 / 500</td><td><code>pending.ts:39-41</code></td></tr><tr><td>CLI Stop-block cap</td><td>8</td><td><code>CLAUDE_CODE_STOP_HOOK_BLOCK_CAP</code></td></tr><tr><td>hook <code>timeout</code> (blocking)</td><td>630</td><td><code>~/.claude/settings.json</code></td></tr><tr><td>hook <code>timeout</code> (display-only)</td><td>5</td><td><code>~/.claude/settings.json</code></td></tr></tbody></table></div>
 <p>The caps in the last rows are not ceremony. <code>pending.ts</code> states the reason: <em>"Length caps — a hostile/runaway tool input must not pin memory."</em> The store holds entries in RAM with no size bound other than one-per-session, so the per-field caps are the memory bound.</p>
 <hr>
 <p><a href="#README">↑ back to contents</a></p>

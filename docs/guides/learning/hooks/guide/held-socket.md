@@ -35,7 +35,7 @@ sequenceDiagram
 The whole mechanism is six lines:
 
 ```ts
-// server/api.ts:1017-1023
+// server/api.ts:1018-1024
 let questionId = '';
 res.on('close', () => { if (questionId) cancelPending(sessionId, questionId); });
 questionId = register(sessionId, questions, clampTimeout(body.timeoutMs), (result: WaitResult) => {
@@ -48,7 +48,7 @@ if (res.destroyed) cancelPending(sessionId, questionId);
 **Why the push comes last:**
 
 ```ts
-// server/api.ts:1025-1026
+// server/api.ts:1026-1027
 // Last, so a refused registration never pushes. Returns immediately — the
 // response above stays held either way.
 ```
@@ -90,7 +90,7 @@ before writing to it.
 ## 3. `settle` is the entire state machine
 
 ```ts
-// server/lib/wait-store.ts:113-120
+// server/lib/wait-store.ts:108-115
   const settle = (entry: E, result: R): void => {
     if (settled.has(entry)) return;
     settled.add(entry);
@@ -131,7 +131,7 @@ stateDiagram-v2
 interrupted — shows up only as a closed socket:
 
 ```ts
-// server/api.ts:1013-1016
+// server/api.ts:1014-1017
 // The hook's socket closing IS the signal that nobody is waiting any more
 // (session interrupted, hook killed, CLI hook timeout). Listen before
 // registering, and re-check after, so a socket that dies during the body read
@@ -145,7 +145,7 @@ again. The `res.destroyed` re-check catches exactly that window.
 **Why `cancel` takes a `questionId`:**
 
 ```ts
-// server/lib/pending.ts:297-299
+// server/lib/pending.ts:298-300
 export function cancel(sessionId: string, questionId: string): void {
   store.cancel(sessionId, entry => entry.questionId === questionId);
 }
@@ -154,7 +154,7 @@ export function cancel(sessionId: string, questionId: string): void {
 The shared store runs that predicate, and drops the entry only when it passes:
 
 ```ts
-// server/lib/wait-store.ts:138-144
+// server/lib/wait-store.ts:132-138
     cancel(sessionId, isCurrent) {
       const entry = entries.get(sessionId);
       if (!entry || !isCurrent(entry)) return;
@@ -172,7 +172,7 @@ which is what makes a stale phone tab 404 instead of answering the wrong questio
 ## 5. No locking, and the invariant that makes that safe
 
 ```ts
-// server/lib/pending.ts:265-269
+// server/lib/pending.ts:266-270
 /**
  * Answer (or dismiss) a session's pending question. Synchronous by design:
  * Node is single-threaded, so two tabs submitting at once means the first wins
@@ -216,7 +216,7 @@ module for what differs, and its call site passes only what the shared code cann
 *declines* to check:
 
 ```ts
-// server/lib/pending.ts:143-144
+// server/lib/pending.ts:144-145
  * Values are deliberately NOT checked against the option labels: the terminal
  * dialog always offers a free-text "Other", and the panel mirrors that.
 ```

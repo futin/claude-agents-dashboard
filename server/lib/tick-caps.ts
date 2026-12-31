@@ -2,7 +2,7 @@
  * The `tick-capped` push: one push when a backlog-tick job stops grooming because its project's plans awaiting review reached the cap, and none again until
  * that project has dropped below the cap and reached it once more.
  *
- * `decideTickCapped` and `tickCappedCopy` are pure. `readTickReadings` reads each project's `last-decide.json`, which backlog-manager's `tick.mjs` writes
+ * `decideTickCapped` and `tickCappedCopy` are pure. `scanTickReadings` reads each project's `last-decide.json`, which backlog-manager's `tick.mjs` writes
  * and nothing here ever does. `foldTickCaps` is the shell the routine push fold calls. See `docs/subsystems/push-notify.md`.
  */
 import fs from 'node:fs';
@@ -98,18 +98,13 @@ function tickHome(): string {
 
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
-/** Every project's last `decide`, {@link scanTickReadings}'s `readings` alone. */
-export function readTickReadings(home: string = tickHome()): TickReading[] {
-  return scanTickReadings(home, new Set()).readings;
-}
-
 /**
  * Every project's last `decide`, validated the way backlog-manager's `readLastDecide` (`server/src/tick/tick.service.ts`) does. A missing home, a missing
  * file or a malformed one skips that project; nothing here throws. `unread` names the roots whose file could not be read, and is null when the home itself
  * could not be: neither says that a project is no longer capped. `found` holds the dirs whose file a `stat` has just seen, so one that is gone here is a race and
  * counts as unread; a project without a file is a plain skip.
  */
-function scanTickReadings(home: string, found: ReadonlySet<string>): { readings: TickReading[]; unread: string[] | null } {
+export function scanTickReadings(home: string, found: ReadonlySet<string>): { readings: TickReading[]; unread: string[] | null } {
   let dirs: string[];
   try {
     dirs = [...new Set([...fs.readdirSync(home), ...found])];

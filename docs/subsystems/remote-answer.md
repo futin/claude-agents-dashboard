@@ -57,7 +57,7 @@ One entry per session — the CLI only ever has one question open (`server/lib/p
 register ─┬─ answer(questionId ok) ──→ answered   (reason + structured answers)
           ├─ answer(dismiss:true) ───→ dismissed  ("answer in the terminal")
           ├─ sweepDecided(movedOn) ──→ dismissed  (the terminal card answered it)
-          ├─ sweepIdle() ────────────→ released   (you came back to the keyboard)
+          ├─ reapIdle() ─────────────→ released   (you came back to the keyboard)
           ├─ deadline timer ─────────→ timeout
           ├─ register again ─────────→ superseded (self-heals a re-asked question)
           └─ held socket closed ─────→ cancelled  (no resolve — nobody is listening)

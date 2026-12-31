@@ -387,7 +387,7 @@ let spawnInflight: Promise<boolean> | null = null;
 let spawnProbeTimeoutMs = PROBE_TIMEOUT_MS;
 let spawnProbeNow: () => number = Date.now;
 
-/** Drop the cached probe and any run in flight. Tests only — a running server never changes its CLI binary mid-flight. */
+/** Test seam: drop the cached probe and any run in flight. A running server never changes its CLI binary mid-flight. */
 export function resetSpawnProbe(): void {
   spawnProbed = null;
   spawnInflight = null;

@@ -24,8 +24,6 @@
 
 /** Backstop reaper. Long, because the primary clear is the transcript check: a real prompt can sit for an hour, and past this its row loses `Allow?`. */
 export const PERMISSION_TTL_MS = 30 * 60_000;
-/** Cap on the hook-supplied message ("Claude needs your permission to use Bash"). */
-export const MESSAGE_CAP = 200;
 /**
  * How long after a notify the *same* session's next notify counts as the same
  * dialog, and so must not push again.
@@ -64,7 +62,6 @@ export const TERMINAL_HANDOFF_MS = 30_000;
 interface Entry {
   /** Epoch ms the notification arrived — compared against the transcript. */
   notifiedAt: number;
-  message: string;
   timer: NodeJS.Timeout;
 }
 
@@ -114,7 +111,6 @@ export function handedToTerminal(sessionId: string, now: number = Date.now()): b
  */
 export function notifyPermission(
   sessionId: string,
-  message?: unknown,
   ttlMs: number = PERMISSION_TTL_MS,
   now: number = Date.now()
 ): boolean {
@@ -128,7 +124,6 @@ export function notifyPermission(
 
   const entry: Entry = {
     notifiedAt: now,
-    message: typeof message === 'string' ? message.slice(0, MESSAGE_CAP) : '',
     timer: setTimeout(() => {
       if (entries.get(sessionId) === entry) entries.delete(sessionId);
     }, Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : PERMISSION_TTL_MS)
@@ -150,12 +145,7 @@ export function permissionWaits(): Map<string, number> {
   return out;
 }
 
-/** The message the hook reported, or '' — unused by the UI today (activity is richer). */
-export function permissionMessage(sessionId: string): string {
-  return entries.get(sessionId)?.message ?? '';
-}
-
-/** Drop a session's flag. Used by nothing in the request path — tests and future callers. */
+/** Test seam: drop one session's flag and its timer. In production a flag ends by the transcript check or the TTL. */
 export function clearPermission(sessionId: string): void {
   const entry = entries.get(sessionId);
   if (!entry) return;

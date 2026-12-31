@@ -22,8 +22,7 @@ const TYPED = 'text typed in the browser, whose box has the same limit (test/gua
 /** `<file>: <cap>` → why the silent cut is right. */
 const ALLOWED: Record<string, string> = {
   'server/lib/plans.ts: FEEDBACK_CAP': TYPED,
-  'server/lib/messages.ts: TEXT_CAP': TYPED,
-  'server/lib/permissions.ts: MESSAGE_CAP': 'a one-line notice from the hook, not text a person is asked to judge'
+  'server/lib/messages.ts: TEXT_CAP': TYPED
 };
 
 /** The end of every cut from the start of a string (`slice`, `substring`, `substr`) in `src`, comments left out. */

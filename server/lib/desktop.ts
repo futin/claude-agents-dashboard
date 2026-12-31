@@ -48,6 +48,7 @@ export function desktopAvailable(): boolean {
   return probed;
 }
 
+/** Test seam: forget that the app was found, so the next ask probes again. */
 export function resetDesktopProbe(): void {
   probed = null;
 }
@@ -97,6 +98,7 @@ export function handOverInFlight(id: string, now: number = Date.now()): boolean 
   return marks.some(m => m.id === id && now - m.at <= DESKTOP_WINDOW_MS);
 }
 
+/** Test seam: forget every hand-over mark. */
 export function resetDesktopRail(): void {
   marks = [];
 }

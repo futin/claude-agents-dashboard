@@ -23,7 +23,7 @@ export function serverNow(): number {
   return Date.now() - aheadMs;
 }
 
-/** Test hook: forget the difference, as before the first answer. */
+/** Test seam: forget the difference, as before the first answer. */
 export function _resetServerClock(): void {
   aheadMs = 0;
 }

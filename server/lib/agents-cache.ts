@@ -232,7 +232,9 @@ export async function readAgentsCachedAsync(filePath: string): Promise<AgentJob[
   }
 }
 
-/** Test hooks. `_resetAgentsCache` also restores the default slice budget. */
+/** Test seam: drop every fold and restore the default slice budget. */
 export function _resetAgentsCache(): void { cache.clear(); sliceBytes = FOLD_CHUNK_BYTES; }
+/** Test seam: the most bytes one slice of a fold reads. */
 export function _setFoldSliceBytes(n: number): void { sliceBytes = n; }
+/** Test seam: how many transcripts have a fold held. */
 export function _agentsCacheSize(): number { return cache.size; }

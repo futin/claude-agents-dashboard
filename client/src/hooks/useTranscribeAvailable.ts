@@ -47,7 +47,7 @@ export function readTranscribeAvailable(): Promise<boolean> {
   return cached;
 }
 
-/** Drop the memoised answer. Tests only. */
+/** Test seam: drop the memoised answer. */
 export function resetTranscribeCache(): void {
   cached = null;
 }

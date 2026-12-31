@@ -125,7 +125,7 @@ export function watchHandOver(id: string, now: number = Date.now()): void {
   schedule();
 }
 
-/** Ids being watched, for tests. */
+/** Test seam: the ids being watched. */
 export function watchedHandOvers(): string[] {
   return [...timers.keys()];
 }

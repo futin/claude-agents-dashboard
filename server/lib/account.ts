@@ -89,7 +89,7 @@ export function shapeProfile(raw: unknown): AccountProfile | null {
 /** Per file, the mtime+size of the last parse, so a poll re-reads only after a write. */
 const cache = new Map<string, { key: string; profile: AccountProfile | null }>();
 
-/** Drop the memo. Tests call this between fixture homes; nothing else needs it. */
+/** Test seam: drop the memo, between fixture homes. */
 export function clearAccountCache(): void {
   cache.clear();
 }

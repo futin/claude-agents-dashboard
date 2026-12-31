@@ -98,7 +98,7 @@ not of spend (`ledgerBreakMs`).
 | separated rate (`separatedRate`) | the current rate, its baseline, the drift verdict, the surfaces and the day strip |
 | one-term joint fit (`fitRates`) | the rate at which *other* models are priced out, and the fitted rate shown beside the separated one |
 | pooled ratio (`rateFor`, `poolRate`) | the weekly rate, the off-peak boost, and the probe script |
-| two-term joint fit (`fitSplits`) | nothing that is served; only `pnpm probe:usage-split` reads it |
+| two-term joint fit (`explainSplits`) | nothing that is served; only `pnpm probe:usage-split` reads it |
 
 **The separated rate** is a model's own tokens over the points that remain once every other model's spend in the same span is priced out at that model's own
 17-day rate (the formula is at `separatedRate`). The current rate, the baseline and every day subtract the same way.

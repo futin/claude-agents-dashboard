@@ -469,12 +469,16 @@ const WINDOWS = {
     <code>shouldRefresh</code> lets a new cycle replace one stalled past
     <code>REFRESH_STALL_MS</code> rather than latch forever. Reads go through a synchronous
     accessor that never blocks the 3-second session poll:</p>
-    <pre>// usage.ts:549-552
-export function getCachedUsageState(): UsageState {
-  const { usage, status } = plainCycle.state();
-  return { usage, status };
-}</pre>
-    <p>The cycle's <code>state()</code> (<code>usage.ts:509-516</code>) returns the last value, or none once it is over 10 minutes old, and kicks off a background refresh when stale
+    <pre>// usage.ts:509-516
+    state() {
+      const now = Date.now();
+      if (shouldRefresh(gateState(), now)) void refreshNow();
+      // Asked here too, not only when a fetch fails: with no poll for hours, or a fetch that hangs, no cycle has settled to blank it (#861).
+      if (cachedStatus === 'ok' &amp;&amp; !youngEnough(now)) return { usage: null, status: 'unavailable', readAtMs: null };
+      const usage = cached &amp;&amp; { fiveHour: sinceReset(cached.fiveHour, now), sevenDay: sinceReset(cached.sevenDay, now) };
+      return { usage, status: cachedStatus, readAtMs: cached ? lastGoodAt : null };
+    },</pre>
+    <p>The cycle's <code>state()</code> returns the last value, or none once it is over 10 minutes old, and kicks off a background refresh when stale
     (<code>CACHE_TTL_MS</code> is 60s at <code>usage.ts:56</code>). The bad alternative —
     <code>await</code> the network inside the poll handler — would put an external
     round-trip on the critical path of a request that fires every three seconds.</p>
@@ -494,10 +498,10 @@ export function shouldRefresh(gate: RefreshGate, now: number, force = false): bo
 
   <div class="card card-quiz">
     <p class="quiz-prompt">Why does the recorder's timer call <code>refreshNow(true)</code>
-    instead of <code>getCachedUsageState()</code>?</p>
+    instead of the cycle's <code>state()</code>?</p>
     <div class="quiz-options">
       <div class="quiz-option" data-correct="false">
-        <button class="quiz-option-btn">Because <code>getCachedUsageState</code> is synchronous and the recorder needs to await the fetch</button>
+        <button class="quiz-option-btn">Because <code>state()</code> is synchronous and the recorder needs to await the fetch</button>
         <p class="quiz-feedback">Awaiting is not the difference that matters: the accessor
         starts the same <code>refreshNow()</code>, only without <code>force</code>, and the
         single-flight guard at <code>usage.ts:391</code> means a second call merely

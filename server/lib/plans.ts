@@ -48,6 +48,7 @@ interface Entry extends WaitEntry<PlanWaitResult> {
 
 const store = createWaitStore<Entry, PlanWaitResult>({
   superseded: { status: 'superseded' },
+  // Back at the keyboard, `reapIdle` hands the plan to its plan card: the hook exits 0 on any status but `rejected`.
   released: { status: 'released' },
   // `rejected` is this store's "acted on remotely"; everything else hands the
   // plan back to its card in the terminal, which then reports itself as a
@@ -214,22 +215,3 @@ export function sweepDecided(
 export function resetStore(): void {
   store.reset();
 }
-
-/* ------------------------------------------------- idle auto-release */
-
-/**
- * Hand every held plan back to its plan card if the user is back at the
- * keyboard. Returns how many. Same reasoning, same shape, and the same shared
- * {@link backAtDesk} policy as `pending.ts`'s sweep — walking back to the desk
- * should end a wait that only exists because you walked away, instead of
- * leaving it parked until `answerSecs` runs out.
- *
- * Settles as `released`; the hook exits 0 on any non-`rejected` status, which
- * is what makes the plan card appear.
- *
- * The same release runs every 5 s from the one reaper `wait-store.ts` keeps for all three stores, which asks {@link backAtDesk} once per tick, not once per store.
- */
-export function sweepIdle(): Promise<number> {
-  return store.sweepIdle();
-}
-

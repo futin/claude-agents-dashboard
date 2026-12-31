@@ -267,9 +267,10 @@ export const SPEND_BATCH_MAX = 64;
 
 /**
  * How long a batch waits for its folds. An id still folding when it passes answers `pending` and its fold runs on, cached, so the next tick reads only
- * what it had left; a cold page fills in over a few ticks instead of holding one reply for the slowest transcript. Settable for the tests.
+ * what it had left; a cold page fills in over a few ticks instead of holding one reply for the slowest transcript.
  */
 let spendBatchDeadlineMs = 250;
+/** Test seam: how long a batch waits. */
 export function setSpendBatchDeadline(ms: number): void { spendBatchDeadlineMs = ms; }
 
 /**
@@ -540,7 +541,7 @@ const REJECT_LOG_WINDOW_MS = 60_000;
 /** Last log time per `METHOD /path`. Capped — see `logRejectedWrite`. */
 const rejectLogged = new Map<string, number>();
 
-/** Reset the throttle. Same convention as the `resetStore` exports in `lib/*`. */
+/** Test seam: reset the throttle. Same convention as the `resetStore` exports in `lib/*`. */
 export function resetRejectedWriteLog(): void {
   rejectLogged.clear();
 }
@@ -1268,8 +1269,8 @@ export async function servePermissionNotify(
   // ~6s later). The flag is idempotent, a push is not, so the store's own
   // "is this a new dialog" answer is what gates the buzz. Same shape as the
   // `stopHookActive` suppression on the message-wait route: the route decides,
-  // `shouldNotify` stays a pure policy predicate.
-  const freshDialog = notifyPermission(sessionId, body.message);
+  // `notifyGateOpen` stays a pure policy predicate.
+  const freshDialog = notifyPermission(sessionId);
   if (freshDialog) {
     maybeSend(config, 'permission', {
       sessionId,

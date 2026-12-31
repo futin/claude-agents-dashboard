@@ -58,7 +58,7 @@ function memosOf(mainPath: string): Map<string, Memo> {
   return held;
 }
 
-/** Test hook. */
+/** Test seam: forget every session's facts. */
 export function _resetSubagentFactsMemo(): void { memo.clear(); }
 
 function statOrNull(p: string): fs.Stats | null {
@@ -186,8 +186,8 @@ function masked(facts: SubagentFacts, running: boolean): SubagentFacts {
 }
 
 /**
- * The facts for subagent `agentId` of the session whose transcript is `mainPath`. `blockedReason` is null unless `running`. Never throws: whatever cannot
- * be read reads as that field's null.
+ * Test seam: the facts for subagent `agentId` of the session whose transcript is `mainPath`. `blockedReason` is null unless `running`. Never throws: whatever
+ * cannot be read reads as that field's null. The synchronous form the suites hold {@link readSubagentFactsAsync} to; the two share every part but the reading.
  */
 export function readSubagentFacts(mainPath: string, agentId: string, running: boolean): SubagentFacts {
   return masked(factsAt(memosOf(mainPath), mainPath, agentId, stampOf(mainPath, agentId)), running);

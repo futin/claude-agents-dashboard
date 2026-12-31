@@ -115,7 +115,7 @@ function fromPathShape(p: string): string | null {
   return m ? path.basename(m[1]) || null : null;
 }
 
-/** Tests only: forget every memoised answer. */
+/** Test seam: forget every memoised answer. */
 export function clearRepoNameMemo(): void {
   memo.clear();
   unheard.clear();

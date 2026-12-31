@@ -484,7 +484,18 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(mgmt.listRecentProjects({ lookbackHours: 24 }, { root, now: NOW }).map(r => r.path), [repo]);
   }));
 
-  tally(await test('isListedProjectPath: keeps submodules, unreadable .git files, .git dirs and plain dirs', async () => {
+  /** What the pin row of a project whose one session ran in `cwd` says about it. */
+  function pinned(cwd: string): { listed: boolean; unlisted?: string } {
+    const now = Date.parse('2026-07-12T12:00:00Z');
+    const root = makeProjectsRoot([{ dirName: '-p', id: 'p1', cwd, mtimeMs: now - 1000 }]);
+    const { listed, unlisted } = mgmt.listPinRows({ lookbackHours: 24 }, ['-p'], { root, now })[0]!;
+    return unlisted === undefined ? { listed } : { listed, unlisted };
+  }
+  const LISTED = { listed: true };
+  const GONE = { listed: false, unlisted: 'gone' };
+  const WORKTREE = { listed: false, unlisted: 'worktree' };
+
+  tally(await test('listPinRows: keeps submodules, unreadable .git files, .git dirs and plain dirs', async () => {
     const sub = makeProject();
     put(sub, '.git', 'gitdir: ../.git/modules/sub\n');
     const empty = makeProject();
@@ -492,15 +503,16 @@ export async function run(): Promise<number> {
     const repo = makeProject();
     fs.mkdirSync(path.join(repo, '.git'));
     const plain = makeProject();
-    assert.strictEqual(mgmt.isListedProjectPath(sub), true, 'submodule');
-    assert.strictEqual(mgmt.isListedProjectPath(empty), true, '.git file with no gitdir: line');
-    assert.strictEqual(mgmt.isListedProjectPath(repo), true, '.git dir');
-    assert.strictEqual(mgmt.isListedProjectPath(plain), true, 'no .git at all');
+    assert.deepStrictEqual(pinned(sub), LISTED, 'submodule');
+    assert.deepStrictEqual(pinned(empty), LISTED, '.git file with no gitdir: line');
+    assert.deepStrictEqual(pinned(repo), LISTED, '.git dir');
+    assert.deepStrictEqual(pinned(plain), LISTED, 'no .git at all');
     const file = put(makeProject(), 'not-a-dir', 'x');
-    assert.strictEqual(mgmt.isListedProjectPath(file), false, 'a file is not a project dir');
+    assert.deepStrictEqual(pinned(file), GONE, 'a file is not a project dir');
+    assert.deepStrictEqual(pinned(path.join(plain, 'nowhere')), GONE, 'a missing path');
   }));
 
-  tally(await test('isListedProjectPath: a worktree of a bare repo or a --separate-git-dir checkout is dropped', async () => {
+  tally(await test('listPinRows: a worktree of a bare repo or a --separate-git-dir checkout is dropped', async () => {
     const base = makeProject();
     for (const rel of [path.join('proj.git', 'worktrees', 'feat'), path.join('gitdirs', 'proj', 'worktrees', 'feat')]) {
       const gitdir = path.join(base, rel);
@@ -508,11 +520,11 @@ export async function run(): Promise<number> {
       const wt = path.join(base, 'elsewhere', rel.split(path.sep)[0]);
       fs.mkdirSync(wt, { recursive: true });
       put(wt, '.git', `gitdir: ${gitdir}\n`);
-      assert.strictEqual(mgmt.isListedProjectPath(wt), false, rel);
+      assert.deepStrictEqual(pinned(wt), WORKTREE, rel);
     }
   }));
 
-  tally(await test('isListedProjectPath: anything inside a worktrees or .worktrees dir is dropped, whatever its .git; the dir itself is kept', async () => {
+  tally(await test('listPinRows: anything inside a worktrees or .worktrees dir is dropped, whatever its .git; the dir itself is kept', async () => {
     const base = makeProject();
     const clone = path.join(base, 'ab', 'worktrees', 'v1', 'repo');
     fs.mkdirSync(path.join(clone, '.git'), { recursive: true });
@@ -524,11 +536,11 @@ export async function run(): Promise<number> {
     fs.mkdirSync(named, { recursive: true });
     const lookalike = path.join(base, 'my-worktrees', 'repo');
     fs.mkdirSync(lookalike, { recursive: true });
-    assert.strictEqual(mgmt.isListedProjectPath(clone), false, 'a full clone under worktrees/');
-    assert.strictEqual(mgmt.isListedProjectPath(leftover), false, 'a leftover under .claude/worktrees/ with no .git');
-    assert.strictEqual(mgmt.isListedProjectPath(dotted), false, 'a plain dir under .worktrees/');
-    assert.strictEqual(mgmt.isListedProjectPath(named), true, 'a dir that is itself named worktrees');
-    assert.strictEqual(mgmt.isListedProjectPath(lookalike), true, 'a segment that only contains the word');
+    assert.deepStrictEqual(pinned(clone), WORKTREE, 'a full clone under worktrees/');
+    assert.deepStrictEqual(pinned(leftover), WORKTREE, 'a leftover under .claude/worktrees/ with no .git');
+    assert.deepStrictEqual(pinned(dotted), WORKTREE, 'a plain dir under .worktrees/');
+    assert.deepStrictEqual(pinned(named), LISTED, 'a dir that is itself named worktrees');
+    assert.deepStrictEqual(pinned(lookalike), LISTED, 'a segment that only contains the word');
   }));
 
   tally(await test('listRecentProjects: given claudeRoots, a cwd under one is dropped even when pinned and stops resolving; omitted, it is kept', async () => {
@@ -772,7 +784,7 @@ export async function run(): Promise<number> {
     assert.strictEqual(scope.error, undefined);
   }));
 
-  tally(await test('collectServablePaths: includes item/declaredIn/scriptPath/manifest paths; excludes planted secrets', async () => {
+  tally(await test('servablePathsFor: includes item/declaredIn/scriptPath/manifest paths; excludes planted secrets', async () => {
     const NOW = Date.parse('2026-07-12T12:00:00Z');
     const home = makeHome();
     const skill = put(home, '.claude/skills/s/SKILL.md', SKILL_MD);
@@ -785,7 +797,7 @@ export async function run(): Promise<number> {
     const envFile = put(proj, '.env', 'API_KEY=hush');
     const root = makeProjectsRoot([{ dirName: '-p', id: 'p1', cwd: proj, mtimeMs: NOW - 1000 }]);
 
-    const allowed = await mgmt.collectServablePaths({ lookbackHours: 24 }, { root, now: NOW, homeDir: home });
+    const allowed = await mgmt.servablePathsFor('', { lookbackHours: 24 }, { root, now: NOW, homeDir: home });
     assert.ok(allowed.has(skill));
     assert.ok(allowed.has(projSkill));
     assert.ok(allowed.has(settings));
@@ -854,7 +866,7 @@ export async function run(): Promise<number> {
     assert.strictEqual(scope.skills[0].files, undefined);
   }));
 
-  tally(await test('collectServablePaths: every listed skill file is servable; skipped dotfile is not', async () => {
+  tally(await test('servablePathsFor: every listed skill file is servable; skipped dotfile is not', async () => {
     const NOW = Date.parse('2026-07-12T12:00:00Z');
     const home = makeHome();
     put(home, '.claude/skills/rich/SKILL.md', SKILL_MD);
@@ -862,7 +874,7 @@ export async function run(): Promise<number> {
     const script = put(home, '.claude/skills/rich/scripts/run.sh', 'abc');
     const hidden = put(home, '.claude/skills/rich/.secret.md', 'no');
     const root = makeProjectsRoot([]);
-    const allowed = await mgmt.collectServablePaths({ lookbackHours: 24 }, { root, now: NOW, homeDir: home });
+    const allowed = await mgmt.servablePathsFor('', { lookbackHours: 24 }, { root, now: NOW, homeDir: home });
     assert.ok(allowed.has(ref));
     assert.ok(allowed.has(script));
     assert.ok(!allowed.has(hidden));
@@ -953,7 +965,7 @@ export async function run(): Promise<number> {
   async function servableFor(proj: string, home: string | null = makeHome()): Promise<Set<string>> {
     const NOW = Date.parse('2026-07-12T12:00:00Z');
     const root = makeProjectsRoot([{ dirName: '-p', id: 'p1', cwd: proj, mtimeMs: NOW - 1000 }]);
-    return mgmt.collectServablePaths({ lookbackHours: 24 }, { root, now: NOW, homeDir: home ?? undefined });
+    return mgmt.servablePathsFor('', { lookbackHours: 24 }, { root, now: NOW, homeDir: home ?? undefined });
   }
 
   tally(await test('project scope: CLAUDE.md and settings symlinked outside the project are neither listed nor servable (#289)', async () => {
@@ -1792,7 +1804,7 @@ export async function run(): Promise<number> {
       mcpServers: { u: { command: 'u' } }, projects: { [proj]: { mcpServers: { l: { command: 'l' } } } }
     }));
     const root = makeProjectsRoot([{ dirName: '-p', id: 'p1', cwd: proj, mtimeMs: NOW - 1000 }]);
-    const allowed = await mgmt.collectServablePaths({ lookbackHours: 24 }, { root, now: NOW, homeDir: home });
+    const allowed = await mgmt.servablePathsFor('', { lookbackHours: 24 }, { root, now: NOW, homeDir: home });
     assert.ok(allowed.size > 0);
     assert.ok(!allowed.has(claudeJson), '~/.claude.json servable');
     assert.ok(!allowed.has(projMcp), 'project .mcp.json servable');
@@ -2101,7 +2113,7 @@ export async function run(): Promise<number> {
 
   tally(await test('install records: no file of the install that was not chosen is servable', async () => {
     const { home, a, b } = twoInstalls((x, y) => [{ scope: 'project', installPath: x }, { scope: 'user', installPath: y }]);
-    const allowed = [...await mgmt.collectServablePaths({ lookbackHours: 24 }, { root: makeProjectsRoot([]), homeDir: home })];
+    const allowed = [...await mgmt.servablePathsFor('', { lookbackHours: 24 }, { root: makeProjectsRoot([]), homeDir: home })];
     assert.ok(allowed.some(x => x.startsWith(b + path.sep)));
     assert.deepStrictEqual(allowed.filter(x => x.startsWith(a + path.sep)), []);
   }));

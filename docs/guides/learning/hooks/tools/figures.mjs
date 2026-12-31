@@ -327,7 +327,7 @@ function figDirections() {
   const sites = [
     ['ask-remote.sh', "don't intercept", 'no phone option'],
     ['notify.ts', 'push anyway', 'one extra buzz'],
-    ['sweepIdle', "don't release", 'hold runs to deadline']
+    ['reapIdle', "don't release", 'hold runs to deadline']
   ];
   sites.forEach(([site, act, cost], i) => {
     const y = 24 + i * 106;

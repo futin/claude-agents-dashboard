@@ -78,12 +78,12 @@ async function cachedAnalysis(ref: TranscriptRef): Promise<SessionAnalysis | nul
   return analysis;
 }
 
-/** Test hook: drop every memoised analysis. */
+/** Test seam: drop every memoised analysis. */
 export function _resetAnalyticsCache(): void {
   analysisCache.clear();
 }
 
-/** Test hook: how many analyses are memoised. */
+/** Test seam: how many analyses are memoised. */
 export function _analyticsCacheSize(): number {
   return analysisCache.size;
 }

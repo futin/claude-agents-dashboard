@@ -68,7 +68,7 @@ Three of the four session events already arrive here as hook POSTs, at the momen
 
 A push goes out when the master switch, the event's checkbox and each of the three optional layers that is on (remote answers on, an auto-ish permission mode,
 away from the keyboard) all agree. The clauses are AND-ed, and `requireAfk` comes last because it is the one that spawns `ioreg`: `notifyGateOpen` and
-`shouldNotify` in `server/lib/notify.ts`.
+`afkClausePasses` in `server/lib/notify.ts`, asked in that order by `maybeSend`.
 
 ### The predicate is not the only AFK gate
 

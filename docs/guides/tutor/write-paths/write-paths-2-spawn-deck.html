@@ -740,7 +740,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     rights can simply prompt one session into spawning more. What it stops is a <em>mistake</em> —
     a retry loop, a flaky phone connection, a double-tap that beats React's re-render — from
     becoming four real <code>claude</code> processes on the account's quota. The handler enforces it
-    at api.ts:1176-1177, filtering to <code>'launching'</code> before answering 429.</p>
+    at api.ts:1177-1178, filtering to <code>'launching'</code> before answering 429.</p>
     <p>Capping live sessions instead would need the session registry the previous card explained
     this store is deliberately not.</p>
     <p>So the honest trade-off: no protection whatsoever against deliberate abuse, and a limit that
@@ -787,7 +787,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
       <code>spawn.ts:569-573</code> works the alternative through: a failed row lingers for
       <code>FAIL_TTL_MS</code> only so the UI can explain itself, so counting it would "lock a user
       out of launching for five minutes after four transient failures, with a 429 that explains
-      nothing." The filter is visible at the call site — <code>api.ts:1176</code> counts only
+      nothing." The filter is visible at the call site — <code>api.ts:1177</code> counts only
       <code>e.state === 'launching'</code>. Four failures in a row is exactly when you most want to
       retry, which is the worst possible moment to refuse.</p>
     </details>
@@ -997,7 +997,7 @@ export function stopSession(id: string, now: number = Date.now()): StopResult {
       <code>not-found</code> for an "unknown id, a <code>failed</code> entry, or an entry with no child handle", and
       signals nothing. A failed entry's process is already gone, so the only thing a stop could do is delete a row
       the UI is deliberately keeping for five minutes to explain itself. The handler turns that into a 404
-      (<code>api.ts:1353</code>), which is honest: there is no live launch by that id.</p>
+      (<code>api.ts:1354</code>), which is honest: there is no live launch by that id.</p>
     </details>
   </div>
 </section>

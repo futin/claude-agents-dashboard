@@ -74,7 +74,7 @@ let lastReason: string | null = null;
 let probeTimeoutMs = PROBE_TIMEOUT_MS;
 let now: () => number = Date.now;
 
-/** Drop the cached probe and the last logged reason. Tests only. */
+/** Test seam: drop the cached probe and the last logged reason. */
 export function resetProbe(): void {
   probed = null;
   inflight = null;

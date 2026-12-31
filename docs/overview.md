@@ -67,7 +67,7 @@ view opens.
   wraps every lazy chunk, and `test/guards/lazy-boundary.test.ts` pins it.
 - **Path safety.** Endpoints never join request input into filesystem paths. IDs are
   validated and resolved against enumerated sets (`listTranscripts` and the shared listing, `findTranscript`'s directory names,
-  `collectServablePaths`); anything else is a 400/404.
+  `servablePathsFor`); anything else is a 400/404.
 
 ## Map
 
