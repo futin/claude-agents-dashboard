@@ -850,3 +850,32 @@ test('T13.28 a run stopped at sync over a merge commit with changes of its own n
   assert.ok(markdown.includes('Stopped at sync: merge-not-kept'), markdown)
   assert.ok(markdown.includes('merge side with a fix'), markdown)
 })
+
+test('R81.1 only directories that are no worktree and hold none are listed, and all stay', (t) => {
+  const w = world(t)
+  const root = fs.realpathSync(w.a)
+  const at = (...parts) => path.join(root, ...parts)
+  fs.mkdirSync(at('.worktrees', 'old'), { recursive: true })
+  fs.writeFileSync(at('.worktrees', 'old', 'file.txt'), 'left behind\n')
+  w.git(w.a, 'worktree', 'add', '-b', 'live', at('.worktrees', 'feat', 'live'))
+  fs.mkdirSync(at('.claude', 'worktrees', 'gone'), { recursive: true })
+  fs.writeFileSync(at('.worktrees', 'note.txt'), 'a note\n')
+  const elsewhere = path.join(w.root, 'elsewhere')
+  fs.mkdirSync(elsewhere)
+  fs.symlinkSync(elsewhere, at('.worktrees', 'link'))
+
+  const { markdown } = reportOf(w)
+  assert.deepEqual(sectionOf(markdown, 'Not worktrees'), [`- ${at('.claude', 'worktrees', 'gone')}`, `- ${at('.worktrees', 'old')}`])
+  for (const kept of [['.worktrees', 'old', 'file.txt'], ['.worktrees', 'feat', 'live'], ['.claude', 'worktrees', 'gone'], ['.worktrees', 'note.txt'],
+    ['.worktrees', 'link']]) {
+    assert.ok(fs.existsSync(at(...kept)), at(...kept))
+  }
+})
+
+test('R81.2 no such directory, no section', (t) => {
+  const w = world(t)
+  assert.doesNotMatch(reportOf(w).markdown, /## Not worktrees/)
+
+  w.git(w.a, 'worktree', 'add', '-b', 'live', path.join(w.a, '.worktrees', 'live'))
+  assert.doesNotMatch(reportOf(w).markdown, /## Not worktrees/)
+})
