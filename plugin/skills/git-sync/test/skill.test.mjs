@@ -175,6 +175,7 @@ test('T14.19 the branches of issueDoneSet are named to the user, and keeping one
   const text = skill().replace(/\s+/g, ' ')
   const survey = text.slice(text.indexOf('3. **Survey.**'), text.indexOf('4. **Decision round.**'))
   assert.ok(survey.includes('name every one of them'), 'phase 3 names the branches, not only their number')
+  assert.ok(survey.includes('which of them are only on `origin` (`local` is null in `survey.branches`)'), 'and which have no local copy (R78)')
   const round = text.slice(text.indexOf('4. **Decision round.**'), text.indexOf('5. **Verify.**'))
   assert.ok(round.includes('run `survey` again without `--source github`'), 'phase 4 says how a branch is kept')
   assert.ok(round.includes('never go on to `apply`'), 'and that an objection stops the run before the deletion')

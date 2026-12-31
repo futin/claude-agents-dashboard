@@ -326,7 +326,7 @@ test('R75 a worktree a process runs in is in no answer and no question', async (
   await processIn(t, path.join(wt, 'node_modules', 'deep'))
   const s = cliOk(w, ['survey', '--auto-merged', '--auto-clean'], DAY)
   assert.deepEqual([s.mergedSet, s.rounds.flat(), s.unattended, s.worktrees[0].inUse], [[], [], {}, true])
-  assert.match(s.branches[0].reason, /; a process runs in its worktree$/)
+  assert.match(s.branches[0].reason, /; a process runs in its worktree: sleep \(pid \d+, under a minute\)$/)
 })
 
 test('R75 apply looks again: a process that came after the survey keeps the worktree and its branch', async (t) => {
