@@ -32,8 +32,9 @@ missing tool or slow answer prints nothing, and the next message tries again.
 
 It prints the offer when all of these hold:
 
-1. Somebody can answer: not a routine run, no autopilot run in progress, `no_dialog` says the session has a place to type, and `CLAUDE_CODE_ENTRYPOINT` is not
-   `sdk-cli`, which every `claude -p` stamps, also one started from a terminal.
+1. Somebody can answer: not a routine run, no autopilot run in progress, `no_dialog` says the session has a place to type, and it is no
+   `claude -p`: neither `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, nor `BM_ORCH_RUN`, nor a session process started with `-p` or `--print`. The last two are needed
+   because a `claude -p` started from a desktop session's shell inherits that session's entrypoint.
 2. `GET /api/sessions/<id>/pr` (3 s limit) says the newest PR this session created is `merged`.
 3. This session was not told about that PR before. A marker per session under `<Claude root>/hooks/.merged-offer/` holds the last PR URL, written
    atomically and before the offer is printed: when it cannot be written, nothing is printed. A prompt that finds its PR in the marker touches the file, and
