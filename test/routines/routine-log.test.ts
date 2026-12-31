@@ -98,7 +98,7 @@ export function run(): number {
     assert.strictEqual(createLogReader(dir, never, hour, later).read()[0].steps[1].tail, 'PASSWORD="[redacted]" run');
   });
 
-  t('a tail the wrapper cut inside its only line shows the end of that line: a secret at the cut has lost its name (#1009)', () => {
+  t('a tail the wrapper cut inside its only line shows nothing: a secret in it may have lost the name that marks it (#1009)', () => {
     const wrapper = fs.readFileSync(new URL('../../plugin/lib/run-routine.mjs', import.meta.url), 'utf8');
     const cap = Number(/const TAIL_MAX_CHARS = (\d+);/.exec(wrapper)?.[1]);
     assert.ok(cap > 1000, 'the wrapper names its cap');
@@ -108,10 +108,19 @@ export function run(): number {
       return createLogReader(dir, never, hour, later).read()[0].steps[1].tail;
     };
     const fill = (head: string, length: number, end = ' done'): string => head + 'x'.repeat(length - head.length - end.length) + end;
-    const end = `${'x'.repeat(495)} done`;
-    // What is left of `API_TOKEN=v`, `--password v`, `Bearer v` and `PASSWORD="a b"` after a cut.
-    for (const head of ['KEN=hunter2 ', 'word hunter2 ', 'arer hunter2 ', 'a hunter2" ']) assert.strictEqual(shown(fill(head, cap)), end, head);
-    assert.strictEqual(shown(fill('KEN=hunter2 ', cap, ' done\r')), `${'x'.repeat(495)} done`, 'a blank end is no line');
+    const cases: Array<[string, string]> = [
+      // What is left of `API_TOKEN=v`, `--password v`, `Bearer v` and `PASSWORD="a b"` after a cut.
+      ['a cut name', fill('KEN=hunter2 ', cap)], ['a cut flag', fill('word hunter2 ', cap)], ['a cut scheme', fill('arer hunter2 ', cap)],
+      ['a cut quoted value', fill('a hunter2" ', cap)],
+      ['a value longer than the cap', `+ API_TOKEN=${'abcdefghij'.repeat(900)}`.slice(-cap)],
+      ['a quoted value of many words, longer than the cap', `PASSWORD="${'some words here '.repeat(600)}"`.slice(-cap)],
+      ['a line that redaction makes short', fill('EN=hunter2 Authorization: Bearer ', cap, '')],
+      ['blank lines after it', fill('KEN=hunter2 ', cap, ' done\r\n \n')]
+    ];
+    for (const [name, tail] of cases) {
+      assert.strictEqual(tail.length, cap, name);
+      assert.strictEqual(shown(tail), null, name);
+    }
     assert.strictEqual(shown(fill('cut\nstart ', cap)), fill('start ', 500, ''), 'a line that starts behind the cut is whole');
     assert.strictEqual(shown(fill('start ', cap - 1)), fill('start ', 500, ''), 'a tail under the cap was not cut');
   });

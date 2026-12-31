@@ -145,7 +145,7 @@ const RAW_ALLOWED: Record<string, { reads: number; why: string }> = {
   'server/lib/scan.ts#runProbeChild': { reads: 1, why: 'the runner itself, for ps and lsof' },
   'server/lib/scan.ts#probeProcesses': { reads: 3, why: 'process ids and folders, read for whether a session is alive' },
   'server/lib/spawn.ts#launch': { reads: 3, why: 'handed to fail, which redacts it before it keeps it (pinned below)' },
-  'server/lib/usage.ts#readKeychain': { reads: 1, why: "the token itself, for the usage read's own request; no reply holds it" }
+  'server/lib/usage.ts#judgeKeychain': { reads: 1, why: "the token itself, for the usage read's own request; no reply holds it" }
 };
 /** Who may read job files without `publicJob`, each with why. */
 const JOBS_ALLOWED: Record<string, string> = {

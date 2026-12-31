@@ -65,14 +65,14 @@ function said(v: unknown): string | null {
 
 /**
  * The one line of a step's tail that any screen draws: the last non-blank one with its secrets redacted, or null. Cut here, so no route sends the rest on every
- * poll. Redacted whole before the cut, so a quoted secret that spans lines is seen whole. A line that the wrapper cut lost its start, and a secret at the cut
- * may have lost the name that marks it, so of such a line the end is shown and not the start (#1009).
+ * poll. Redacted whole before the cut, so a quoted secret that spans lines is seen whole. A line that the wrapper cut reads null: it lost its start, and with
+ * it perhaps the name that marks a secret, which can run on for any length, so no part of the line is known to be safe (#1009).
  */
 function saidTail(tail: unknown): string | null {
   const raw = str(tail);
+  if (raw !== null && raw.length >= WRAPPER_TAIL_MAX && !raw.trimEnd().includes('\n')) return null;
   const line = said(raw)?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() ?? null;
-  const cut = raw !== null && raw.length >= WRAPPER_TAIL_MAX && !raw.trimEnd().includes('\n');
-  return line && (cut ? line.slice(-TAIL_MAX) : line.slice(0, TAIL_MAX));
+  return line && line.slice(0, TAIL_MAX);
 }
 
 /** `<machine>.jsonl` and `<machine>.<yyyymmdd>[.<n>].jsonl` both belong to `<machine>`. */
