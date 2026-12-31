@@ -38,6 +38,10 @@ interface RunOpts {
   parentCwd?: string;
   /** Put a `sh` with this cwd between that parent and the hook. */
   shellCwd?: string;
+  /** Arguments on that parent's command line, as `claude` would have them. */
+  parentArgs?: string[];
+  /** The case ends the hook with a signal, so there is no exit code to check. */
+  killed?: boolean;
 }
 
 interface Rig {
@@ -101,21 +105,21 @@ async function rig(opts: { dir?: string; branch?: string; worktree?: boolean; tr
 
   r.run = async (o = {}) => {
     const env: NodeJS.ProcessEnv = { ...process.env };
-    for (const k of ['CLAUDE_DASHBOARD_ROUTINE', 'CLAUDE_DASHBOARD_SCHEDULE', 'CLAUDE_DASHBOARD_HANDOVER', 'CLAUDE_CONFIG_DIR']) delete env[k];
+    for (const k of ['CLAUDE_DASHBOARD_ROUTINE', 'CLAUDE_DASHBOARD_SCHEDULE', 'CLAUDE_DASHBOARD_HANDOVER', 'CLAUDE_CONFIG_DIR', 'BM_ORCH_RUN']) delete env[k];
     Object.assign(env, {
       CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', CLAUDE_DASHBOARD_URL: url, HOME: home, TZ: 'Europe/Belgrade',
       GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'
     });
     for (const [k, v] of Object.entries(o.env ?? {})) { if (v === undefined) delete env[k]; else env[k] = v; }
     const script = o.script ?? HOOK;
-    const args = o.parentCwd ? [process.execPath, '-e', PARENT, script, o.shellCwd ?? ''] : ['bash', script];
+    const args = o.parentCwd ? [process.execPath, '-e', PARENT, '--', script, o.shellCwd ?? '', ...o.parentArgs ?? []] : ['bash', script];
     // Detached: no controlling terminal, so the no-dialog cases hold when the suite is run from a terminal too.
     const child = spawn(args[0], args.slice(1), { env, cwd: o.parentCwd ?? fx.root, detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
     let stdout = '';
     child.stdout.on('data', c => { stdout += c; });
     child.stdin.end(JSON.stringify({ session_id: o.sid ?? SID, hook_event_name: 'UserPromptSubmit', cwd: o.cwd ?? main }));
     const code = await new Promise<number | null>(resolve => child.on('close', resolve));
-    assert.strictEqual(code, 0, 'the hook always exits 0');
+    if (!o.killed) assert.strictEqual(code, 0, 'the hook always exits 0');
     return stdout;
   };
   r.close = () => new Promise(resolve => {
@@ -147,8 +151,15 @@ async function silent(r: Rig, opts: RunOpts = {}): Promise<void> {
 /** The command line of the text: the one that starts with `cd `. */
 const command = (out: string): string => out.split('\n').find(l => l.startsWith('cd ')) ?? assert.fail(`no command in:\n${out}`);
 
-/** What is left of the text without the paths, which depend on where the checkout and the tmpdir are. */
-const prose = (r: Rig, out: string): string => out.split(GIT_SYNC).join('').split(r.fx.root).join('');
+/** The text with this run's paths, which depend on where the checkout and the tmpdir are, swapped for paths of an ordinary length. */
+const atOrdinaryPaths = (r: Rig, out: string): string => {
+  const main = '/Users/someone/Documents/projects/claude-agents-dashboard';
+  return out.split(GIT_SYNC).join(`${main}/plugin/skills/git-sync/tools/git-sync.mjs`)
+    .split(r.wt).join(`${main}/.worktrees/some-feature-name`).split(r.main).join(main);
+};
+
+/** What both texts must say. */
+const BOTH = ['First do what the user asked', 'Do not ask if this message carries on work on that branch', 'silence means keep', 'Never archive'];
 
 function autopilot(r: Rig, status: string): void {
   const dir = path.join(path.dirname(r.claude), '.claude', 'autopilot');
@@ -159,6 +170,7 @@ function autopilot(r: Rig, status: string): void {
 /** Silent cases: one change each against the printing base case. */
 const SILENT: [string, (r: Rig) => RunOpts | void][] = [
   ['the routine marker is set', () => ({ env: { CLAUDE_DASHBOARD_ROUTINE: 'x' } })],
+  ['an orchestrator run started the session', () => ({ env: { BM_ORCH_RUN: 'x' } })],
   ['the routine marker of an older wrapper is set', () => ({ env: { CLAUDE_DASHBOARD_SCHEDULE: 'x' } })],
   ['the hook runs outside Claude Code', () => ({ env: { CLAUDECODE: undefined } })],
   ['an autopilot run is in progress', r => autopilot(r, 'running')],
@@ -198,11 +210,9 @@ export async function run(): Promise<number> {
   count(await ok('all conditions hold: the question names the PR, branch, worktree, both options and the command, and the marker holds the URL', async r => {
     const out = await r.run();
     printsAsked(out);
-    const parts = [URL_1, '#7', BRANCH, r.wt, '"Remove them"', '"Keep them"', 'AskUserQuestion',
-      'silence means keep', 'Never archive', 'kept.reason', 'recovery'];
-    for (const part of parts) has(out, part);
+    for (const part of [...BOTH, URL_1, '#7', BRANCH, r.wt, '"Remove them"', '"Keep them"', 'AskUserQuestion', 'kept.reason', 'recovery']) has(out, part);
     assert.strictEqual(command(out), `cd '${r.main}' && node '${GIT_SYNC}' finish '${BRANCH}'`);
-    assert.ok(prose(r, out).length < 850, `too long: ${prose(r, out).length} characters besides the paths`);
+    assert.ok(atOrdinaryPaths(r, out).length < 1200, `too long: ${atOrdinaryPaths(r, out).length} characters`);
     assert.strictEqual(fs.readFileSync(r.marker, 'utf8'), `${URL_1}\n`);
     assert.deepStrictEqual(r.requests, [`/api/sessions/${SID}/pr`]);
     assert.deepStrictEqual(fs.readdirSync(path.dirname(r.marker)), [SID], 'no temporary file left behind');
@@ -211,6 +221,34 @@ export async function run(): Promise<number> {
   for (const [why, arrange] of SILENT) {
     count(await ok(`silent, and no marker: ${why}`, async r => { await silent(r, arrange(r) ?? {}); }));
   }
+
+  // The parent stands for the session's own process. Its entrypoint stays `claude-desktop`, as a `claude -p` started from a desktop session inherits it.
+  for (const flag of ['-p', '--print']) {
+    count(await ok(`silent, and no marker: the session's process was started with ${flag}`, async r => {
+      await silent(r, { parentCwd: r.main, parentArgs: [flag, 'do the thing'] });
+    }));
+  }
+
+  count(await ok('prints for the desktop app\'s process, and for arguments that only contain the letters of those flags', async r => {
+    printsAsked(await r.run({ parentCwd: r.main, parentArgs: ['--args-from-env', '--permission-mode', 'a-p', '--print-width'] }));
+  }));
+
+  count(await ok('arguments that cannot be read do not make the session headless', async r => {
+    // A `ps` that fails for the arguments only, so the walk up the processes still works.
+    const bin = path.join(r.fx.root, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'ps'), '#!/bin/sh\ncase "$*" in *args=*) exit 1 ;; esac\nexec /bin/ps "$@"\n', { mode: 0o755 });
+    printsAsked(await r.run({ parentCwd: r.main, parentArgs: ['-p'], env: { PATH: `${bin}:${process.env.PATH}` } }));
+  }));
+
+  count(await ok('a kill during the pruning comes after the text is out, so the marker is never spent on nothing', async r => {
+    // A `find` that ends the hook, its parent, while the hook waits for it.
+    const bin = path.join(r.fx.root, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'find'), '#!/bin/sh\nsleep 0.2\nkill -TERM "$PPID"\n', { mode: 0o755 });
+    printsAsked(await r.run({ env: { PATH: `${bin}:${process.env.PATH}` }, killed: true }));
+    assert.strictEqual(fs.readFileSync(r.marker, 'utf8'), `${URL_1}\n`);
+  }));
 
   count(await ok('prints after an autopilot run that is done', async r => { autopilot(r, 'done'); printsAsked(await r.run()); }));
 
@@ -307,9 +345,9 @@ export async function run(): Promise<number> {
   count(await ok('a process above the hook in the worktree: the folder stays, and ExitWorktree is named', async r => {
     const out = await r.run({ cwd: r.wt, parentCwd: r.wt });
     assert.ok(out.startsWith(INSIDE), `expected the inside text, got:\n${out}`);
-    for (const part of [URL_1, BRANCH, r.wt, 'ExitWorktree', '"keep"', 'ask nothing', 'folder stays', 'silence means keep', 'Never archive']) has(out, part);
+    for (const part of [...BOTH, URL_1, BRANCH, r.wt, 'ExitWorktree', '"keep"', 'ask nothing', 'folder stays']) has(out, part);
     assert.strictEqual(command(out), `cd '${r.main}' && node '${GIT_SYNC}' finish '${BRANCH}'`);
-    assert.ok(prose(r, out).length < 850, `too long: ${prose(r, out).length} characters besides the paths`);
+    assert.ok(atOrdinaryPaths(r, out).length < 1200, `too long: ${atOrdinaryPaths(r, out).length} characters`);
     assert.strictEqual(fs.readFileSync(r.marker, 'utf8'), `${URL_1}\n`);
   }));
 

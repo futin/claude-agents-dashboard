@@ -4,11 +4,13 @@
 #
 # It prints only when all of this holds, checked from cheap to dear: somebody can answer; the newest PR of the session is merged; this session was not told
 # about that PR; a local branch of the PR's head name exists with no commit newer than the merge; no worktree of it is dirty; it is not the branch of the
-# main checkout; and git-sync.mjs is beside this script. Anything that fails prints nothing and writes no marker, so a later prompt can still offer.
+# main checkout; git-sync.mjs is beside this script; and the session's own process is no `claude -p`. Anything that fails prints nothing and writes no
+# marker, so a later prompt can still offer.
 #
 # Once per PR. A marker per session under <Claude root>/hooks/.merged-offer/ holds the last PR URL offered. It is written before the text is printed, and
-# nothing is printed when it cannot be: the other way round, a marker that never lands asks again on every prompt. It lives 90 days after its last use,
-# because a shorter life would ask again about a branch the user chose to keep.
+# nothing is printed when it cannot be: the other way round, a marker that never lands asks again on every prompt. The text is whole before the write and
+# printed right after it, so that the CLI's timeout has next to no room to spend the marker on nothing. It lives 90 days after its last use, because a
+# shorter life would ask again about a branch the user chose to keep.
 #
 # A session that runs inside the worktree cannot remove it: `finish` finds the session's own process there. The session cwd does not tell this (a shell that
 # moved into the worktree leaves the process where it was), so the hook reads the working directories of its ancestor processes, from the first one that is
@@ -30,6 +32,8 @@ INPUT=$(cat)
 [ -n "$CLAUDE_DASHBOARD_ROUTINE$CLAUDE_DASHBOARD_SCHEDULE" ] && exit 0
 # Every `claude -p` stamps this, one started from a terminal too, and it has a TTY there, so no_dialog alone would let it through.
 [ "$CLAUDE_CODE_ENTRYPOINT" = "sdk-cli" ] && exit 0
+# An orchestrator run is unattended, and its `claude -p` can carry the entrypoint of the desktop session that started it.
+[ -n "$BM_ORCH_RUN" ] && exit 0
 
 # The shared preamble (DASH, CLAUDE_DIR, dash_curl, autopilot_running, no_dialog) sits beside this script's real path, as git-sync.mjs does from there.
 HOOK_SELF="$0"
@@ -139,9 +143,16 @@ in_trees() {
   return 1
 }
 
+PIDS=$(ancestors)
+
+# A `claude -p` started from a desktop session's shell inherits `claude-desktop`, so the gates above take it for that session. Its own command line tells:
+# the nearest of these processes is the session's. Arguments that cannot be read say nothing, and the offer goes on.
+ARGS=""
+[ -n "$PIDS" ] && ARGS=$(ps -ww -o args= -p "${PIDS%%[!0-9]*}" 2>/dev/null)
+case " $ARGS " in *' -p '*|*' --print '*) exit 0 ;; esac
+
 INSIDE=""
 if [ -n "$TREES" ]; then
-  PIDS=$(ancestors)
   # shellcheck disable=SC2086 # one word per pid
   FOUND=$([ -n "$PIDS" ] && cwds $PIDS)
   NEAREST=""
@@ -155,13 +166,6 @@ if [ -n "$TREES" ]; then
     in_trees "$(cd "$CWD" 2>/dev/null && pwd -P)" && INSIDE=1
   fi
 fi
-
-mkdir -p "$MARK_DIR" 2>/dev/null || exit 0
-if ! { printf '%s\n' "$URL" > "$MARK.$$" && mv -f "$MARK.$$" "$MARK"; } 2>/dev/null; then
-  rm -f "$MARK.$$" 2>/dev/null
-  exit 0
-fi
-find "$MARK_DIR" -type f -mtime +90 -delete 2>/dev/null
 
 # One single-quoted shell word: a branch name may hold `$(…)`, and a path may hold spaces and quotes.
 quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
@@ -178,27 +182,38 @@ Worktree: ${TREES%
 fi
 ASK="ask one question with AskUserQuestion (in prose without that tool), naming $NAMED: \"Remove them\" or \"Keep them\"."
 YES="Only a yes allows the cleanup; a no, a skip or silence means keep."
+CARRY="Do not ask if this message carries on work on that branch."
 REPORT="Then tell the user kept.reason if something was kept, and give the recovery commands if something was deleted."
 
+# `read` and no `$(cat …)`: bash 3.2 misreads some text in a here-document inside `$(…)`. It ends non-zero at the end of its input, which is expected.
 if [ -z "$INSIDE" ]; then
-  cat <<EOF
+  IFS= read -r -d '' TEXT <<EOF
 MERGED PR: CLEANUP OFFER
 $FACTS
-First do what the user asked. Then $ASK Do not ask if this message carries on work on that branch.
+First do what the user asked. Then $ASK $CARRY
 $YES On a yes, run exactly:
 $COMMAND
 $REPORT Never archive the session.
 EOF
 else
-  cat <<EOF
+  IFS= read -r -d '' TEXT <<EOF
 MERGED PR: THIS SESSION IS IN THE WORKTREE
 $FACTS
 First do what the user asked. Then:
-- If you entered the worktree with EnterWorktree: $ASK $YES On a yes, call ExitWorktree with "keep", then run exactly:
+- If you entered the worktree with EnterWorktree: $ASK $CARRY $YES On a yes, call ExitWorktree with "keep", then run exactly:
 $COMMAND
 $REPORT
 - Otherwise ask nothing: say in one sentence that the PR is merged, the folder stays until this session is closed, and the nightly /git-sync takes it.
 Never archive the session.
 EOF
 fi
+
+mkdir -p "$MARK_DIR" 2>/dev/null || exit 0
+if ! { printf '%s\n' "$URL" > "$MARK.$$" && mv -f "$MARK.$$" "$MARK"; } 2>/dev/null; then
+  rm -f "$MARK.$$" 2>/dev/null
+  exit 0
+fi
+printf '%s' "$TEXT"
+# Last, since it walks the whole folder and nothing waits for it.
+find "$MARK_DIR" -type f -mtime +90 -delete 2>/dev/null
 exit 0
