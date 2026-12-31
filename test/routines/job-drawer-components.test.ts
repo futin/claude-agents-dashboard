@@ -259,6 +259,52 @@ export async function run(): Promise<number> {
       } finally { file = read; await act(async () => { answerTokenStore.set(''); }); }
     }));
 
+    for (const way of ['Reload', 'a new token'] as const) {
+      tally(await test(`a first read that fails says so and offers Reload; ${way} opens the file (#1009)`, async () => {
+        const read = file;
+        try {
+          file = () => json({ error: 'read failed' }, 500);
+          const { m } = await mount();
+          const notes = () => [...m.container.querySelectorAll('.rtn-vmsg.warn')].map(n => n.textContent).filter(t => t?.includes('Couldn’t'));
+          assert.deepStrictEqual(notes(), ['Couldn’t read the file. Reload']);
+          assert.ok(!(m.container.textContent ?? '').includes('Reading the file'), 'nothing is being read');
+          const before = fileReads.length;
+          // A token that fails too is asked once, and Reload is still there.
+          await act(async () => { answerTokenStore.set('nope'); });
+          await wait(80);
+          assert.deepStrictEqual(fileReads.slice(before), ['Bearer nope']);
+          assert.deepStrictEqual(notes(), ['Couldn’t read the file. Reload']);
+          file = read;
+          if (way === 'Reload') await click([...m.container.querySelectorAll('.git-link')].find(b => b.textContent === 'Reload')!);
+          else await act(async () => { answerTokenStore.set('s3cret'); });
+          await wait();
+          await fileView(m.container);
+          assert.strictEqual(ta(m.container).value, ROW.text);
+          assert.strictEqual(ta(m.container).readOnly, false);
+          assert.deepStrictEqual(notes(), []);
+          await drop(m);
+        } finally { file = read; await act(async () => { answerTokenStore.set(''); }); }
+      }));
+    }
+
+    tally(await test('a token entered while the first read is out is used once that read fails (#1009)', async () => {
+      const read = file;
+      try {
+        let fail: (e: Error) => void = () => {};
+        file = () => new Promise((_, no) => { fail = no; });
+        const { m } = await mount();
+        const before = fileReads.length;
+        await act(async () => { answerTokenStore.set('s3cret'); });
+        file = read;
+        fail(new Error('offline'));
+        await wait();
+        assert.deepStrictEqual(fileReads.slice(before), ['Bearer s3cret']);
+        await fileView(m.container);
+        assert.strictEqual(ta(m.container).value, ROW.text);
+        await drop(m);
+      } finally { file = read; await act(async () => { answerTokenStore.set(''); }); }
+    }));
+
     tally(await test('a Reload that fails says so, keeps the edits and offers Reload again; one that works loads the new file and drops the warning', async () => {
       const read = file;
       try {

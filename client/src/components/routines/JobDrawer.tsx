@@ -52,7 +52,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   const [text, setText] = useState(mode === 'new' ? jobTemplate('shell') : '');
   /** The text of every kind picked before, so going back to one shows it as it was left. Save sends `text`, the selected kind's, alone. */
   const kindTexts = useRef<Partial<Record<JobKind, string>>>({});
-  const [loaded, setLoaded] = useState<{ text: string; mtimeMs: number; redacted: boolean; token: string } | null>(null);
+  const [loaded, setLoaded] = useState<{ text: string; mtimeMs: number; redacted: boolean } | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [check, setCheck] = useState<RoutineValidateResponse | null>(null);
   // The text `check` answered, so the schedule hint never shows a next fire computed for an earlier schedule.
@@ -75,9 +75,12 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
 
   // Reload stays live while a read is out, so two can overlap: only the newest may land, its failure included.
   const [reads] = useState(createLatest);
+  /** The token of the newest read. */
+  const readWith = useRef(token);
   const load = () => {
     if (!row) return;
     const mine = reads.next();
+    readWith.current = token;
     setLoadFailed(false);
     boundedFetch(`/api/routines/${encodeURIComponent(row.name)}`, POLL_TIMEOUT_MS, authHeaders(token))
       .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json() as Promise<RoutineFile>; })
@@ -85,7 +88,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
         if (!reads.isLatest(mine)) return;
         setText(file.text);
         setToolName('');
-        setLoaded({ text: file.text, mtimeMs: file.mtimeMs, redacted: file.redacted === true, token });
+        setLoaded({ text: file.text, mtimeMs: file.mtimeMs, redacted: file.redacted === true });
         setLoadFailed(false);
         // What the raw file gives: the check below would judge the text with its secrets cut out.
         setServerErrors(file.redacted ? file.errors : null);
@@ -94,8 +97,8 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
       .catch(() => { if (reads.isLatest(mine)) setLoadFailed(true); });
   };
   useEffect(() => { if (mode === 'edit') load(); }, []);
-  // Another token may open what this one could not. Only a redacted reading is dropped for it: there are no edits in one.
-  useEffect(() => { if (loaded?.redacted && loaded.token !== token) load(); }, [loaded, token]);
+  // Another token may open what the last one could not, once each. Only a redacted reading, or none, is dropped for it: there are no edits in either.
+  useEffect(() => { if ((loaded ? loaded.redacted : loadFailed) && readWith.current !== token) load(); }, [loaded, loadFailed, token]);
 
   // Validate as typed; the seq drops an answer that a later keystroke already superseded.
   useEffect(() => {
@@ -122,9 +125,8 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   const sched = FIELDS.schedule.read(text);
   // A manual job installs nowhere, so New job's install-or-keep-paused choice means nothing for it: one Save, written enabled.
   const manual = sched !== UNREADABLE && sched.preset === 'manual';
-  const reading = mode === 'edit' && loaded === null
-    ? <span className="rtn-dsub">{loadFailed ? 'Couldn’t read the file.' : 'Reading the file…'}</span>
-    : null;
+  // Stands in for the fields until the file is read. A failed read leaves their place empty: the note with Reload below says it.
+  const reading = mode === 'edit' && loaded === null ? <span className="rtn-dsub">{loadFailed ? '' : 'Reading the file…'}</span> : null;
 
   const nameErr = mode === 'new' ? nameProblem(name, existing) : null;
   const errors = serverErrors ?? check?.errors ?? [];
@@ -270,6 +272,11 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
                   ? 'Couldn’t read the file. Your edits are still here.'
                   : 'The file changed on disk since it was opened. Reload it to save; your edits here are dropped.'}{' '}
                 <button type="button" className="git-link" onClick={load}>Reload</button>
+              </div>
+            )}
+            {mode === 'edit' && loaded === null && loadFailed && (
+              <div className="rtn-vmsg warn">
+                Couldn’t read the file. <button type="button" className="git-link" onClick={load}>Reload</button>
               </div>
             )}
             {redacted && !loadFailed && <div className="rtn-vmsg warn">Secrets in this file are hidden. Saving needs write access.</div>}
