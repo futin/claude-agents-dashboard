@@ -187,22 +187,74 @@ test('F5 a kept branch carries the sentence the survey gives for it', (t) => {
   assert.equal(w.cli(w.a, ['survey']).json.branches.find((rec) => rec.name === NAME).reason, kept.detail)
 })
 
-// Each row starts from a squash-merged branch in a clean worktree, which F1 shows would go, and changes one thing.
+const NOT_COMMITTED = /^its worktree holds files that are in no commit, or could not be checked$/
+const OPERATION = /^a git operation is in progress in its worktree$/
+const GIT_HOLDS = /^git still holds it for a rebase or bisect in a worktree/
+const AM_PATCH = `From 1111111111111111111111111111111111111111 Mon Sep 17 00:00:00 2001
+From: a <a@b.c>
+Date: Mon, 28 Dec 2026 00:00:00 +0000
+Subject: [PATCH] x
+
+---
+diff --git a/nofile.txt b/nofile.txt
+index 1111111..2222222 100644
+--- a/nofile.txt
++++ b/nofile.txt
+@@ -1 +1 @@
+-a
++b
+--
+2.0
+`
+
+// Leaves a rebase of the last commit unfinished in `wt`.
+const stopRebase = (w, wt, ...flags) => assert.throws(() => w.git(wt, 'rebase', ...flags, '--exec', 'false', 'main'))
+
+// Each row starts from a squash-merged branch in a clean worktree, which F1 shows would go, and changes one thing. The second entry is what
+// `kept.detail` must say.
 const KEPT = {
-  'a commit newer than the merge': ['not-merged', (w, { wt }) => w.commit(wt, { file: 'later.txt', content: 'later\n', msg: 'later' })],
-  "a commit on origin's copy that this clone has not fetched": ['not-merged', (w) => {
+  'a commit newer than the merge': ['not-merged', /^not shown to be merged into main on origin; last commit /, (w, { wt }) => {
+    w.commit(wt, { file: 'later.txt', content: 'later\n', msg: 'later' })
+  }],
+  "a commit on origin's copy that this clone has not fetched": ['not-merged', /^not shown to be merged into main on origin; last commit /, (w) => {
     w.git(w.b, 'checkout', '-b', NAME, `origin/${NAME}`)
     w.commit(w.b, { file: 'theirs.txt', content: 'theirs\n', msg: 'theirs' })
     w.git(w.b, 'push', 'origin', NAME)
   }],
-  'an uncommitted change': ['worktree-dirty', (w, { wt }) => fs.writeFileSync(path.join(wt, `${NAME}.txt`), 'changed\n')],
-  'an untracked file': ['worktree-dirty', (w, { wt }) => fs.writeFileSync(path.join(wt, 'new.txt'), 'new\n')],
-  "an ignored .env that differs from the main checkout's": ['worktree-dirty', (w, { wt }) => dotenv(w, wt, 'A=2\n')],
-  'a worktree that lost its .git file but still has its files': ['worktree-dirty', (w, { wt }) => fs.rmSync(path.join(wt, '.git'))],
-  'a locked worktree': ['worktree-locked', (w, { wt }) => w.git(w.a, 'worktree', 'lock', wt)],
-  'a rebase in progress in the worktree': ['protected', (w, { wt }) => assert.throws(() => w.git(wt, 'rebase', '--exec', 'false', 'HEAD~1'))],
-  'an open PR on it': ['protected', (w, { tip }) => w.ghKnows({ [NAME]: [open(9, tip)] })],
-  'an open PR based on it': ['protected', (w, { tip }) => w.ghKnows({ [NAME]: [merged(7, tip)], next: [open(9, tip, NAME)] })],
+  'an uncommitted change': ['worktree-dirty', NOT_COMMITTED, (w, { wt }) => fs.writeFileSync(path.join(wt, `${NAME}.txt`), 'changed\n')],
+  'an untracked file': ['worktree-dirty', NOT_COMMITTED, (w, { wt }) => fs.writeFileSync(path.join(wt, 'new.txt'), 'new\n')],
+  "an ignored .env that differs from the main checkout's": ['worktree-dirty', NOT_COMMITTED, (w, { wt }) => dotenv(w, wt, 'A=2\n')],
+  'a worktree that lost its .git file but still has its files': ['worktree-dirty', NOT_COMMITTED, (w, { wt }) => fs.rmSync(path.join(wt, '.git'))],
+  'a locked worktree': ['worktree-locked', /^its worktree is locked$/, (w, { wt }) => w.git(w.a, 'worktree', 'lock', wt)],
+  'a rebase in progress in the worktree': ['protected', /^mid-rebase in a worktree$/, (w, { wt }) => stopRebase(w, wt)],
+  'a rebase in progress in a worktree whose directory was deleted by hand': ['protected', GIT_HOLDS, (w, { wt }) => {
+    stopRebase(w, wt)
+    fs.rmSync(wt, { recursive: true })
+  }],
+  "a rebase of another branch's worktree that will move this one too": ['protected', GIT_HOLDS, (w, { tip }) => {
+    const next = wtOf(w, 'next')
+    w.git(w.a, 'worktree', 'add', '-b', 'next', next, tip)
+    w.commit(next, { file: 'next.txt', content: 'next\n', msg: 'next' })
+    w.git(w.a, 'worktree', 'remove', wtOf(w, NAME))
+    stopRebase(w, next, '--update-refs', '--force-rebase')
+  }],
+  'an am stopped with a clean status': ['protected', OPERATION, (w, { wt }) => {
+    const patch = path.join(w.root, 'x.patch')
+    fs.writeFileSync(patch, AM_PATCH)
+    assert.throws(() => w.git(wt, 'am', patch))
+    assert.equal(w.git(wt, 'status', '--porcelain'), '', 'setup: the status is clean')
+  }],
+  'a cherry-pick of two commits stopped on an empty one': ['protected', OPERATION, (w, { wt }) => {
+    w.git(w.a, 'checkout', '-b', 'source', NAME)
+    w.commit(w.a, { file: 'second.txt', content: 'second\n', msg: 'second' })
+    w.git(w.a, 'checkout', 'main')
+    assert.throws(() => w.git(wt, 'cherry-pick', NAME, 'source'))
+    assert.equal(w.git(wt, 'status', '--porcelain'), '', 'setup: the status is clean')
+  }],
+  'an open PR on it': ['protected', /^open PR #9$/, (w, { tip }) => w.ghKnows({ [NAME]: [open(9, tip)] })],
+  'an open PR based on it': ['protected', /^open PR #9 uses it as its base$/, (w, { tip }) => {
+    w.ghKnows({ [NAME]: [merged(7, tip)], next: [open(9, tip, NAME)] })
+  }],
 }
 
 function dotenv(w, wt, content) {
@@ -211,11 +263,11 @@ function dotenv(w, wt, content) {
   fs.writeFileSync(path.join(wt, '.env'), content)
 }
 
-for (const [what, [reason, change]] of Object.entries(KEPT)) {
+for (const [what, [reason, detail, change]] of Object.entries(KEPT)) {
   test(`F6 kept as ${reason}: ${what}`, (t) => {
     const w = setup(t)
     change(w, landed(w, NAME))
-    assert.ok(assertKept(w, reason).detail)
+    assert.match(assertKept(w, reason).detail, detail)
   })
 }
 
@@ -231,8 +283,8 @@ test('F8 kept as protected: checked out in the main checkout, and the trunk itse
   const w = setup(t)
   landed(w, NAME, { worktree: false })
   w.git(w.a, 'checkout', NAME)
-  assertKept(w, 'protected')
-  assert.ok(assertKept(w, 'protected', { name: 'main' }).detail)
+  assert.equal(assertKept(w, 'protected').detail, 'checked out in the main tree')
+  assert.equal(assertKept(w, 'protected', { name: 'main' }).detail, 'main is the trunk')
 })
 
 test('F9 kept as worktree-in-use, naming the process', async (t) => {
@@ -241,7 +293,7 @@ test('F9 kept as worktree-in-use, naming the process', async (t) => {
   const child = spawn('/bin/sleep', ['120'], { cwd: wt, stdio: 'ignore' })
   t.after(() => child.kill('SIGKILL'))
   await once(child, 'spawn')
-  assert.match(assertKept(w, 'worktree-in-use').detail, new RegExp(`sleep \\(pid ${child.pid}`))
+  assert.match(assertKept(w, 'worktree-in-use').detail, new RegExp(`^a process runs in its worktree: sleep \\(pid ${child.pid}`))
 })
 
 test('F10 a branch without work of its own is kept while a reflog names a commit found nowhere else, and goes without one', (t) => {
@@ -250,7 +302,7 @@ test('F10 a branch without work of its own is kept while a reflog names a commit
   w.git(w.a, 'worktree', 'add', '-b', NAME, wt, 'main')
   w.commit(wt, { file: 'lost.txt', content: 'lost\n', msg: 'lost' })
   w.git(wt, 'reset', '--hard', 'HEAD~1')
-  assertKept(w, 'may-hold-commits')
+  assert.equal(assertKept(w, 'may-hold-commits').detail, 'the branch or its worktree may hold a commit found nowhere else')
 
   w.git(w.a, 'worktree', 'remove', wt)
   w.git(w.a, 'branch', '-D', NAME)
@@ -262,7 +314,7 @@ test('F11 kept as no-such-branch: no copy anywhere, and one that is only on orig
   const w = setup(t)
   const { tip } = landed(w, NAME, { worktree: false })
   w.git(w.a, 'branch', '-D', NAME)
-  assertKept(w, 'no-such-branch')
+  assert.equal(assertKept(w, 'no-such-branch').detail, 'there is no local branch of that name')
   assert.equal(originTip(w, NAME), tip)
   assertKept(w, 'no-such-branch', { name: 'never/was' })
 })
@@ -313,7 +365,7 @@ test('F16 when the worktree cannot be removed, neither copy of the branch is del
   w.hookGit('remove', { before: 'echo planted >&2; exit 1' })
   const json = finish(w)
   assert.deepEqual(outcomes(json), [['remove-worktree', 'failed', 'git-failed']])
-  assert.deepEqual([json.finished, json.kept.reason, json.recovery], [false, 'git-failed', []])
+  assert.deepEqual([json.finished, json.kept, json.recovery], [false, { reason: 'git-failed', detail: 'planted' }, []])
   assert.deepEqual([localTip(w, NAME), originTip(w, NAME), fs.existsSync(wt)], [tip, tip, true])
   assert.deepEqual(logLines(w), [])
 })
@@ -323,7 +375,7 @@ test('F17 a copy on origin that could not be deleted is not called finished', (t
   const { tip } = landed(w, NAME)
   w.hookGit('push', { before: 'echo planted >&2; exit 1' })
   const json = finish(w)
-  assert.deepEqual([json.finished, json.kept.reason], [false, 'rejected'])
+  assert.deepEqual([json.finished, json.kept], [false, { reason: 'rejected', detail: 'planted' }])
   assert.deepEqual(json.recovery, [`git branch ${NAME} ${tip}`])
   assert.deepEqual([localTip(w, NAME), originTip(w, NAME)], ['', tip])
 })
@@ -387,4 +439,45 @@ test('F22 it takes exactly one branch and no flag of another subcommand', (t) =>
     assert.doesNotMatch(result.stderr, /unknown command/)
   }
   assert.equal(localTip(w, NAME), tip)
+})
+
+// Runs `command` just before `finish` lists the worktrees for the second time, which is when the first removal looks again at what was judged.
+function onSecondLook(w, command) {
+  const seen = path.join(w.root, 'seen')
+  w.hookGit('worktree list', { before: `if [ -e '${seen}' ]; then ${command}; else : > '${seen}'; fi` })
+}
+
+test('F23 an operation that starts in the worktree after it was judged stops the removal', (t) => {
+  const w = setup(t)
+  const { tip, wt } = landed(w, NAME)
+  const sequencer = path.join(w.git(wt, 'rev-parse', '--absolute-git-dir'), 'sequencer')
+  onSecondLook(w, `/bin/mkdir -p '${sequencer}'`)
+  const json = finish(w)
+  assert.ok(fs.existsSync(sequencer), 'setup: the operation started')
+  assert.deepEqual(outcomes(json), [['remove-worktree', 'skipped', 'in-progress']])
+  assert.deepEqual([json.finished, json.kept], [false, { reason: 'in-progress', detail: 'a git operation is in progress in its worktree' }])
+  assert.deepEqual([localTip(w, NAME), originTip(w, NAME), fs.existsSync(wt)], [tip, tip, true])
+})
+
+test('F24 a worktree that went to another branch at the same commit after it was judged stays', (t) => {
+  const w = setup(t)
+  const { tip, wt } = landed(w, NAME)
+  onSecondLook(w, `git -C '${wt}' switch -q -c newer 2>/dev/null`)
+  const json = finish(w)
+  assert.equal(localTip(w, 'newer'), tip, 'setup: the worktree was switched')
+  assert.deepEqual(outcomes(json), [['remove-worktree', 'skipped', 'head-moved']])
+  assert.deepEqual([json.finished, json.kept], [false, { reason: 'head-moved', detail: 'its worktree moved to another commit or branch in the meantime' }])
+  assert.deepEqual([localTip(w, NAME), originTip(w, NAME), fs.existsSync(wt)], [tip, tip, true])
+})
+
+test('F25 a local branch that moves during the call keeps its copy on origin as well', (t) => {
+  const w = setup(t)
+  const { tip } = landed(w, NAME)
+  const next = w.git(w.a, 'commit-tree', `${tip}^{tree}`, '-p', tip, '-m', 'later')
+  w.hookGit('remove', { after: `git -C '${w.a}' update-ref refs/heads/${NAME} ${next}` })
+  const json = finish(w)
+  assert.deepEqual(outcomes(json), [['remove-worktree', 'done', null], ['delete-remote', 'skipped', 'tip-moved'], ['delete-local', 'skipped', 'tip-moved']])
+  assert.deepEqual([json.finished, json.kept], [false, { reason: 'tip-moved', detail: 'the branch moved to another commit in the meantime' }])
+  assert.deepEqual([localTip(w, NAME), originTip(w, NAME)], [next, tip])
+  assert.deepEqual([json.recovery, logLines(w)], [[], []])
 })

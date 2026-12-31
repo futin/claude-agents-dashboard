@@ -1138,6 +1138,11 @@ const WORKTREE_MARKERS = [...IN_PROGRESS_MARKERS, 'sequencer', 'MERGE_AUTOSTASH'
 // Those of the markers that git keeps as refs, so that a repo with `extensions.refStorage=reftable` has no file for them.
 const MARKER_REFS = ['CHERRY_PICK_HEAD', 'REVERT_HEAD', 'MERGE_AUTOSTASH']
 
+// Is an operation of git's unfinished in the worktree `wtPath`? `gitDir` is its own git dir.
+const midOperation = (repo, wtPath, gitDir) =>
+  WORKTREE_MARKERS.some((name) => fs.existsSync(path.join(gitDir, name))) ||
+  MARKER_REFS.some((name) => git(wtPath, ['rev-parse', '--verify', '--quiet', name], { env: repo.env }).status === 0)
+
 // R77: whether everything in the worktree `wtPath` can go into a commit, so that the worktree may be removed after it: `{ why }` when not, else its HEAD and
 // the trees of its files and of its index. `closedAt` is when its issue closed, in epoch seconds. With `store` the objects of both trees are in the repo
 // afterwards; without it, and after any refusal, nothing is. The worktree and its index are only read. Any doubt or error is a refusal.
@@ -1156,10 +1161,7 @@ function judgeWorktree(repo, wtPath, closedAt, store) {
   // A `core.worktree` in the worktree's own config sends git to another directory, whose files the save would then hold.
   const top = gitOk(wtPath, ['rev-parse', '--show-toplevel'], { env: repo.env })
   if (fs.realpathSync.native(top) !== fs.realpathSync.native(wtPath)) throw new Error(`git reads ${top}`)
-  const stopped =
-    WORKTREE_MARKERS.some((name) => fs.existsSync(path.join(gitDir, name))) ||
-    MARKER_REFS.some((name) => git(wtPath, ['rev-parse', '--verify', '--quiet', name], { env: repo.env }).status === 0)
-  if (stopped) return { why: 'is in the middle of a git operation' }
+  if (midOperation(repo, wtPath, gitDir)) return { why: 'is in the middle of a git operation' }
 
   const paths = scanPaths({ root: wtPath, env: repo.env })
   discardDeadLooks(paths.store)
@@ -2217,6 +2219,18 @@ function heldBranch(repo, gitDir) {
   return null
 }
 
+// Does git refuse to delete branch `name` because of a rebase or bisect in any tree of the repo? Read from git's own data on each tree, so that one whose
+// directory or `.git` file is gone counts as well, which `listWorktrees` cannot see. A rebase with `--update-refs` also holds every branch it will move.
+function heldByOperation(repo, name) {
+  const linked = path.join(repo.commonDir, 'worktrees')
+  const gitDirs = [repo.commonDir, ...(fs.existsSync(linked) ? fs.readdirSync(linked).map((id) => path.join(linked, id)) : [])]
+  return gitDirs.some((gitDir) => {
+    const moved = path.join(gitDir, 'rebase-merge', 'update-refs')
+    if (fs.existsSync(moved) && fs.readFileSync(moved, 'utf8').split('\n').includes(`refs/heads/${name}`)) return true
+    return heldBranch(repo, gitDir)?.branch === name
+  })
+}
+
 // A linked worktree's own git dir, from the `gitdir:` line of its `.git` file (relative when `worktree.useRelativePaths` is set, so resolved
 // against the worktree). `null` when that file is missing or isn't one.
 function worktreeGitDir(wtPath) {
@@ -2959,17 +2973,17 @@ function worktreesHold(repo, rec, holders, closedAt) {
   return null
 }
 
+// What to say of worktrees that `busyTree` keeps, or null when it keeps none of them.
+function busyText(wts) {
+  if (wts.some((wt) => wt.inUse === true)) return `a process runs in its worktree: ${processesText(wts)}`
+  return wts.some(busyTree) ? 'could not tell whether a process runs in its worktree' : null
+}
+
 // A record whose reason also says that somebody may still be using its worktree (R75), where that is what keeps the branch and the reason does not say it yet.
 function withUse(rec, worktrees) {
   if (rec.bucket !== 'merged' && !UNPROVEN_DELETABLE.has(rec.bucket)) return rec
   const wts = worktrees.filter((wt) => wt.branch === rec.name && !wt.prunable)
-  const why = wts.some((wt) => wt.inUse === true)
-    ? `a process runs in its worktree: ${processesText(wts)}`
-    : wts.some(busyTree)
-      ? 'could not tell whether a process runs in its worktree'
-      : wts.some((wt) => !idleTree(wt))
-        ? USED_RECENTLY
-        : null
+  const why = busyText(wts) ?? (wts.some((wt) => !idleTree(wt)) ? USED_RECENTLY : null)
   return why === null || [IN_USE, USED_RECENTLY].some((text) => rec.reason.includes(text)) ? rec : { ...rec, reason: `${rec.reason}; ${why}` }
 }
 
@@ -3322,7 +3336,7 @@ function branchDeletions(rec, basis, downgraded, onRemote = {}) {
 
 // The removal of `wt`, on branch `rec` when it is on one. R61: on a merged branch it carries the `merged` basis, dirty or clean, picked or not, so that `apply`
 // proves the merge on origin before the files go. Any other claims nothing.
-function worktreeRemoval(wt, rec) {
+const worktreeRemoval = (wt, rec) => {
   const action = { kind: 'remove-worktree', target: wt.path, expectTip: wt.head, force: wt.dirty > 0, expectDirty: wt.dirty }
   if (rec?.bucket !== 'merged') return action
   return { ...action, basis: 'merged', proof: [rec.local, rec.remote].find((tip) => tip?.sha === wt.head)?.proof ?? rec.proof }
@@ -3915,31 +3929,30 @@ export function worktreeAt(r, target) {
 // (R14's count, ignored files outside the junk list included). `--force` only when the plan says the user chose to lose that dirt; without it git
 // itself refuses a dirty tree. A locked tree is never removed (the lock is someone's explicit "keep"), nor one mid-rebase/bisect (R18) — a new
 // reason, `in-progress`, the brief's list doesn't name — nor one a process runs in, whoever picked it (R75). A prunable one the prune left behind is gone for
-// this purpose, except to `finish` (`ctx.dropsStale`), which runs no prune: git then only drops the registration.
+// this purpose, except to `finish` (`ctx.finishing`), which runs no prune: git then only drops the registration. `finish` also keeps a tree in the middle of
+// an operation that leaves its status clean, such as an `am`: it has no day of rest (R75) to tell that somebody is at work there.
 // A removal on the `merged` basis rests on its branch's proof, so it is re-proved like that branch's own deletion (R16): the worktree's HEAD must
-// be merged on `origin/<trunk>`, else `not-merged-on-origin`. The PR fallback needs the branch name, which a detached tree no longer carries. On the basis
-// `issue-done` it is about one branch (R66), so a tree that somebody moved to another one, even at the same commit, stays. On a branch with a saved removal
-// each one is held to that on any basis, a clean one too. Nobody picked those, so the tree must also have been left alone for a day. One with `save` gets its
-// edits saved first (`saveThenRemove`, R77).
+// be merged on `origin/<trunk>`, else `not-merged-on-origin`. The PR fallback needs the branch name, which a detached tree no longer carries. An action that
+// names its branch, as every one on the basis `issue-done` does (R66), is about that branch: a tree that somebody moved to another one, even at the same
+// commit, stays. On a branch with a saved removal each one is also held to its issue on any basis, a clean one too. Nobody picked those, so the tree must
+// also have been left alone for a day. One with `save` gets its edits saved first (`saveThenRemove`, R77).
 function removeWorktree(ctx, r, a) {
   const closed = issueNow(ctx, r, a)
   const onSaved = ctx.saved.has(a.branch)
   const wt = worktreeAt(r, a.target)
   if (!wt) return ['skipped', 'worktree-gone']
   if (wt.locked) return ['skipped', 'locked']
-  if (wt.prunable && !(ctx.dropsStale === true && wt.dirty === 0)) return ['skipped', 'worktree-gone']
-  if (wt.inProgress) return ['skipped', 'in-progress']
+  if (wt.prunable && !(ctx.finishing === true && wt.dirty === 0)) return ['skipped', 'worktree-gone']
+  if (wt.inProgress || (ctx.finishing === true && unfinishedTree(r, wt))) return ['skipped', 'in-progress']
   if (wt.head !== a.expectTip) return ['skipped', 'head-moved']
   if (busyTree(wt)) return ['skipped', 'worktree-in-use', processesText([wt]) || undefined]
   if (onSaved && !idleTree(wt)) return ['skipped', 'worktree-used-recently']
   if (wt.dirty !== (a.expectDirty ?? 0)) return ['skipped', 'worktree-changed']
+  if ((a.branch !== undefined || a.basis === 'issue-done' || onSaved) && wt.branch !== a.branch) return ['skipped', 'head-moved']
   if (a.basis === 'merged' && !mergedOnOrigin(r, { target: wt.branch, proof: wt.branch ? a.proof : null }, wt.head)) {
     return ['skipped', 'not-merged-on-origin']
   }
-  if (a.basis === 'issue-done' || onSaved) {
-    if (wt.branch !== a.branch) return ['skipped', 'head-moved']
-    if (!issueConfirmed(r, a, closed)) return ['skipped', 'issue-not-confirmed']
-  }
+  if ((a.basis === 'issue-done' || onSaved) && !issueConfirmed(r, a, closed)) return ['skipped', 'issue-not-confirmed']
   return a.save === true ? saveThenRemove(ctx, r, a, wt, closed.closedAt) : removeTree(r, a, wt)
 }
 
@@ -4445,13 +4458,53 @@ function apply(ctx, planFile) {
   return { pruned, results, warnings }
 }
 
-// Why branch `name` stays before anything of it is touched, or null when all of it may go. `rec` is its record, `holders` its worktrees.
+// What `finish` says of a reason code where `REASON_TEXT` has nothing, or speaks of a survey or a plan, which `finish` has not.
+const KEPT_TEXT = {
+  'no-such-branch': 'there is no local branch of that name',
+  'worktree-locked': 'its worktree is locked',
+  'worktree-dirty': 'its worktree holds files that are in no commit, or could not be checked',
+  'may-hold-commits': 'the branch or its worktree may hold a commit found nowhere else',
+  'in-progress': 'a git operation is in progress in its worktree',
+  locked: 'its worktree was locked in the meantime',
+  'worktree-gone': 'its worktree was removed in the meantime',
+  'worktree-changed': 'the files in its worktree changed in the meantime',
+  'head-moved': 'its worktree moved to another commit or branch in the meantime',
+  'tip-moved': 'the branch moved to another commit in the meantime',
+  'branch-gone': 'the branch was deleted by somebody else in the meantime',
+  'checked-out-in-worktree': 'it is checked out in a worktree',
+  protected: 'it is checked out in the main tree',
+  'network-timeout': 'a network call timed out',
+}
+const keptText = (reason) => KEPT_TEXT[reason] ?? REASON_TEXT[reason] ?? reason
+
+// Is `wt` in the middle of an operation? One without a git dir to read is not: there is none, or `dirty` keeps it.
+function unfinishedTree(r, wt) {
+  const gitDir = worktreeGitDir(wt.path)
+  return gitDir !== null && midOperation(r, wt.path, gitDir)
+}
+
+// Why branch `name` stays before anything of it is touched, as `{ reason, detail }`, or null when all of it may go. `rec` is its record, `holders` its
+// worktrees.
 function finishHold(r, name, rec, holders) {
-  if (name === r.trunk) return 'protected'
-  if (!rec?.local) return 'no-such-branch'
-  if (rec.openPr === null && holders.some((wt) => wt.locked)) return 'worktree-locked'
-  if (rec.bucket !== 'merged') return rec.bucket === 'protected' ? 'protected' : 'not-merged'
-  return mergedHold(rec, holders, { rest: false })
+  const hold = (reason, detail = keptText(reason)) => ({ reason, detail })
+  if (name === r.trunk) return hold('protected', `${name} is the trunk`)
+  if (!rec?.local) return hold('no-such-branch')
+  if (rec.openPr === null && holders.some((wt) => wt.locked)) return hold('worktree-locked')
+  // A merged branch that an open PR keeps says first how it was merged, which is no reason to keep it.
+  if (rec.bucket === 'protected') return hold('protected', rec.reason.replace(/^merged[^;]*; /, ''))
+  if (rec.bucket !== 'merged') return hold('not-merged', `not shown to be merged into ${r.trunk} on origin; ${rec.reason}`)
+  if (holders.some((wt) => unfinishedTree(r, wt))) return hold('protected', keptText('in-progress'))
+  if (heldByOperation(r, name)) return hold('protected', 'git still holds it for a rebase or bisect in a worktree, whose directory may be gone')
+  const reason = mergedHold(rec, holders, { rest: false })
+  if (reason === null) return null
+  return hold(reason, reason === 'worktree-in-use' ? busyText(holders) : undefined)
+}
+
+// Why the branch stays when the step behind `result` did not run through. A failed step's detail is git's own message; a skipped one's only names something,
+// such as a process or a PR.
+function undoneHold({ status, reason, detail }) {
+  if (!detail) return { reason, detail: keptText(reason) }
+  return { reason, detail: status === 'failed' ? detail : `${keptText(reason)}: ${detail}` }
 }
 
 // `finish <branch>`: removes one merged branch, its worktrees and its copy on `origin`, after the user said yes to exactly that. It judges the branch as the
@@ -4468,14 +4521,17 @@ function finish(ctx, name) {
   const holders = listWorktrees(r, { only: name })
   const [found] = branchRecords(r, holders, true, new Set(), name)
   const rec = found && withUse(found, holders)
-  const detail = name === r.trunk ? `${name} is the trunk` : (rec?.reason ?? null)
   const warnings = [...r.warnings]
-  const payload = { branch: name, trunk: r.trunk, finished: false, kept: null, results: [], recovery: [], warnings }
-  const hold = finishHold(r, name, rec, holders)
-  if (hold !== null) return { ...payload, kept: { reason: hold, detail } }
+  const kept = finishHold(r, name, rec, holders)
+  const payload = { branch: name, trunk: r.trunk, finished: false, kept, results: [], recovery: [], warnings }
+  if (kept !== null) return payload
 
-  const actions = inRankOrder([...holders.map((wt) => worktreeRemoval(wt, rec)), ...branchDeletions(rec, 'merged', r.downgraded)])
-  const actx = { ...stepContext(ctx, actions, warnings), dropsStale: true }
+  // With `localTip` the copy on origin stays when somebody works on the local branch again.
+  const actions = inRankOrder([
+    ...holders.map((wt) => ({ ...worktreeRemoval(wt, rec), branch: name })),
+    ...branchDeletions(rec, 'merged', r.downgraded, { localTip: rec.local.sha }),
+  ])
+  const actx = { ...stepContext(ctx, actions, warnings), finishing: true }
   const results = []
   for (const a of actions) {
     const result = runStep(actx, r, a)
@@ -4487,7 +4543,7 @@ function finish(ctx, name) {
   return {
     ...payload,
     finished: undone === undefined && localTipNow(r, name) === null,
-    kept: undone === undefined ? null : { reason: undone.reason, detail },
+    kept: undone === undefined ? null : undoneHold(undone),
     results,
     recovery: results.filter(isDoneDeletion).map(recoveryCommand),
   }
