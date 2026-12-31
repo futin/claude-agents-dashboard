@@ -19,6 +19,7 @@ import {
   type SpawnDefaultEffort, type SpawnDefaultModel
 } from '../../lib/settings';
 import { GIT_FETCH_OPTIONS } from '../../lib/gitClock';
+import { ANSWER_WINDOW_TEXT, AT_DESK_PUSH_TEXT, AWAY_AFTER_TEXT, REMOTE_ON_TEXT } from '../../lib/remoteAnswerText';
 import { READ_ONLY_TEXT, TOKEN_SETTING } from '../../lib/writeRefusal';
 import { SAVE_NOT_ON_DISK_TEXT, distinctRefusals, type SaveRefusal } from '../../lib/serverSettingsSave';
 import { postWrite } from '../../lib/postWrite';
@@ -143,7 +144,8 @@ export default function SettingsView() {
    */
   const staleEnv = server.state?.staleEnvKeys ?? [];
 
-  // Pushes on, "Only when I'm away" off, yet question/plan still wait for AFK — the hooks gate them before the server sees them (`afkStillGatesRemote`).
+  // Pushes on, "Only when I'm away" off, yet question/plan still wait for AFK — the hooks gate them before the server sees them, all but a question from a
+  // session this server started (`afkStillGatesRemote`).
   const afkWarning = afkStillGatesRemote({ pushUnconfigured, notify, idleSecs: server.state?.idleSecs });
 
   /**
@@ -299,12 +301,9 @@ export default function SettingsView() {
                 <div className="set-warn">
                   <span>⚠</span>
                   <span>
-                    Off here, but <b>Question waiting</b> and <b>Plan waiting for review</b> still only
-                    push once you are away. Those two are sent when the remote-answer hook hands the
-                    question to the dashboard, and that hook stops at the desk on its own: under{' '}
-                    <b>{server.state?.idleSecs ?? 60}s</b> of idle it gives the question to the terminal
-                    dialog instead, so there is nothing here to push about. Set <b>Away after</b> to 0 to
-                    drop that gate too. <b>Permission dialog open</b> and <b>Task finished</b> have no
+                    Off here, but <b>Question waiting</b> and <b>Plan waiting for review</b> still wait
+                    until you have been away for <b>{server.state?.idleSecs ?? 60}s</b>. {AT_DESK_PUSH_TEXT} Set{' '}
+                    <b>Away after</b> to 0 to drop that gate too. <b>Permission dialog open</b> and <b>Task finished</b> have no
                     such gate and push whenever they fire.
                   </span>
                 </div>
@@ -358,7 +357,7 @@ export default function SettingsView() {
                 hint={
                   remote.state && !remote.state.available
                     ? <>Disabled by <code>REMOTE_ANSWER=false</code> in the server config — a UI toggle can’t override the kill switch.</>
-                    : 'On, a question asked while you are away from the keyboard waits here instead of the terminal. At your desk it still goes straight to the terminal.'
+                    : REMOTE_ON_TEXT
                 }
               >
                 {remote.state && (
@@ -378,7 +377,7 @@ export default function SettingsView() {
                 <>
                   <SettingsRow
                     name="Away after"
-                    hint="Keyboard and mouse idle before you count as away from the desk. Below it a question goes straight to the terminal dialog — and no question or plan push is sent, whatever the push switches say. 0 skips the check entirely."
+                    hint={AWAY_AFTER_TEXT}
                   >
                     <NumberField
                       value={server.state.idleSecs}
@@ -403,7 +402,7 @@ export default function SettingsView() {
                   )}
                   <SettingsRow
                     name="Answer window"
-                    hint="How long a question or plan stays answerable here before it gives up and the terminal dialog appears instead. Applies from the moment it is asked."
+                    hint={ANSWER_WINDOW_TEXT}
                   >
                     <NumberField
                       value={server.state.answerSecs}
@@ -432,7 +431,7 @@ export default function SettingsView() {
                       <span>
                         Above {MAX_COVERED_ANSWER_SECS}s the CLI kills the hook before the window closes, unless you also raise{' '}
                         <code>timeout</code> on the hook entry in <code>~/.claude/settings.json</code> to at least{' '}
-                        <code>{requiredHookTimeout(server.state.answerSecs)}</code>. Until then it falls back to the terminal dialog early.
+                        <code>{requiredHookTimeout(server.state.answerSecs)}</code>. Until then the wait ends early.
                       </span>
                     </div>
                   )}

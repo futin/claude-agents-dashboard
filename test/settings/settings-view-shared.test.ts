@@ -3,7 +3,8 @@
  * control (so nothing shows a default the server may not hold, and no save can be sent), and one warning says why (#750). And the Remote answers switch: a
  * refused or failed flip says why under its row, whether or not the settings were read, and a refusal both writes of that card hold is drawn once (#859).
  * Every other card draws the refusal of its own saves, and coming back to the page reads settings again that could not be read (#952). A settings file that
- * could not be written is said once at the top of the page, and in the card whose save did not reach the disk (#1012).
+ * could not be written is said once at the top of the page, and in the card whose save did not reach the disk (#1012). Each text that says where a question
+ * goes names the session that has no terminal dialog (#1046).
  */
 import assert from 'node:assert';
 
@@ -30,6 +31,7 @@ export async function run(): Promise<number> {
   const { default: SettingsView } = await import('../../client/src/components/settings/SettingsView.js');
   const { NOTIFY_EVENT_ROWS } = await import('../../client/src/lib/notifyRows.js');
   const { THEMES } = await import('../../client/src/lib/settings.js');
+  const { DASHBOARD_SESSION } = await import('../../client/src/lib/remoteAnswerText.js');
   const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
@@ -90,6 +92,37 @@ export async function run(): Promise<number> {
     const text = (part: string) => [...m.container.querySelectorAll('.set-warn')].find(w => w.textContent?.includes(part))?.textContent ?? '';
     assert.ok(text('CLAUDE_DASHBOARD_IDLE_SECS=90').includes('block of ~/.claude-work/settings.json'), text('CLAUDE_DASHBOARD_IDLE_SECS=90'));
     assert.ok(text('CLAUDE_DASHBOARD_ANSWER_TIMEOUT=300').includes('is exported in the shell'), text('CLAUDE_DASHBOARD_ANSWER_TIMEOUT=300'));
+    await m.unmount();
+  }));
+
+  const withNotify = (over: Partial<typeof snapshot.notify>) => dom.onFetch(url => (url.startsWith('/api/settings')
+    ? json({ ...snapshot, idleSecs: 120, notifyAvailable: true, notify: { ...snapshot.notify, enabled: true, ...over } }) : json({}, 404)));
+  const events = { ...snapshot.notify.events, question: true, plan: true };
+  const pushWarnings = (root: ParentNode) => [...root.querySelectorAll('.set-warn')].map(w => w.textContent ?? '').filter(t => t.includes('Question waiting'));
+
+  tally(await test('pushes allowed at the desk: the warning on question and plan names the session whose question pushes there too (#1046)', async () => {
+    withNotify({ requireAfk: false, events });
+    const m = await mount();
+    const drawn = pushWarnings(m.container);
+    assert.strictEqual(drawn.length, 1);
+    for (const part of [DASHBOARD_SESSION, 'Plan waiting for review', '120s', 'Away after']) assert.ok(drawn[0]!.includes(part), `${part} in: ${drawn[0]}`);
+    await m.unmount();
+  }));
+
+  tally(await test('mirror: with "Only when I\'m away" on there is no such warning', async () => {
+    withNotify({ requireAfk: true, events });
+    const m = await mount();
+    assert.deepStrictEqual(pushWarnings(m.container), []);
+    await m.unmount();
+  }));
+
+  tally(await test('the hints of Remote answers, Away after and Answer window each name the session that has no terminal (#1046)', async () => {
+    dom.onFetch(url => (url.startsWith('/api/settings') ? json(snapshot) : json(url === '/api/health' ? health : {}, url === '/api/health' ? 200 : 404)));
+    const m = await mount();
+    for (const name of ['Remote answers', 'Away after', 'Answer window']) {
+      const hint = row(m.container, name).querySelector('.set-hint')?.textContent ?? '';
+      assert.ok(hint.includes(DASHBOARD_SESSION), `${name}: ${hint}`);
+    }
     await m.unmount();
   }));
 

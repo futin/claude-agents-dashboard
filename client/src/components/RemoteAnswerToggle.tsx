@@ -1,12 +1,14 @@
 import type { RemoteAnswerControl } from '../hooks/useRemoteAnswer';
+import { REMOTE_OFF_TEXT, REMOTE_ON_TEXT } from '../lib/remoteAnswerText';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
 
 /**
  * The remote-answer switch in the status plate.
  *
  * On, it only *allows* remote answers — the hook still hands a question straight
- * to the terminal while you're at the keyboard, so this reads "when I'm away"
- * rather than "instead of the terminal". Off releases anything already waiting.
+ * to the terminal while you're at the keyboard, unless this dashboard started the
+ * session and there is no terminal, so this reads "when I'm away" rather than
+ * "instead of the terminal". Off releases anything already waiting.
  * The label never names a device: any browser can answer, a tab on this machine included, and the switch covers plans, replies and launches too.
  *
  * A switch rather than the old dot pill: it is the one control in the plate you
@@ -37,9 +39,7 @@ export function RemoteAnswerToggle({ control }: { control: RemoteAnswerControl }
       : needsToken
         ? { mark: 'token?', title: 'The server wants its ANSWER_TOKEN — open a question panel to enter it' }
         : null;
-  const title = refusal?.title ?? (state.enabled
-    ? 'On: a question asked while you are away from the keyboard waits here. At your desk it still goes straight to the terminal.'
-    : 'Off: every question goes to the terminal dialog.');
+  const title = refusal?.title ?? (state.enabled ? REMOTE_ON_TEXT : REMOTE_OFF_TEXT);
 
   return (
     <button

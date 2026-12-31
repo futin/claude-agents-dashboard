@@ -1416,7 +1416,8 @@ export interface ServerSettings {
   idleSecs: number;
   /**
    * Seconds a question (or plan) stays answerable in the dashboard before the
-   * hook gives up and lets the terminal dialog appear. The hooks' wait window.
+   * hook gives up and lets the terminal dialog appear, or, in a session with
+   * none, tells the model that nobody answered. The hooks' wait window.
    */
   answerSecs: number;
   /**

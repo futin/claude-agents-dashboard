@@ -865,12 +865,12 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
                       &lt;span&gt;
                         Above {MAX_COVERED_ANSWER_SECS}s the CLI kills the hook before the window closes, unless you also raise{' '}
                         &lt;code&gt;timeout&lt;/code&gt; on the hook entry in &lt;code&gt;~/.claude/settings.json&lt;/code&gt; to at least{' '}
-                        &lt;code&gt;{requiredHookTimeout(server.state.answerSecs)}&lt;/code&gt;. Until then it falls back to the terminal dialog early.
+                        &lt;code&gt;{requiredHookTimeout(server.state.answerSecs)}&lt;/code&gt;. Until then the wait ends early.
                       &lt;/span&gt;
                     &lt;/div&gt;
                   )}</code></pre>
 <p>Meanwhile the server clamps to a <em>wider</em> bound:</p>
-<pre><code>// server/lib/settings.ts:60-63
+<pre><code>// server/lib/settings.ts:64-67
 export const DEFAULT_ANSWER_SECS = 600;
 /** Mirrors `MIN_TIMEOUT_MS` / `MAX_TIMEOUT_MS` in `pending.ts` — the same window. */
 export const MIN_ANSWER_SECS = 5;
@@ -901,7 +901,7 @@ _hook_secs() {
 <p>The probe is already happening — it is gate 1 — so piggybacking two integers on it costs nothing.</p>
 <p><strong>The bad alternative</strong> is a <code>GET /api/settings</code> call. That doubles the latency added to <em>every</em> permission prompt and tool call in every session, to fetch two numbers that were already in flight.</p>
 <p><strong>Why the env var wins over the UI:</strong> it is the escape hatch for a setup the UI cannot model — Docker, CI, a second dashboard on another port. But a silently-losing UI control is a bad experience, so the server <em>detects</em> the override and the UI says so:</p>
-<pre><code>// server/lib/settings.ts:302
+<pre><code>// server/lib/settings.ts:306
 export function detectEnvOverride(name: string, homeDir?: string): EnvOverride | null {</code></pre>
 <p>It checks both the shell environment and the <code>env</code> block of every login folder's <code>settings.json</code>, and the Settings page renders which one, with an honest disclaimer: <em>"Remove it for the value above to take effect. The dashboard won't edit that file for you."</em></p>
 <p><strong>Why not just edit that file:</strong> it is the user's global Claude Code config, shared by every project and every session. A dashboard that rewrote it to make its own slider work would be reaching far outside its remit. Reporting the conflict is the correct scope.</p>
