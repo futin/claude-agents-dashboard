@@ -27,6 +27,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 export const SUBCOMMANDS = [
@@ -877,8 +878,8 @@ function replaceIndex(index, copy, taken) {
 // push, and only a clean scan's objects reach the repo. The fixed name lets the next run find a killed run's leftover, the `tmp_objdir-` prefix lets
 // `git prune` find it, and lying inside the real store makes the move a rename. The real store is read through `info/alternates` and not
 // `GIT_ALTERNATE_OBJECT_DIRECTORIES`, which splits on `:`.
-function objectQuarantine(store) {
-  const dir = path.join(store, 'tmp_objdir-git-sync')
+function objectQuarantine(store, name = 'tmp_objdir-git-sync') {
+  const dir = path.join(store, name)
   return {
     dir,
     discard: () => fs.rmSync(dir, { recursive: true, force: true }),
@@ -999,6 +1000,44 @@ function envWithConfig(env, settings) {
   return { ...env, ...Object.fromEntries(added), GIT_CONFIG_COUNT: String(from + settings.length) }
 }
 
+// R82: the scratch directory of one look into a worktree, its index copy and its quarantine in one. The name is the look's own, since a second run on the repo
+// would delete or write a shared one, and git takes a missing index for an empty one.
+const LOOK_DIR = /^tmp_objdir-git-sync-save-(\d+)-[0-9a-f]+$/
+const lookName = () => `tmp_objdir-git-sync-save-${process.pid}-${randomBytes(4).toString('hex')}`
+
+// Whether another process has this pid. Only "no such process" says no: a process of another user refuses the signal and is there.
+function otherProcess(pid) {
+  if (pid === process.pid) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return err.code !== 'ESRCH'
+  }
+}
+
+// Deletes what killed looks left. One with this process's pid is such a leftover too, since looks never overlap within a process. One that cannot be deleted
+// is in nobody's way, and `git gc` removes it as it does any old `tmp_objdir-`.
+function discardDeadLooks(store) {
+  for (const name of fs.readdirSync(store)) {
+    const pid = LOOK_DIR.exec(name)?.[1]
+    if (pid === undefined || otherProcess(Number(pid))) continue
+    try {
+      fs.rmSync(path.join(store, name), { recursive: true, force: true })
+    } catch {}
+  }
+}
+
+// `write-tree`, or an error when the index file `copy` went away around it. That it exists afterwards proves nothing: git takes a missing index for an empty
+// one, prints the empty tree and writes the file anew. So the number of entries, bytes 8 to 11 of an index, must be there before and the same after.
+function treeOfCopy(scan, copy) {
+  const entries = () => fs.readFileSync(copy).readUInt32BE(8)
+  const before = entries()
+  const tree = gitOk(scan.root, ['write-tree'], { env: scan.env })
+  if (entries() !== before) throw new Error(`${copy} was replaced during write-tree`)
+  return tree
+}
+
 // Makes git compare every file's content with the index file `copy`, whatever its recorded size and time say. git trusts those unless the file is as new as
 // the index itself, and a copy is newer than the index it was made from: an edit of the same size in the second of the last index write would pass as no
 // change. 1 and not 0, which git reads as "no time known".
@@ -1107,20 +1146,17 @@ function judgeWorktree(repo, wtPath, closedAt, store) {
   if (stopped) return { why: 'is in the middle of a git operation' }
 
   const paths = scanPaths({ root: wtPath, env: repo.env })
-  const copy = `${paths.index}.git-sync-save`
-  const quarantine = objectQuarantine(paths.store)
-  const discard = () => {
-    for (const file of [copy, `${copy}.lock`]) fs.rmSync(file, { force: true })
-    quarantine.discard()
-  }
-  discard()
+  discardDeadLooks(paths.store)
+  const quarantine = objectQuarantine(paths.store, lookName())
+  const copy = path.join(quarantine.dir, 'index')
   try {
+    quarantine.open()
     fs.copyFileSync(paths.index, copy)
     distrustTimes(copy)
     const wt = { ...repo, root: wtPath, env: { ...envWithConfig(repo.env, WORKTREE_READ_CONFIG), GIT_INDEX_FILE: copy } }
     return judgeFiles(repo, wt, gitDir, closedAt) ?? judgeTrees(wt, copy, quarantine, store)
   } finally {
-    discard()
+    quarantine.discard()
   }
 }
 
@@ -1165,11 +1201,10 @@ function newGitlink(wt, entries) {
 // leave a file out without an error (an edit outside a sparse checkout), so the copy must afterwards have nothing left to add.
 function judgeTrees(wt, copy, quarantine, store) {
   const refused = { why: 'holds a secret, junk or too large file' }
-  quarantine.open()
   const scan = { ...wt, env: { ...wt.env, GIT_OBJECT_DIRECTORY: quarantine.dir } }
   const head = gitOk(scan.root, ['rev-parse', '--verify', 'HEAD^{commit}'], { env: scan.env })
   if (scanStaged(scan).length > 0) return refused
-  const indexTree = gitOk(scan.root, ['write-tree'], { env: scan.env })
+  const indexTree = treeOfCopy(scan, copy)
 
   // Both `write-tree` and `add` may write the copy, which gives it a new time.
   distrustTimes(copy)
@@ -1179,13 +1214,13 @@ function judgeTrees(wt, copy, quarantine, store) {
   const left = worktreeEntries(scan, false).filter((e) => e[1] !== ' ')
   if (left.length > 0) throw new Error(`not in the save: ${firstFive(left)}`)
   if (scanStaged(scan).length > 0) return refused
-  const tree = gitOk(scan.root, ['write-tree'], { env: scan.env })
+  const tree = treeOfCopy(scan, copy)
   if (newGitlink(scan, treeEntries(scan, tree))) return { why: 'holds a nested repository or submodule' }
 
   if (store) {
     quarantine.release(quarantine.list())
     quarantine.discard()
-    // Another run can discard this quarantine, so the repo itself is asked for every object that HEAD does not have.
+    // `git prune` can delete a quarantine at any time, so the repo itself is asked for every object that HEAD does not have.
     gitOk(wt.root, ['rev-list', '--objects', '--quiet', tree, indexTree, '--not', head], { env: wt.env })
   }
   return { head, tree, indexTree }

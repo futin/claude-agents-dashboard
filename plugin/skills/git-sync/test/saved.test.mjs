@@ -6,9 +6,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
 import { world, issueNode } from './world.mjs'
 import { inspectWorktree, repo, saveWorktree } from '../tools/git-sync.mjs'
 
+const ENGINE = fileURLToPath(new URL('../tools/git-sync.mjs', import.meta.url))
 const BRANCH = 'backlog/901'
 const daysAgo = (days) => Math.floor(Date.now() / 1000) - days * 86_400
 const CLOSED_AT = daysAgo(3)
@@ -876,4 +878,106 @@ test('SW23 apply refuses a plan that would remove edits without the save, or tha
     assert.match(json.detail.why, why)
   }
   assert.deepEqual([read(wt, 'one.txt'), savedRefs(w), w.git(w.origin, 'rev-parse', BRANCH)], ['edited\n', [], tip])
+})
+
+// A missing index file is an empty one to git, and `write-tree` even writes it again, so a look that loses its copy would save a tree without files.
+const loseCopyAt = (w, nth) => {
+  const count = path.join(w.root, 'write-trees')
+  w.hookGit('write-tree', { before: `echo x >> '${count}'; [ $(($(/usr/bin/wc -l < '${count}') % 2)) = ${nth % 2} ] && /bin/rm -f "$GIT_INDEX_FILE"` })
+}
+for (const [name, nth] of [['the index', 1], ['the files', 2]]) {
+  for (const store of [true, false]) {
+    test(`SW24 a look whose index copy goes right before the write-tree of ${name} refuses, ${store ? 'storing' : 'comparing'}`, (t) => {
+      const s = setup(t)
+      dirty(s)
+      const before = objects(s)
+      loseCopyAt(s.w, nth)
+      assert.deepEqual(inspectWorktree(s.r, s.wt, CLOSED_AT, { store }), { why: UNCHECKED })
+      assert.equal(read(s.w.root, 'write-trees'), 'x\n'.repeat(nth), 'fixture: the copy went at that call')
+      assert.equal(objects(s), before)
+      assert.deepEqual(leftFiles(s), [])
+    })
+  }
+
+  test(`SW24 apply keeps a worktree when the index copy goes right before the write-tree of ${name} in every look`, (t) => {
+    const { w, wt } = leftover(t)
+    planned(w)
+    loseCopyAt(w, nth)
+    const applied = phase(w, ['apply'])
+    assert.deepEqual(outcomes(applied), [
+      ['remove-worktree', wt, 'skipped', 'not-saveable'], ['delete-local', BRANCH, 'skipped', 'checked-out-in-worktree'],
+    ])
+    assert.equal(applied.results[0].detail, UNCHECKED)
+    assert.deepEqual([read(wt, 'one.txt'), savedRefs(w)], ['edited\n', []])
+  })
+}
+
+test('SW25 two looks at one worktree share no name', (t) => {
+  const s = setup(t)
+  dirty(s)
+  const log = path.join(s.w.root, 'names')
+  s.w.hookGit('write-tree', { before: `echo "$GIT_INDEX_FILE" >> '${log}'; echo "$GIT_OBJECT_DIRECTORY" >> '${log}'` })
+  const names = () => {
+    inspectWorktree(s.r, s.wt, CLOSED_AT)
+    const seen = new Set(read(s.w.root, 'names').split('\n').filter(Boolean))
+    fs.rmSync(log)
+    return seen
+  }
+  const [first, second] = [names(), names()]
+  assert.deepEqual([first.size, second.size], [2, 2])
+  assert.deepEqual([...first].filter((name) => second.has(name)), [])
+})
+
+// The whole second run happens inside the first one's look, right before each `write-tree`, without the variables the first run gave its git.
+for (const other of [SURVEY, ['stage-scan']]) {
+  test(`SW25 a ${other[0]} that runs during every look of apply takes nothing from it`, (t) => {
+    const { w, wt } = leftover(t)
+    planned(w)
+    const log = path.join(w.root, 'inner')
+    const inner = ['/usr/bin/env', '-u', 'GIT_INDEX_FILE', '-u', 'GIT_OBJECT_DIRECTORY', 'INNER=1', process.execPath, ENGINE, ...other, '--cwd', w.a]
+    w.hookGit('write-tree', { before: `[ -n "$INNER" ] || { ${inner.map((x) => `'${x}'`).join(' ')} > /dev/null; echo $? >> '${log}'; }` })
+    const applied = phase(w, ['apply'])
+    assert.equal(read(w.root, 'inner'), '0\n'.repeat(4), 'fixture: the other run worked, twice in each look')
+    assert.deepEqual(outcomes(applied), [['remove-worktree', wt, 'done', null], ['delete-local', BRANCH, 'done', null]])
+    assert.deepEqual(w.git(w.a, 'ls-tree', '--name-only', applied.results[0].saved.ref).split('\n'), ['.gitignore', 'one.txt', 'two.txt', 'work.txt'])
+    assert.equal(w.git(w.a, 'show', `${applied.results[0].saved.ref}:one.txt`), 'edited')
+  })
+}
+
+const lookDirs = (w) => fs.readdirSync(path.join(w.a, '.git', 'objects')).filter((n) => n.startsWith('tmp_objdir-git-sync-save-')).sort()
+
+test('SW26 what a killed look leaves goes with the next look, and a live process keeps its own', (t) => {
+  const { w, wt } = leftover(t)
+  const live = `tmp_objdir-git-sync-save-${process.pid}-0a0a0a0a`
+  fs.mkdirSync(path.join(w.a, '.git', 'objects', live))
+  w.hookGit('write-tree', { before: 'kill -9 $PPID' })
+  for (let i = 0; i < 2; i++) {
+    assert.equal(w.cli(w.a, SURVEY).status, null, 'fixture: the engine died in the look')
+    assert.equal(lookDirs(w).length, 2, 'one leftover, however many runs were killed')
+  }
+  fs.rmSync(path.join(w.root, 'stubs', 'git'))
+  planned(w)
+  assert.deepEqual(lookDirs(w), [live])
+  assert.deepEqual(outcomes(phase(w, ['apply']))[0], ['remove-worktree', wt, 'done', null])
+  assert.deepEqual(lookDirs(w), [live])
+})
+
+test('SW26 a look sweeps only the leftovers of looks, and one that cannot be deleted stops nothing', (t) => {
+  const s = setup(t)
+  dirty(s)
+  const at = (name) => path.join(s.w.a, '.git', 'objects', name)
+  // The pid of a process that is gone, and this process's own, which a killed look can have had before.
+  const [stuck, own] = [spawnSync('/usr/bin/true').pid, process.pid].map((pid) => at(`tmp_objdir-git-sync-save-${pid}-0a0a0a0a`))
+  const scan = at('tmp_objdir-git-sync')
+  for (const dir of [stuck, own, scan]) {
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(dir, 'index'), 'x')
+  }
+  fs.chmodSync(stuck, 0o555)
+  try {
+    assert.equal(inspectWorktree(s.r, s.wt, CLOSED_AT).why, undefined)
+    assert.deepEqual([stuck, own, scan].map((dir) => fs.existsSync(dir)), [true, false, true])
+  } finally {
+    fs.chmodSync(stuck, 0o755)
+  }
 })

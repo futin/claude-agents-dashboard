@@ -49,7 +49,8 @@ every deletion they name again right before it runs, exactly as it does for one 
   last part of the branch name, as in `backlog/864` or `fix/127-probe`. It is done when it was closed as completed at least 24 hours ago, and the last commit
   of each copy of the branch lies between the issue's creation and its closing. This is no merge proof: the commits are usually on no other branch. The
   recovery line in the report brings them back, but only for some weeks, until git drops commits that no branch holds.
-  - A done branch that is only on `origin` goes too.
+  - A done branch that is only on `origin` goes too. Nothing checks whether an open PR uses such a branch as its base, or whether a local branch of another
+    name tracks it.
   - A worktree of a done branch with uncommitted files is **saved, then removed**. The save is a commit of its tracked and untracked files under
     `refs/git-sync/saved/<branch>/<time>`, and the report prints the `git worktree add` command that brings them back. Nothing in git-sync pushes or removes
     that ref.
@@ -122,8 +123,9 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    one line right before the decision round says that and why.
    With `--source github`, `survey.issueDoneSet` holds the branches whose issue is done. They are in no question, whatever their bucket: right before the
    decision round, name every one of them, and say that they go without a question and that the user can still say no. Say too which of them have a worktree
-   with uncommitted files (`dirty` above 0 in `survey.worktrees`): those files are saved, then the worktree is removed. When `survey.issueWarnings` is not
-   empty, the issue check was off or some issues got no answer: those branches are not in the set, and the report says so.
+   with uncommitted files (`dirty` above 0 in `survey.worktrees`): those files are saved, then the worktree is removed. Say as well
+   which of them are only on `origin` (`local` is null in `survey.branches`), and that nothing checked whether an open PR uses one of those as its base.
+   When `survey.issueWarnings` is not empty, the issue check was off or some issues got no answer: those branches are not in the set, and the report says so.
 
 4. **Decision round.** With `--no-questions`, never call AskUserQuestion and ask nothing in prose either, before or after the report: `rounds` is empty, so run
    `plan --answers -` with `{}`, also when there is no AskUserQuestion, and go on with phase 5. The rest of this phase is for a run without that flag.

@@ -259,8 +259,9 @@ compressed or encrypted file, is not seen.
 Output names each hit with its path and reason, never the secret itself, with one entry per junk directory and at most 50 in all (R57). The model additionally
 reads the staged stat (names only, not the diff) before writing the message. The commit follows the session's normal attribution rules.
 
-The save of a worktree (§5, R77) judges it by the same rules, the index as it is and then with every file added, on a copy of that worktree's index and in the
-same quarantine. So a secret or junk file keeps the worktree, and nothing of it reaches the object store.
+The save of a worktree (§5, R77) judges it by the same rules, the index as it is and then with every file added, on a copy of that worktree's index and in a
+quarantine of its own. So a secret or junk file keeps the worktree, and nothing of it reaches the object store. Each look into a worktree has one directory for
+both, `<objects>/tmp_objdir-git-sync-save-<pid>-<random>`, which it removes at its end, and the next look removes those of processes that are gone (R82).
 
 ## 9. Check discovery
 
@@ -463,6 +464,8 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Saved removal (`saved.test.mjs`, R77): the save holds the files and, as its second parent, the index, and leaves the worktree untouched; each line of §5
   alone keeps worktree and branch and writes no ref; a save that cannot be written removes nothing; a change between the plan, the save and the removal keeps
   the worktree; a removal that did not run keeps both copies of the branch; and a plan that would remove edits without the save is refused.
+- Overlapping runs (`saved.test.mjs`, R82): a `survey` or `stage-scan` during each look of `apply` takes nothing from it, two looks share no name, an index
+  copy that goes right before a `write-tree` ends as `not-saveable` with no ref, and a killed look's directory goes with the next look, a live one's never.
 - A done branch only on `origin` (R78): it goes with its recovery line, and stays on a failed line, a local branch made since the survey, or a downgraded repo.
 - M7 (`stacked.test.mjs`, R79): proven through the branch's own PR or the commit lookup, asked again by `apply`, and not proven with any line missing.
 - Processes (`processes.test.mjs`, R80): name, pid, age and port; no argument ever; a fact that cannot be read is left out. `## Not worktrees` (R81) is in
@@ -830,6 +833,10 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   port, and git-sync still stops none.
 - R81 — folders that are no worktree are listed (2026-12-30). A removed or half-made worktree can leave its folder behind where no rule looks, so the report
   names them and removes nothing, since git cannot say what is in them.
+- R82 — each look into a worktree has its own index copy and quarantine (2026-12-31; narrows R77). With one fixed name, a second run deleted the first one's
+  copy, git took the missing index for an empty one, and the save held no files while the worktree went. The name now holds the pid and a random part. A
+  directory whose process is gone is removed by the next look, and one that cannot be removed stops nothing. A look also refuses when the copy's entry count
+  is not the same before and after a `write-tree`: that the file exists afterwards proves nothing, because git writes a missing index anew.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
