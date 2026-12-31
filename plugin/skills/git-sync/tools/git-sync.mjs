@@ -3231,17 +3231,18 @@ export function buildPlan(survey, answers) {
   }
   // R61: the one place a worktree's removal is written. On a merged branch it carries the `merged` basis, dirty or clean, picked or not, so `apply` proves the
   // merge on origin before the files go. On a branch whose issue is done it names the issue and the branch, which `apply` checks again (R66), and a dirty one
-  // there is saved first, on either basis (R76). On any other branch, or detached, it is the user's pick and claims nothing.
+  // there is saved first, on either basis (R76). A merged branch is done only when a worktree of it is saved, so there the clean ones name both as well. On any
+  // other branch, or detached, it is the user's pick and claims nothing.
   const worktreeRemoval = (wt) => {
     const action = { kind: 'remove-worktree', target: wt.path, expectTip: wt.head, force: wt.dirty > 0, expectDirty: wt.dirty }
     const rec = o.byName.get(wt.branch)
     const done = o.issueDone.includes(rec)
-    const save = done && wt.dirty !== 0
+    const closed = done && { issue: rec.issue.number, branch: rec.name, ...(wt.dirty !== 0 && { save: true }) }
     if (rec?.bucket === 'merged') {
       const proof = [rec.local, rec.remote].find((tip) => tip?.sha === wt.head)?.proof ?? rec.proof
-      return { ...action, basis: 'merged', proof, ...(save && { issue: rec.issue.number, branch: rec.name, save }) }
+      return { ...action, basis: 'merged', proof, ...closed }
     }
-    return done ? { ...action, basis: 'issue-done', issue: rec.issue.number, branch: rec.name, ...(save && { save }) } : action
+    return done ? { ...action, basis: 'issue-done', ...closed } : action
   }
 
   for (const rec of merged) {
@@ -3603,7 +3604,7 @@ const DELETE_BASES = new Set(['merged', 'issue-done', 'superseded', 'picked'])
 // On the basis `issue-done` an action must also name what that check needs (R66). A `localTip` is checked wherever a `delete-remote` carries one, since it
 // decides what `apply` demands of the local branch: a sha, or null for none (R77). `save` (R76) stands between a person's edits and `--force`, so it is true or
 // absent, a dirty removal on the basis `issue-done` cannot do without it, and with it the issue, the branch and that branch's `localTip` are needed on any
-// basis.
+// basis. Any other removal that names such a branch needs the issue too.
 function readPlan(ctx, planFile) {
   let planned
   if (planFile !== null) {
@@ -3620,7 +3621,7 @@ function readPlan(ctx, planFile) {
     throw new Stop('bad-plan', { why, value })
   }
   if (!isPlainObject(planned) || !Array.isArray(planned.actions)) bad('a plan is an object with an actions list', planned)
-  const saved = new Set(planned.actions.filter((a) => a?.save === true).map((a) => a.branch))
+  const saved = savedBranches(planned.actions)
   for (const a of planned.actions) {
     if (!isPlainObject(a) || !Object.hasOwn(ACTION_RANK, a.kind)) bad('unknown action kind', a)
     if (typeof a.target !== 'string' || a.target === '') bad('an action needs a target', a)
@@ -3633,7 +3634,7 @@ function readPlan(ctx, planFile) {
     if (a.kind === 'remove-worktree' && a.basis === 'issue-done' && (a.force === true || a.expectDirty > 0) && a.save !== true) {
       bad('a dirty worktree goes on the basis issue-done only with save', a)
     }
-    if (a.basis === 'issue-done' || a.save === true) {
+    if (a.basis === 'issue-done' || a.save === true || (a.kind === 'remove-worktree' && saved.has(a.branch))) {
       if (!Number.isSafeInteger(a.issue) || a.issue <= 0) bad('issue must be the number of the issue', a)
       if (a.kind === 'remove-worktree' && (typeof a.branch !== 'string' || a.branch === '')) bad('branch must name the branch the worktree is on', a)
     }
@@ -3648,6 +3649,11 @@ function readPlan(ctx, planFile) {
     }
   }
   return planned.actions
+}
+
+// The branches of which `actions` save a worktree (R76). The rules for that hold for every worktree of such a branch, the clean ones too.
+function savedBranches(actions) {
+  return new Set(actions.filter((a) => a?.save === true).map((a) => a.branch))
 }
 
 // A branch's tip right now, or null when it no longer exists.
@@ -3693,13 +3699,14 @@ function supersededOnOrigin(r, sha) {
   }
 }
 
-// R66: what GitHub says now about the branch of an action on the basis `issue-done`, or of a saved removal on any basis (R76): the times of its issue while
-// that is closed as completed and the branch has no open PR, else null, no answer included. Asked before the first action on a branch and kept in `ctx` for its
-// other ones. Each step asks before its live checks, not after them: the calls take seconds, in which somebody may commit to the branch or put a file into its
-// worktree. Null for any other action.
+// R66: what GitHub says now about the branch of an action on the basis `issue-done`, or of a removal on a branch with a saved one, on any basis (R76): the
+// times of its issue while that is closed as completed and the branch has no open PR, else null, no answer included. Asked before the first action on a branch
+// and kept in `ctx` for its other ones. Each step asks before its live checks, not after them: the calls take seconds, in which somebody may commit to the
+// branch or put a file into its worktree. Null for any other action.
 function issueNow(ctx, r, a) {
-  if (a.basis !== 'issue-done' && a.save !== true) return null
-  const name = a.kind === 'remove-worktree' ? a.branch : a.target
+  const removal = a.kind === 'remove-worktree'
+  if (a.basis !== 'issue-done' && !(removal && ctx.saved.has(a.branch))) return null
+  const name = removal ? a.branch : a.target
   const key = `${a.issue} ${name}`
   if (!ctx.issuesNow.has(key)) {
     const closed = issueLookup(r, [a.issue]).get(a.issue) ?? null
@@ -3752,10 +3759,12 @@ export function worktreeAt(r, target) {
 // reason, `in-progress`, the brief's list doesn't name — nor one a process runs in, whoever picked it (R75). A prunable one the prune left behind is gone for
 // this purpose. A removal on the `merged` basis rests on its branch's proof, so it is re-proved like that branch's own deletion (R16): the worktree's HEAD must
 // be merged on `origin/<trunk>`, else `not-merged-on-origin`. The PR fallback needs the branch name, which a detached tree no longer carries. On the basis
-// `issue-done` it is about one branch (R66), so a tree that somebody moved to another one, even at the same commit, stays. A removal with `save` is held to
-// that on any basis. Nobody picked it, so the tree must also have been left alone for a day, and its edits are saved first (`saveThenRemove`, R76).
+// `issue-done` it is about one branch (R66), so a tree that somebody moved to another one, even at the same commit, stays. On a branch with a saved removal
+// each one is held to that on any basis, a clean one too. Nobody picked those, so the tree must also have been left alone for a day. One with `save` gets its
+// edits saved first (`saveThenRemove`, R76).
 function removeWorktree(ctx, r, a) {
   const closed = issueNow(ctx, r, a)
+  const onSaved = ctx.saved.has(a.branch)
   const wt = worktreeAt(r, a.target)
   if (!wt) return ['skipped', 'worktree-gone']
   if (wt.locked) return ['skipped', 'locked']
@@ -3763,12 +3772,12 @@ function removeWorktree(ctx, r, a) {
   if (wt.inProgress) return ['skipped', 'in-progress']
   if (wt.head !== a.expectTip) return ['skipped', 'head-moved']
   if (busyTree(wt)) return ['skipped', 'worktree-in-use', processesText([wt]) || undefined]
-  if (a.save === true && !idleTree(wt)) return ['skipped', 'worktree-used-recently']
+  if (onSaved && !idleTree(wt)) return ['skipped', 'worktree-used-recently']
   if (wt.dirty !== (a.expectDirty ?? 0)) return ['skipped', 'worktree-changed']
   if (a.basis === 'merged' && !mergedOnOrigin(r, { target: wt.branch, proof: wt.branch ? a.proof : null }, wt.head)) {
     return ['skipped', 'not-merged-on-origin']
   }
-  if (a.basis === 'issue-done' || a.save === true) {
+  if (a.basis === 'issue-done' || onSaved) {
     if (wt.branch !== a.branch) return ['skipped', 'head-moved']
     if (!issueConfirmed(r, a, closed)) return ['skipped', 'issue-not-confirmed']
   }
@@ -3806,13 +3815,14 @@ function saveThenRemove(ctx, r, a, wt, closedAt) {
 }
 
 // Is the worktree still what `snapshot` holds, and free to go? `wt` is how it was before the save. An ignored file is in neither tree, so what
-// `inspectWorktree` refuses counts here as well.
+// `inspectWorktree` refuses counts here as well. The files are compared last, after the slower process check: a second edit to a changed file shows in nothing
+// else, and what is written after that comparison is lost.
 function isAsSaved(r, wt, snapshot, closedAt) {
-  const again = inspectWorktree(r, wt.path, closedAt)
-  if (again.why !== undefined || ['head', 'tree', 'indexTree'].some((key) => again[key] !== snapshot[key])) return false
   const now = worktreeAt(r, wt.path)
   if (now === null || now.locked || now.prunable || now.inProgress || !idleTree(now)) return false
-  return now.branch === wt.branch && now.head === wt.head && now.dirty === wt.dirty
+  if (now.branch !== wt.branch || now.head !== wt.head || now.dirty !== wt.dirty) return false
+  const again = inspectWorktree(r, wt.path, closedAt)
+  return again.why === undefined && ['head', 'tree', 'indexTree'].every((key) => again[key] === snapshot[key])
 }
 
 // Invariant 4: never forced, so a branch the other machine already pushed under the same name is a rejection to report, not work to overwrite. `-u` is what
@@ -3892,7 +3902,7 @@ function pushWithUpstream(r, name) {
 // On the basis `issue-done` nothing proves that the work landed, so the copy on origin must not go while somebody still works on the local branch: that one is
 // held to the checks of its own deletion first, against the tip the survey saw (R66). A local branch that is already gone stops nothing. Where the survey saw
 // none (`localTip` null), one that exists now is somebody's new work, so the copy stays (R77). A merged branch with a saved worktree carries a `localTip` too:
-// while that worktree is still there, for whatever reason, neither copy goes (R76).
+// unless every planned removal on that branch ran, neither copy goes, on either basis (`notRemoved`, R76).
 function deleteRemote(ctx, r, a) {
   const closed = issueNow(ctx, r, a)
   if (a.target === r.trunk) return ['skipped', 'protected'] // R23: the trunk is never deleted, whatever the plan says
@@ -4221,8 +4231,9 @@ function apply(ctx, planFile) {
   const actions = readPlan(ctx, planFile)
 
   const warnings = []
-  // `notRemoved`: the branches with a saved removal that did not run (R76). Such a worktree may have left its branch meanwhile, which `localHeld` cannot see.
-  const actx = { ...ctx, warnings, issuesNow: new Map(), notRemoved: new Set() }
+  // `saved`: the branches with a saved removal. `notRemoved`: those of them where a removal, saved or not, did not run (R76). Such a worktree may have left its
+  // branch meanwhile, which `localHeld` cannot see.
+  const actx = { ...ctx, warnings, issuesNow: new Map(), saved: savedBranches(actions), notRemoved: new Set() }
   let pruned = []
   const results = []
   const savePartial = (why) => {
@@ -4245,7 +4256,7 @@ function apply(ctx, planFile) {
         outcome = failedBy(err)
       }
       const [status, reason, detail, extra] = outcome
-      if (a.save === true && status !== 'done') actx.notRemoved.add(a.branch)
+      if (a.kind === 'remove-worktree' && status !== 'done' && actx.saved.has(a.branch)) actx.notRemoved.add(a.branch)
       results.push({ kind: a.kind, target: a.target, status, reason, ...(detail === undefined ? {} : { detail }), ...extra })
       savePartial('it was ended before it finished')
     }
