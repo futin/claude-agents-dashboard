@@ -401,9 +401,17 @@ export function run(): number {
   }));
 
   tally(test('what the exceptions rest on: a raw job row is sent only to a peer that may write', () => {
-    const api = declarationsOf(serverFiles()['server/api.ts']);
-    const sends = [...(api.get('serveRoutineRead') ?? '').matchAll(/^.*\bstored\b(?!\.|\))(?! =).*$/gm)].map(m => m[0].trim());
-    assert.deepStrictEqual(sends, ['if (mayWrite(config, req)) return sendJson(res, 200, stored satisfies RoutineFile);']);
+    const src = serverFiles()['server/api.ts'];
+    const api = declarationsOf(src);
+    /** The lines of `serveRoutineRead` that use the whole row, its own `const` and the `!stored` test aside. */
+    const sends = (text: string): string[] =>
+      [...(declarationsOf(text).get('serveRoutineRead') ?? '').matchAll(/^.*(?<!!)\bstored\b(?!\.| = ).*$/gm)].map(m => m[0].trim());
+    const gated = 'if (mayWrite(config, req)) return sendJson(res, 200, stored satisfies RoutineFile);';
+    assert.deepStrictEqual(sends(src), [gated]);
+    for (const bare of ['return sendJson(res, 200, stored);', 'if (true) return sendJson(res, 200, stored satisfies RoutineFile);']) {
+      assert.deepStrictEqual(sends(src.replace(gated, bare)), [bare], 'a send without the gate is seen');
+      assert.deepStrictEqual(sends(src.replace(gated, `${bare}\n  ${gated}`)), [bare, gated], 'and so is one beside the gated one');
+    }
     const patch = api.get('serveRoutinePatch') ?? '';
     const gate = patch.indexOf('if (refuseWrite(config, req, res)) return;');
     assert.ok(gate !== -1 && gate < patch.indexOf('readJobs('), 'serveRoutinePatch reads the job after refuseWrite');
