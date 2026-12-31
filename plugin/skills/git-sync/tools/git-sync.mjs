@@ -16,6 +16,8 @@
 //   apply        7  execute plan.json, re-proving each action first (§10)
 //   report       8  render committed/trunk/deleted/kept/pushed/stashes/worktrees/warnings
 //
+// `finish <branch>` is no phase: it cleans up one merged branch, at any time, and leaves the state of a full run alone.
+//
 // `process.exitCode = main(...)` (never `process.exit`) so a caller that `import`s this module
 // for its named exports — the test suite, later phases — never has the process pulled out from
 // under it; the `import.meta.url` guard below means importing the module alone never runs the
@@ -40,9 +42,13 @@ export const SUBCOMMANDS = [
   'push-trunk',
   'apply',
   'report',
+  'finish',
 ]
 
-export const USAGE = `Usage: git-sync <command> [--cwd <dir>] [--answers <file>|-] [--unattended] [--plan <file>] [--auto-merged] [--auto-clean] [--source github] [--no-questions]\n\nCommands:\n  ${SUBCOMMANDS.join('\n  ')}\n`
+// The subcommands that are a phase of a full run, in order: the ones with a state file.
+const PHASES = SUBCOMMANDS.filter((name) => name !== 'finish')
+
+export const USAGE = `Usage: git-sync <command> [--cwd <dir>] [--answers <file>|-] [--unattended] [--plan <file>] [--auto-merged] [--auto-clean] [--source github] [--no-questions]\n       git-sync finish <branch> [--cwd <dir>]\n\nCommands:\n  ${SUBCOMMANDS.join('\n  ')}\n`
 
 // spawnSync kills a child whose captured stdout or stderr passes `maxBuffer` (1 MB by default) and reports ENOBUFS, so a staged diff, a staged name
 // list or a check's log over 1 MB failed the run (#464). Every spawn that captures output passes this ceiling instead.
@@ -1349,6 +1355,22 @@ function repairOriginHead(ctx) {
   git(ctx.root, [...SAFE_MUTATE_CONFIG, 'remote', 'set-head', 'origin', '--auto'], { env: ctx.env, timeoutMs: gitNetTimeoutMs(ctx.env) })
 }
 
+// Fetches `origin` with prune, or stops. Returns the trunk's name as it is after that.
+function fetchOrigin(ctx) {
+  // `fetch` writes refs too — it moves every remote-tracking branch it touches — so a hostile
+  // `reference-transaction` hook can fail it exactly the way it fails a checkout or a rebase, and
+  // gets the same guard for the same reason (hand-verified: without it, that hook makes `fetch`
+  // itself exit non-zero here, well before sync ever reaches a checkout or a rebase to protect).
+  // `origin` alone: no phase reads another remote's refs, and one with a dead URL would fail the whole sync.
+  const fetchResult = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--prune', 'origin'], { env: ctx.env, timeoutMs: gitNetTimeoutMs(ctx.env) })
+  if (fetchResult.status !== 0) {
+    throw new Stop('fetch-failed', { root: ctx.root, stderr: fetchResult.stderr.trim() })
+  }
+  repairOriginHead(ctx)
+  // Read again whether or not that did anything: the fetch itself can bring a renamed branch, and from git 2.48 on it creates an `origin/HEAD` that is unset.
+  return trunkOf(ctx)
+}
+
 // Phase 2 (§4): fetch with prune, get the trunk checked out and tracking `origin/<trunk>`, then
 // rebase it onto the fetched tip so the two-machine flow this skill exists for — commit here, sync
 // there — replays cleanly instead of merging. `git pull` is deliberately never used: it would let
@@ -1368,18 +1390,7 @@ function sync(ctx) {
   // must refuse before the fetch below touches anything, rather than fail later with a git error.
   let { trunk } = repo(ctx.root, { env: ctx.env })
 
-  // `fetch` writes refs too — it moves every remote-tracking branch it touches — so a hostile
-  // `reference-transaction` hook can fail it exactly the way it fails a checkout or a rebase, and
-  // gets the same guard for the same reason (hand-verified: without it, that hook makes `fetch`
-  // itself exit non-zero here, well before sync ever reaches a checkout or a rebase to protect).
-  // `origin` alone: no phase reads another remote's refs, and one with a dead URL would fail the whole sync.
-  const fetchResult = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--prune', 'origin'], { env: ctx.env, timeoutMs: gitNetTimeoutMs(ctx.env) })
-  if (fetchResult.status !== 0) {
-    throw new Stop('fetch-failed', { root: ctx.root, stderr: fetchResult.stderr.trim() })
-  }
-  repairOriginHead(ctx)
-  // Read again whether or not that did anything: the fetch itself can bring a renamed branch, and from git 2.48 on it creates an `origin/HEAD` that is unset.
-  trunk = trunkOf(ctx)
+  trunk = fetchOrigin(ctx)
 
   // Captured before the checkout below can move HEAD, so the payload can name the branch the user
   // was actually switched off of — `null` covers already being on the trunk, or a detached HEAD.
@@ -2224,8 +2235,8 @@ function worktreeGitDir(wtPath) {
 // recovers the name and `inProgress` says why. A `prunable` worktree whose directory is gone has nothing to lose (dirty 0); one git calls prunable
 // while the directory still exists (its `.git` file went missing) may hold anything, and status can't look inside it, so it counts as dirty.
 // `{ dirty: false }` skips the per-worktree status (final review Minor 13) for callers that only need paths and branches; `dirty` is then null, and
-// `inUse`, `rested` (R75) and `processes` (R80) are left out.
-export function listWorktrees(repo, { dirty: withDirty = true } = {}) {
+// `inUse`, `rested` (R75) and `processes` (R80) are left out. `only` names the one branch whose worktrees are wanted.
+export function listWorktrees(repo, { dirty: withDirty = true, only = null } = {}) {
   const blocks = gitOk(repo.root, ['worktree', 'list', '--porcelain'], { env: repo.env }).split('\n\n').slice(1)
   const worktrees = []
   for (const block of blocks) {
@@ -2238,10 +2249,12 @@ export function listWorktrees(repo, { dirty: withDirty = true } = {}) {
     const prunable = field('prunable') !== undefined || !exists
     const wtGitDir = exists ? worktreeGitDir(wtPath) : null
     const held = !branchLine && wtGitDir ? heldBranch(repo, wtGitDir) : null
+    const branch = branchLine ? branchLine.slice('branch refs/heads/'.length) : (held?.branch ?? null)
+    if (only !== null && branch !== only) continue
     const dirty = withDirty ? worktreeDirty(repo, wtPath, prunable) : null
     worktrees.push({
       path: wtPath,
-      branch: branchLine ? branchLine.slice('branch refs/heads/'.length) : (held?.branch ?? null),
+      branch,
       head: field('HEAD')?.slice('HEAD '.length) ?? null,
       dirty,
       locked: field('locked') !== undefined,
@@ -2608,7 +2621,9 @@ function branchReflog(repo, name) {
 //
 // `prHeld` collects the names whose PRs forbid a done issue to delete them (`issueCheck`): the lookup of their own gave no answer, or R83 holds them. An
 // `active` record says so only in the words of its reason.
-export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly = false, prHeld = new Set()) {
+//
+// `only` narrows the answer to one branch, so that `finish` asks GitHub about no other. Each branch is judged by itself, so its record is the same either way.
+export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly = false, prHeld = new Set(), only = null) {
   const opts = { env: repo.env }
   const locals = refsUnder(repo, 'refs/heads/')
   const remotes = refsUnder(repo, 'refs/remotes/origin/')
@@ -2704,7 +2719,9 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     }
   }
 
-  const names = [...new Set([...locals.keys(), ...remotes.keys()])].filter((n) => n !== repo.trunk && (!repo.downgraded || locals.has(n))).sort()
+  const names = [...new Set([...locals.keys(), ...remotes.keys()])]
+    .filter((n) => n !== repo.trunk && (!repo.downgraded || locals.has(n)) && (only === null || n === only))
+    .sort()
   const prs = prLists(repo, names)
   // R43: the PR lookup judges each tip M1–M3 left unproven on its own — a local tip behind the PR's head (M5) while the remote tip is that head (M4)
   // is the common shape — and the record is merged only when every one of them is proven. The record's proof is the local tip's (the remote's when
@@ -2956,11 +2973,21 @@ function withUse(rec, worktrees) {
   return why === null || [IN_USE, USED_RECENTLY].some((text) => rec.reason.includes(text)) ? rec : { ...rec, reason: `${rec.reason}; ${why}` }
 }
 
+// What about the worktrees that hold merged branch `rec` keeps it, as a reason code, or null: removing them is part of the one-confirmation deletion. So each
+// must be clean and, unless its directory is gone already, idle (R75), and one on an unstarted branch (R50) may go only when that would lose no commit either
+// (`empty`). With `rest: false` the last 24 hours do not count, for a caller whose user has just said yes to this very branch.
+function mergedHold(rec, holders, { rest = true } = {}) {
+  if (holders.some((wt) => wt.dirty !== 0)) return 'worktree-dirty'
+  const present = holders.filter((wt) => !wt.prunable)
+  if (present.some(busyTree)) return 'worktree-in-use'
+  if (rest && !present.every(idleTree)) return 'worktree-used-recently'
+  return present.length > 0 && rec.unstarted && !rec.empty ? 'may-hold-commits' : null
+}
+
 // Phase 3 (§4): the read-only picture the decision round is built from. Writes nothing itself — `main` mirrors the envelope into survey.json, the
 // only state this phase leaves (T7.10). `gh` is read after the branch loop so its cached answer is the loop's own (R13); a remote that isn't GitHub
 // never had a PR lookup to run, so it reports `unavailable` without spawning `gh` just to learn that. A merged branch joins `mergedSet` only when
-// every worktree holding it is clean and idle (R75), since removing that worktree is part of the one-confirmation deletion, and an unstarted one (R50) in a
-// worktree only when that would lose no commit either (`empty`): a fresh worktree is one somebody has just made, and its rest tells the two apart. The
+// none of its worktrees keeps it (`mergedHold`): a fresh worktree is one somebody has just made, and its rest tells it from one left behind. The
 // decision round's questions are built from this same payload, so what SKILL.md asks and what `plan` later accepts can never disagree.
 function survey(ctx, modes = {}) {
   const r = repo(ctx.root, { env: ctx.env })
@@ -2981,10 +3008,7 @@ function survey(ctx, modes = {}) {
   const held = Boolean(readState(ctx, 'sync')?.held)
   const carry = rules.prOnly && !r.downgraded && trunkAhead > 0 && !held ? carryOf(r, trunkAhead) : null
   const mergedSet = branches
-    .filter((b) => {
-      const holders = worktrees.filter((wt) => wt.branch === b.name)
-      return b.bucket === 'merged' && holders.every((wt) => wt.dirty === 0 && (wt.prunable || (idleTree(wt) && (!b.unstarted || b.empty))))
-    })
+    .filter((b) => b.bucket === 'merged' && mergedHold(b, worktrees.filter((wt) => wt.branch === b.name)) === null)
     .map((b) => b.name)
   const payload = {
     trunk: r.trunk,
@@ -3280,7 +3304,29 @@ const WORKTREE_CHOICES = new Set(['keep', 'remove'])
 // else runs; worktrees before branches because git refuses to delete a branch a worktree still holds; remote before local so the local copy — the
 // recovery point — is the last thing to go. The trunk carry is last of all: it rewrites the one branch every earlier action may have proved against.
 const ACTION_RANK = { 'stash-branch': 0, 'stash-drop': 0, 'remove-worktree': 1, 'push-branch': 2, 'delete-remote': 3, 'delete-local': 4, 'carry-trunk': 5 }
+const inRankOrder = (actions) => [...actions].sort((a, b) => ACTION_RANK[a.kind] - ACTION_RANK[b.kind])
 const isPlainObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x)
+
+// The deletions of branch `rec`. #598: each one carries its own tip's proof; `?? rec.proof` keeps a survey.json written before per-tip proofs planning as it
+// did. `onRemote` is what the caller adds to the one on origin.
+function branchDeletions(rec, basis, downgraded, onRemote = {}) {
+  const why = (tip) => {
+    if (basis === 'merged') return { basis, proof: tip.proof ?? rec.proof }
+    return basis === 'issue-done' ? { basis, issue: rec.issue.number } : { basis }
+  }
+  return [
+    ...(rec.remote && !downgraded ? [{ kind: 'delete-remote', target: rec.name, expectTip: rec.remote.sha, ...why(rec.remote), ...onRemote }] : []),
+    ...(rec.local ? [{ kind: 'delete-local', target: rec.name, expectTip: rec.local.sha, ...why(rec.local) }] : []),
+  ]
+}
+
+// The removal of `wt`, on branch `rec` when it is on one. R61: on a merged branch it carries the `merged` basis, dirty or clean, picked or not, so that `apply`
+// proves the merge on origin before the files go. Any other claims nothing.
+function worktreeRemoval(wt, rec) {
+  const action = { kind: 'remove-worktree', target: wt.path, expectTip: wt.head, force: wt.dirty > 0, expectDirty: wt.dirty }
+  if (rec?.bucket !== 'merged') return action
+  return { ...action, basis: 'merged', proof: [rec.local, rec.remote].find((tip) => tip?.sha === wt.head)?.proof ?? rec.proof }
+}
 
 // Answers → plan actions (§7). The answers file is JSON the SKILL layer writes from the model's reading of AskUserQuestion, so it is validated as
 // strictly as untrusted input: every name, sha and path must be one a question offered for that very choice, or the whole plan stops with
@@ -3342,41 +3388,27 @@ export function buildPlan(survey, answers) {
   const deleteBranch = (rec, basis) => {
     if (deleting.has(rec.name)) return
     deleting.add(rec.name)
-    // #598: each deletion carries its own tip's proof; `?? rec.proof` keeps a survey.json written before per-tip proofs planning as it did.
-    const why = (tip) => {
-      if (basis === 'merged') return { basis, proof: tip.proof ?? rec.proof }
-      return basis === 'issue-done' ? { basis, issue: rec.issue.number } : { basis }
-    }
-    if (rec.remote && !survey.downgraded) {
-      // R66: with no proof that the work landed, the copy on origin may go only while the local branch is where the survey saw it. Null: there was none (R78).
-      // A merged branch is done only when a worktree of it is saved first, and then its copy on origin waits for that removal in the same way (R77).
-      const local = o.issueDone.includes(rec) ? { localTip: rec.local?.sha ?? null } : {}
-      actions.push({ kind: 'delete-remote', target: rec.name, expectTip: rec.remote.sha, ...why(rec.remote), ...local })
-    }
-    if (rec.local) actions.push({ kind: 'delete-local', target: rec.name, expectTip: rec.local.sha, ...why(rec.local) })
+    // R66: with no proof that the work landed, the copy on origin may go only while the local branch is where the survey saw it. Null: there was none (R78).
+    // A merged branch is done only when a worktree of it is saved first, and then its copy on origin waits for that removal in the same way (R77).
+    const onRemote = o.issueDone.includes(rec) ? { localTip: rec.local?.sha ?? null } : {}
+    actions.push(...branchDeletions(rec, basis, survey.downgraded, onRemote))
   }
-  // R61: the one place a worktree's removal is written. On a merged branch it carries the `merged` basis, dirty or clean, picked or not, so `apply` proves the
-  // merge on origin before the files go. On a branch whose issue is done it names the issue and the branch, which `apply` checks again (R66), and a dirty one
-  // there is saved first, on either basis (R77). A merged branch is done only when a worktree of it is saved, so there the clean ones name both as well. On any
-  // other branch, or detached, it is the user's pick and claims nothing.
-  const worktreeRemoval = (wt) => {
-    const action = { kind: 'remove-worktree', target: wt.path, expectTip: wt.head, force: wt.dirty > 0, expectDirty: wt.dirty }
+  // On a branch whose issue is done a removal names the issue and the branch, which `apply` checks again (R66), and a dirty one there is saved first, on either
+  // basis (R77). A merged branch is done only when a worktree of it is saved, so there the clean ones name both as well. On any other branch, or detached, it
+  // is the user's pick.
+  const removalOf = (wt) => {
     const rec = o.byName.get(wt.branch)
-    const done = o.issueDone.includes(rec)
-    const closed = done && { issue: rec.issue.number, branch: rec.name, ...(wt.dirty !== 0 && { save: true }) }
-    if (rec?.bucket === 'merged') {
-      const proof = [rec.local, rec.remote].find((tip) => tip?.sha === wt.head)?.proof ?? rec.proof
-      return { ...action, basis: 'merged', proof, ...closed }
-    }
-    return done ? { ...action, basis: 'issue-done', ...closed } : action
+    const action = worktreeRemoval(wt, rec)
+    if (!o.issueDone.includes(rec)) return action
+    return { ...action, basis: action.basis ?? 'issue-done', issue: rec.issue.number, branch: rec.name, ...(wt.dirty !== 0 && { save: true }) }
   }
 
   for (const rec of merged) {
-    for (const wt of holdersOf(survey, rec.name)) actions.push(worktreeRemoval(wt))
+    for (const wt of holdersOf(survey, rec.name)) actions.push(removalOf(wt))
     deleteBranch(rec, 'merged')
   }
   for (const rec of issueDone) {
-    for (const wt of holdersOf(survey, rec.name)) actions.push(worktreeRemoval(wt))
+    for (const wt of holdersOf(survey, rec.name)) actions.push(removalOf(wt))
     deleteBranch(rec, rec.bucket === 'merged' ? 'merged' : 'issue-done')
   }
   for (const rec of superseded) deleteBranch(rec, 'superseded')
@@ -3390,7 +3422,7 @@ export function buildPlan(survey, answers) {
   }
   const removed = new Set(o.worktrees.filter((wt) => wtAnswers[wt.path] === 'remove').map((wt) => wt.path))
   for (const wt of o.worktrees.filter((x) => removed.has(x.path))) {
-    actions.push(worktreeRemoval(wt))
+    actions.push(removalOf(wt))
   }
   for (const wt of o.worktrees.filter((x) => removed.has(x.path) && x.branch)) {
     const rec = o.byName.get(wt.branch)
@@ -3401,7 +3433,7 @@ export function buildPlan(survey, answers) {
     actions.push({ kind: 'carry-trunk', target: branch, expectTip: tip, title, commits })
   }
   // Array#sort is stable, so within one kind the answers' own order survives.
-  return actions.sort((a, b) => ACTION_RANK[a.kind] - ACTION_RANK[b.kind])
+  return inRankOrder(actions)
 }
 
 // Phase 4 (§7): the plan for the answers in `answersFile` (none → `{}`, an empty plan; `-` → stdin), or with `unattended` for the survey's own
@@ -3883,7 +3915,8 @@ export function worktreeAt(r, target) {
 // (R14's count, ignored files outside the junk list included). `--force` only when the plan says the user chose to lose that dirt; without it git
 // itself refuses a dirty tree. A locked tree is never removed (the lock is someone's explicit "keep"), nor one mid-rebase/bisect (R18) — a new
 // reason, `in-progress`, the brief's list doesn't name — nor one a process runs in, whoever picked it (R75). A prunable one the prune left behind is gone for
-// this purpose. A removal on the `merged` basis rests on its branch's proof, so it is re-proved like that branch's own deletion (R16): the worktree's HEAD must
+// this purpose, except to `finish` (`ctx.dropsStale`), which runs no prune: git then only drops the registration.
+// A removal on the `merged` basis rests on its branch's proof, so it is re-proved like that branch's own deletion (R16): the worktree's HEAD must
 // be merged on `origin/<trunk>`, else `not-merged-on-origin`. The PR fallback needs the branch name, which a detached tree no longer carries. On the basis
 // `issue-done` it is about one branch (R66), so a tree that somebody moved to another one, even at the same commit, stays. On a branch with a saved removal
 // each one is held to that on any basis, a clean one too. Nobody picked those, so the tree must also have been left alone for a day. One with `save` gets its
@@ -3894,7 +3927,7 @@ function removeWorktree(ctx, r, a) {
   const wt = worktreeAt(r, a.target)
   if (!wt) return ['skipped', 'worktree-gone']
   if (wt.locked) return ['skipped', 'locked']
-  if (wt.prunable) return ['skipped', 'worktree-gone']
+  if (wt.prunable && !(ctx.dropsStale === true && wt.dirty === 0)) return ['skipped', 'worktree-gone']
   if (wt.inProgress) return ['skipped', 'in-progress']
   if (wt.head !== a.expectTip) return ['skipped', 'head-moved']
   if (busyTree(wt)) return ['skipped', 'worktree-in-use', processesText([wt]) || undefined]
@@ -4345,6 +4378,26 @@ const failedBy = (err) => ['failed', err instanceof GitError ? 'git-failed' : 'i
 // The kinds that are nothing without the network, skipped once it has stalled (R55). `stash-branch` is not one: it still branches, only its push is left out.
 const NETWORK_KINDS = new Set(['push-branch', 'delete-remote', 'carry-trunk'])
 
+// What the steps carry through one run over `actions`. `saved`: the branches with a saved removal. `notRemoved`: those of them where a removal, saved or not,
+// did not run (R77). Such a worktree may have left its branch meanwhile, which `localHeld` cannot see. `originHeld`: the branches whose copy on origin R83
+// kept, with that outcome.
+const stepContext = (ctx, actions, warnings) => ({
+  ...ctx, warnings, issuesNow: new Map(), saved: savedBranches(actions), notRemoved: new Set(), originHeld: new Map(),
+})
+
+// Runs one action and returns its Result. An error is that action's own `failed` result.
+function runStep(actx, r, a) {
+  let outcome
+  try {
+    const stalled = NETWORK_KINDS.has(a.kind) && stalledNetwork.has(r.root)
+    outcome = stalled ? ['skipped', 'network-timeout'] : APPLY_STEPS[a.kind](actx, r, a)
+  } catch (err) {
+    outcome = failedBy(err)
+  }
+  const [status, reason, detail, extra] = outcome
+  return { kind: a.kind, target: a.target, status, reason, ...(detail === undefined ? {} : { detail }), ...extra }
+}
+
 // R20: `worktree prune` runs first, so a worktree whose directory was deleted by hand no longer holds its branch when the deletions come to it;
 // `pruned` is whatever the prune dropped from `worktree list`. The actions then run in §10.9 order whatever order the plan lists them in (a stable
 // sort, so one kind keeps the plan's order). A linked worktree is refused as in preflight: this tree's HEAD is what `protected` guards, and from a
@@ -4365,10 +4418,7 @@ function apply(ctx, planFile) {
   const actions = readPlan(ctx, planFile)
 
   const warnings = []
-  // `saved`: the branches with a saved removal. `notRemoved`: those of them where a removal, saved or not, did not run (R77). Such a worktree may have left its
-  // branch meanwhile, which `localHeld` cannot see.
-  // `originHeld`: the branches whose copy on origin R83 kept, with that outcome.
-  const actx = { ...ctx, warnings, issuesNow: new Map(), saved: savedBranches(actions), notRemoved: new Set(), originHeld: new Map() }
+  const actx = stepContext(ctx, actions, warnings)
   let pruned = []
   const results = []
   const savePartial = (why) => {
@@ -4382,17 +4432,10 @@ function apply(ctx, planFile) {
     const after = new Set(listWorktrees(r, { dirty: false }).map((wt) => wt.path))
     pruned = before.filter((p) => !after.has(p))
 
-    for (const a of [...actions].sort((x, y) => ACTION_RANK[x.kind] - ACTION_RANK[y.kind])) {
-      let outcome
-      try {
-        const stalled = NETWORK_KINDS.has(a.kind) && stalledNetwork.has(r.root)
-        outcome = stalled ? ['skipped', 'network-timeout'] : APPLY_STEPS[a.kind](actx, r, a)
-      } catch (err) {
-        outcome = failedBy(err)
-      }
-      const [status, reason, detail, extra] = outcome
-      if (a.kind === 'remove-worktree' && status !== 'done' && actx.saved.has(a.branch)) actx.notRemoved.add(a.branch)
-      results.push({ kind: a.kind, target: a.target, status, reason, ...(detail === undefined ? {} : { detail }), ...extra })
+    for (const a of inRankOrder(actions)) {
+      const result = runStep(actx, r, a)
+      if (a.kind === 'remove-worktree' && result.status !== 'done' && actx.saved.has(a.branch)) actx.notRemoved.add(a.branch)
+      results.push(result)
       savePartial('it was ended before it finished')
     }
   } catch (err) {
@@ -4400,6 +4443,54 @@ function apply(ctx, planFile) {
     throw err
   }
   return { pruned, results, warnings }
+}
+
+// Why branch `name` stays before anything of it is touched, or null when all of it may go. `rec` is its record, `holders` its worktrees.
+function finishHold(r, name, rec, holders) {
+  if (name === r.trunk) return 'protected'
+  if (!rec?.local) return 'no-such-branch'
+  if (rec.openPr === null && holders.some((wt) => wt.locked)) return 'worktree-locked'
+  if (rec.bucket !== 'merged') return rec.bucket === 'protected' ? 'protected' : 'not-merged'
+  return mergedHold(rec, holders, { rest: false })
+}
+
+// `finish <branch>`: removes one merged branch, its worktrees and its copy on `origin`, after the user said yes to exactly that. It judges the branch as the
+// survey does and runs `apply`'s own steps, which prove everything again. It may run while a full run is part-way on the same repo, so it neither reads nor
+// writes that run's state, and it never prunes worktrees, which would reach other branches' ones.
+//
+// The merge is proved against `origin/<trunk>`, as where the trunk is PR-only: nothing here syncs the local trunk before, or pushes it after.
+function finish(ctx, name) {
+  if (ctx.linked) throw new Stop('linked-worktree', { root: ctx.root })
+  repo(ctx.root, { env: ctx.env }) // its stops come before the fetch moves a ref
+  fetchOrigin(ctx)
+  const r = repo(ctx.root, { env: ctx.env })
+
+  const holders = listWorktrees(r, { only: name })
+  const [found] = branchRecords(r, holders, true, new Set(), name)
+  const rec = found && withUse(found, holders)
+  const detail = name === r.trunk ? `${name} is the trunk` : (rec?.reason ?? null)
+  const warnings = [...r.warnings]
+  const payload = { branch: name, trunk: r.trunk, finished: false, kept: null, results: [], recovery: [], warnings }
+  const hold = finishHold(r, name, rec, holders)
+  if (hold !== null) return { ...payload, kept: { reason: hold, detail } }
+
+  const actions = inRankOrder([...holders.map((wt) => worktreeRemoval(wt, rec)), ...branchDeletions(rec, 'merged', r.downgraded)])
+  const actx = { ...stepContext(ctx, actions, warnings), dropsStale: true }
+  const results = []
+  for (const a of actions) {
+    const result = runStep(actx, r, a)
+    results.push(result)
+    // The copy on origin is not to go while a worktree of the branch stays.
+    if (a.kind === 'remove-worktree' && result.status !== 'done') break
+  }
+  const undone = results.find((result) => result.status !== 'done')
+  return {
+    ...payload,
+    finished: undone === undefined && localTipNow(r, name) === null,
+    kept: undone === undefined ? null : { reason: undone.reason, detail },
+    results,
+    recovery: results.filter(isDoneDeletion).map(recoveryCommand),
+  }
 }
 
 // Phase 8 (§12): turns the state files every earlier phase left behind into one markdown report,
@@ -4567,6 +4658,14 @@ function carryLines(surveyState, applyState) {
   ]
 }
 
+const isDoneDeletion = (result) => (result.kind === 'delete-local' || result.kind === 'delete-remote') && result.status === 'done'
+
+// The command that brings back what a done deletion took.
+function recoveryCommand({ kind, target, sha }) {
+  const name = shQuote(target)
+  return kind === 'delete-local' ? `git branch ${name} ${sha}` : `git push origin ${sha}:refs/heads/${name}`
+}
+
 // §12 "Deleted"/"Kept". R30: built entirely from *this run's* apply.json, never from deleted.log — the log is a cross-run ledger (preflight's reset
 // explicitly spares it), so pairing a Result up with "whichever log line happens to sit at the matching position in the tail" broke the moment apply
 // ran twice without an intervening survey (§10.10 says that must always be safe): the second, no-op apply's own zero `done` deletes left nothing to
@@ -4584,7 +4683,7 @@ function buildDeletedAndKept(surveyState, applyState) {
   if (!surveyState) return { deleted: [], kept: [] }
   const results = applyState?.results ?? []
   const resultFor = (kind, target) => results.find((r) => r.kind === kind && r.target === target)
-  const doneDeletes = results.filter((r) => (r.kind === 'delete-local' || r.kind === 'delete-remote') && r.status === 'done')
+  const doneDeletes = results.filter(isDoneDeletion)
 
   const deleted = []
   for (const r of doneDeletes) {
@@ -4593,9 +4692,7 @@ function buildDeletedAndKept(surveyState, applyState) {
     if (rec?.issue?.done) bucket = `issue #${rec.issue.number} closed`
     else if (bucket === 'superseded') bucket = `superseded: its changes were already on ${surveyState.trunk}`
     const side = r.kind === 'delete-remote' ? 'remote' : 'local'
-    const name = shQuote(r.target)
-    const recovery = side === 'local' ? `git branch ${name} ${r.sha}` : `git push origin ${r.sha}:refs/heads/${name}`
-    deleted.push(`- ${r.target} (${bucket}) — ${side}`, `  \`${recovery}\``)
+    deleted.push(`- ${r.target} (${bucket}) — ${side}`, `  \`${recoveryCommand(r)}\``)
   }
 
   const resolved = (r) => r.status === 'done' || r.reason === 'branch-gone'
@@ -4739,10 +4836,10 @@ function warningLines(preflightState, verifyState, surveyState, applyState) {
 // payload — even if the file is still sitting there from a stale previous run — the moment that
 // phase or an earlier one stopped this run, so a stop always reads as "nothing later happened"
 // regardless of what leftover JSON happens to be on disk (§3's per-run overwrite already prevents
-// this in the normal case; `at()` is the belt to that braces). `SUBCOMMANDS` minus this phase
+// this in the normal case; `at()` is the belt to that braces). `PHASES` minus this phase
 // itself is exactly the fixed order §4 defines.
 function report(ctx) {
-  const order = SUBCOMMANDS.filter((name) => name !== 'report')
+  const order = PHASES.filter((name) => name !== 'report')
   // R28: a state file this run can't parse is caught right here, per file, and downgraded to "never ran" plus a named warning — the one place in
   // the engine allowed to treat `bad-state` as recoverable, since surviving a damaged run is this phase's entire purpose. Every other reader of
   // `readState` lets the same Stop propagate as its own subcommand's `ok:false`.
@@ -4809,10 +4906,11 @@ function report(ctx) {
 
 // R60: a routine's wrapper names a file in `ROUTINE_INCOMPLETE_FILE` and fails the step on its first line, since a session that ended with "stopped, nothing
 // was done" exits 0 like any other. It says so from preflight on, so a session that ends anywhere before the report leaves that behind; a stop puts its
-// own name there, and only the report of a complete run empties it. A write that fails must not fail the phase.
+// own name there, and only the report of a complete run empties it. A write that fails must not fail the phase. A call that is no phase says nothing about
+// the run.
 function markIncomplete({ cmd, ok, stop, incomplete }) {
   const file = process.env.ROUTINE_INCOMPLETE_FILE
-  if (!file) return
+  if (!file || !PHASES.includes(cmd)) return
   let why
   if (!ok) why = `git-sync stopped at ${cmd}: ${stop}`
   else if (cmd === 'preflight') why = 'git-sync did not finish'
@@ -4828,22 +4926,25 @@ function markIncomplete({ cmd, ok, stop, incomplete }) {
 // Prints the one JSON envelope every subcommand owes stdout, mirrors it into state (the §3
 // contract) when there's a repo to hold it, and returns the exit code main() should use.
 // R32: a `linked-worktree` refusal is not mirrored. That state dir belongs to the main tree too, and a run from the wrong tree must not overwrite
-// the main tree's in-flight `<cmd>.json` (its report would then open with this refusal) or create the dir where none existed.
+// the main tree's in-flight `<cmd>.json` (its report would then open with this refusal) or create the dir where none existed. `finish` is not either: a full
+// run may be part-way in that dir.
 function emit(ctx, envelope) {
   markIncomplete(envelope)
   process.stdout.write(`${JSON.stringify(envelope)}\n`)
-  if (ctx && envelope.stop !== 'linked-worktree') writeState(ctx, envelope.cmd, envelope)
+  if (ctx && PHASES.includes(envelope.cmd) && envelope.stop !== 'linked-worktree') writeState(ctx, envelope.cmd, envelope)
   return envelope.ok ? 0 : 2
 }
 
 // `--cwd <dir>` is the only global flag and may appear on either side of the subcommand. `--answers <file>` is `plan`'s own and `--plan <file>`
 // `apply`'s, each resolved against the caller's cwd like any path typed on a command line; missing its value either is a bad argument
 // (`undefined`), not an empty plan. `--answers -` is stdin and is never resolved. `--unattended` is `plan`'s too, and excludes `--answers`.
+// `rest` is every word after the subcommand that is none of these: `finish`'s branch, and for the others a word they ignore.
 function parseArgv(argv) {
   let cwd = process.cwd()
   let cmd = null
   const files = { answers: null, plan: null }
   const modes = {}
+  const rest = []
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--cwd') {
       // Final review Minor 8: a missing directory is a bad argument (`undefined`), as for `--answers`/`--plan`, never a crash in `context()`.
@@ -4874,13 +4975,15 @@ function parseArgv(argv) {
       modes.source = argv[i].slice('--source='.length) || null
     } else if (cmd === null) {
       cmd = argv[i]
+    } else {
+      rest.push(argv[i])
     }
   }
-  return { cmd, cwd, modes, ...files }
+  return { cmd, cwd, modes, rest, ...files }
 }
 
 export function main(argv) {
-  const { cmd, cwd, modes, answers, plan: planFile } = parseArgv(argv)
+  const { cmd, cwd, modes, rest, answers, plan: planFile } = parseArgv(argv)
   if (!SUBCOMMANDS.includes(cmd)) {
     process.stderr.write(`${USAGE}unknown command: ${cmd}\n`)
     return 1
@@ -4914,6 +5017,12 @@ export function main(argv) {
     return 1
   }
 
+  // A branch name never starts with a dash, so such a word is a mistyped flag.
+  if (cmd === 'finish' && (rest.length !== 1 || rest[0] === '' || rest[0].startsWith('-'))) {
+    process.stderr.write(`${USAGE}finish takes one branch and no other option than --cwd\n`)
+    return 1
+  }
+
   // R3: context resolves before dispatch, so a non-repo is `not-a-repo` whatever the subcommand —
   // the caller learns their cwd is wrong before anything about their subcommand.
   let ctx
@@ -4937,14 +5046,15 @@ export function main(argv) {
     if (cmd === 'verify') return emit(ctx, { ok: true, cmd, ...verify(ctx) })
     if (cmd === 'push-trunk') return emit(ctx, { ok: true, cmd, ...pushTrunk(ctx) })
     if (cmd === 'apply') return emit(ctx, { ok: true, cmd, ...apply(ctx, planFile) })
-    // `report` is the last of SUBCOMMANDS, which `cmd` was checked against above, so nothing falls through.
+    if (cmd === 'finish') return emit(ctx, { ok: true, cmd, ...finish(ctx, rest[0]) })
+    // `report` is the only one of SUBCOMMANDS left, which `cmd` was checked against above, so nothing falls through.
     return emit(ctx, { ok: true, cmd, ...report(ctx) })
   } catch (err) {
     if (!(err instanceof Stop)) {
       const [message] = String(err?.message ?? err).split('\n')
       const failure = { ok: false, cmd, stop: 'engine-failure', detail: { message } }
       markIncomplete(failure)
-      if (!err?.stateWritten) trySaveState(ctx, cmd, failure)
+      if (PHASES.includes(cmd) && !err?.stateWritten) trySaveState(ctx, cmd, failure)
       throw err
     }
     return emit(ctx, { ok: false, cmd, stop: err.stop, detail: err.detail })

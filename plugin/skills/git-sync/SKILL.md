@@ -207,6 +207,12 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    command while the folder is still there, so never tell the user to run it before the folder is gone. The folders under `## Not worktrees` are only listed:
    never remove one.
 
+## One merged branch, outside a run
+
+`node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" finish <branch>`, run from the main checkout, removes one merged branch with
+its worktrees and its copy on `origin`. Call it only after the user said yes to removing that branch. It is no phase of a full run and writes no state file, so never run `report` after
+it, whatever it answers: relay its `recovery` commands, or say from `kept.reason` and `kept.detail` why something stayed, and leave that as it is.
+
 ## Stops
 
 A stop is `ok: false`. Stop the flow at that phase, run `report` (it opens with `Stopped at <cmd>: <stop>`), relay it, and tell the user what to do.
@@ -220,7 +226,7 @@ For two others, relay their envelope directly and never run `report`.
 | Stop | Phase | What the user does |
 | --- | --- | --- |
 | `not-a-repo` | any | Relay the envelope; do not run `report`. Run from inside a git repo. |
-| `linked-worktree` | preflight, apply | Relay the envelope; do not run `report`. Run from the repo's main tree, not a linked worktree. |
+| `linked-worktree` | preflight, apply, finish | Relay the envelope; do not run `report`. Run from the repo's main tree, not a linked worktree. |
 | `in-progress-operation` | preflight | Finish or abort the rebase, merge, cherry-pick, revert or bisect named in `detail.marker`. |
 | `detached-head` | preflight | Check out a branch. |
 | `no-origin` | preflight and later | Add an `origin` remote; this skill works only against `origin`. |
@@ -228,7 +234,7 @@ For two others, relay their envelope directly and never run `report`.
 | `trunk-held` | preflight | The worktree at `detail.path` has the trunk checked out: switch it to another branch. When `detail.prunable`, its directory is gone or broken: run `git worktree prune` (after `git worktree unlock <path>` if it is locked). |
 | `secret-or-junk-staged` | stage-scan | Go on with phase 2; the user then removes, ignores or commits by hand each hit in `detail.hits`. The index is as it was. A hit with `files` is a whole junk directory holding that many files, and `detail.more` is how many hits are not listed: say that number too. |
 | `scan-failed` | stage-scan | The scan itself failed, or another git process wrote the index while it ran; stage-scan changed nothing. Report `detail.message`. |
-| `fetch-failed` | sync | Nothing was switched. Fix network or auth for `origin`; classifying against a stale origin is unsafe. |
+| `fetch-failed` | sync, finish | Nothing was switched. Fix network or auth for `origin`; classifying against a stale origin is unsafe. |
 | `no-upstream` | sync | Set the trunk's upstream to `origin/<trunk>`. When there is no `origin/<trunk>` because origin renamed its default branch, `origin/HEAD` still names the old one: run `git remote set-head origin -a`. |
 | `checkout-failed` | sync | The trunk could not be checked out, and nothing was switched. `detail.stderr` names the cause: another worktree took the trunk, or an ignored file is in the way and has to be moved. |
 | `rebase-conflict` | sync | The rebase was aborted and the tree is clean; resolve `detail.files` by hand. |

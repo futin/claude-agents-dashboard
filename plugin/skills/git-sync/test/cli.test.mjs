@@ -121,7 +121,7 @@ test('T1.8 world stubs run whatever package.json lies in the temp directory', (t
 
 // R51: `main` is the one home for an error that is not a `Stop`. One row per phase, each making that phase throw one: `git` is the tail of the git call that
 // fails (`w.failGit`), `state` a state file the phase reads and trips over. The table is compared with the engine's own list, so a new subcommand
-// without a row fails it. `report` is the one exception: no phase reads its state.
+// without a row fails it. The exceptions are `report`, whose state no phase reads, and `finish`, which leaves none (finish.test.mjs).
 const ENGINE_FAILURES = {
   preflight: { git: 'status --porcelain' },
   'stage-scan': { git: 'rev-parse --git-path index --git-path objects' },
@@ -133,8 +133,8 @@ const ENGINE_FAILURES = {
   apply: { git: 'worktree list --porcelain', state: { plan: { ok: true, actions: [] } }, partial: true },
 }
 
-test('T1.9 engine-failure table: it has a row for every subcommand but report', () => {
-  assert.deepEqual(Object.keys(ENGINE_FAILURES), SUBCOMMANDS.filter((cmd) => cmd !== 'report'))
+test('T1.9 engine-failure table: it has a row for every subcommand but report and finish', () => {
+  assert.deepEqual(Object.keys(ENGINE_FAILURES), SUBCOMMANDS.filter((cmd) => cmd !== 'report' && cmd !== 'finish'))
 })
 
 for (const [cmd, row] of Object.entries(ENGINE_FAILURES)) {
