@@ -286,6 +286,35 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
+  if (await test('a second copy of a turn that lands after its tick is not booked again', async () => {
+    await withFixture(async fx => {
+      await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 });
+      const m1 = (ts: number): string => assistantLine(ts, 'opus-5', 'm1', { in: 10, out: 5, cc: 0, cr: 0 }) + '\n';
+      fs.appendFileSync(fx.transcript, m1(T0 + 20_000));
+      await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + MIN });
+      fs.appendFileSync(fx.transcript, m1(T0 + MIN + 10_000) + assistantLine(T0 + MIN + 20_000, 'opus-5', 'm2', { in: 1, out: 0, cc: 0, cr: 0 }) + '\n');
+      await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + 2 * MIN });
+      assert.deepStrictEqual(fx.ledgerLines().map(l => JSON.parse(l)).map(l => [l.tok, l.req]), [
+        [{ 'opus-5': { in: 10, out: 5, cc: 0, cr: 0 } }, { 'opus-5': 1 }],
+        [{ 'opus-5': { in: 1, out: 0, cc: 0, cr: 0 } }, { 'opus-5': 1 }]
+      ]);
+    });
+  })) p++; else f++;
+
+  if (await test('256 turn ids are remembered per transcript: a copy 255 turns later is not booked, one 256 turns later is', async () => {
+    for (const [others, booked] of [[255, {}], [256, { 'opus-5': 1 }]] as const) {
+      await withFixture(async fx => {
+        await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 });
+        const turn = (ts: number, id: string): string => assistantLine(ts, 'opus-5', id, { in: 1, out: 0, cc: 0, cr: 0 }) + '\n';
+        fs.appendFileSync(fx.transcript, turn(T0 + 1000, 'm0') + Array.from({ length: others }, (_, i) => turn(T0 + 2000 + i, `other-${i}`)).join(''));
+        await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + MIN });
+        fs.appendFileSync(fx.transcript, turn(T0 + MIN + 1000, 'm0'));
+        await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + 2 * MIN });
+        assert.deepStrictEqual(fx.ledgerLines().map(l => JSON.parse(l).req), [{ 'opus-5': others + 1 }, booked], `${others} others`);
+      });
+    }
+  })) p++; else f++;
+
   if (await test('subagent (sidechain) turns are counted — they spend real tokens', async () => {
     await withFixture(async fx => {
       await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 });
@@ -441,6 +470,19 @@ export async function run(): Promise<number> {
         { t: T0 + MIN, prevT: T0, tok: { A: { in: 1, out: 2, cc: 3, cr: 4 } } },
         { t: T0 + 2 * MIN, prevT: T0 + MIN, tok: {} }
       ]);
+    });
+  })) p++; else f++;
+
+  if (await test('readLedgerSince: a ledger of three chunks comes back whole and in order, whatever the chunk edges cut through', async () => {
+    await withFixture(fx => {
+      // Multi-byte names of changing length: an edge falls at another place in a line, or in a character, each time.
+      const lines = Array.from({ length: 18_000 }, (_, i) => (
+        { t: T0 + (i + 1) * MIN, prevT: T0 + i * MIN, tok: { [`модель-${'字'.repeat(10 + i % 13)}`]: { in: i, out: 1, cc: 0, cr: 0 } } }
+      ));
+      fs.writeFileSync(fx.ledgerPath, lines.map(l => JSON.stringify(l) + '\n').join(''));
+      assert.ok(fs.statSync(fx.ledgerPath).size > 2 * 1024 * 1024, 'more than two chunks of 1 MiB');
+      assert.deepStrictEqual(readLedgerSince(0, fx.dir), lines);
+      assert.deepStrictEqual(readLedgerSince(lines[99].t, fx.dir), lines.slice(99));
     });
   })) p++; else f++;
 

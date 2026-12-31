@@ -256,6 +256,15 @@ export function run(): number {
     });
   })) p++; else f++;
 
+  if (test('an override set in a settings.json and in the server’s own environment names the file: the CLI injects that one into every hook', () => {
+    inTmpCwd(dir => {
+      const { home, main } = twoLogins(dir);
+      fs.writeFileSync(path.join(main, 'settings.json'), IDLE_90);
+      process.env.CLAUDE_DASHBOARD_IDLE_SECS = '5';
+      assert.deepStrictEqual(detectIdleOverride(home), { value: '90', source: 'settings.json', path: '~/.claude/settings.json' });
+    });
+  })) p++; else f++;
+
   if (test('the server’s own environment counts as an override too', () => {
     inTmpCwd(dir => {
       const home = path.join(dir, 'empty-home');

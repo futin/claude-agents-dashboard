@@ -122,6 +122,18 @@ export function run(): number {
     assert.strictEqual(after.ratePerHour, null);
   })) p++; else f++;
 
+  if (test('recordAndPace: a fall of half a point keeps the history, a larger one is a window reset', () => {
+    const resetsAt = new Date(NOW + 4 * H).toISOString();
+    const rateAt = (utilization: number): number | null | undefined => {
+      pace.resetPaceStore();
+      pace.recordAndPace('fiveHour', { utilization: 60, resetsAt }, NOW - 30 * MIN);
+      pace.recordAndPace('fiveHour', { utilization: 80, resetsAt }, NOW - MIN);
+      return pace.recordAndPace('fiveHour', { utilization, resetsAt }, NOW).ratePerHour;
+    };
+    assert.strictEqual(rateAt(79.5), 39);
+    assert.strictEqual(rateAt(79.4), null);
+  })) p++; else f++;
+
   if (test('recordAndPace: null utilization passes through without recording', () => {
     pace.resetPaceStore();
     const out = pace.recordAndPace('fiveHour', { utilization: null, resetsAt: null }, NOW);
