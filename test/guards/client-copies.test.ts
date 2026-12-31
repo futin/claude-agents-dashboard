@@ -61,8 +61,10 @@ export function run(): number {
   console.log('\n=== client copies stay folded ===\n');
   let p = 0, f = 0;
 
-  if (test('authHeaders( is called only in lib/answerToken.ts and lib/postWrite.ts', () => {
-    assertOnlyIn(/\bauthHeaders\(/, ['lib/answerToken.ts', 'lib/postWrite.ts'], 'sends the Answer token itself — send the write through postWrite');
+  // JobDrawer: the one read whose answer depends on the token (#1009).
+  if (test('authHeaders( is called only in lib/answerToken.ts, lib/postWrite.ts and the JobDrawer read', () => {
+    assertOnlyIn(/\bauthHeaders\(/, ['components/routines/JobDrawer.tsx', 'lib/answerToken.ts', 'lib/postWrite.ts'],
+      'sends the Answer token itself — send the write through postWrite');
   })) p++; else f++;
 
   if (test('the token prompt lives only in components/TokenPrompt.tsx and lib/answerToken.ts', () => {

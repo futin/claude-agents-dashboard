@@ -19,7 +19,8 @@ encrypted. That is *stronger* than a shared LAN, which is why the write gate tru
 ## Who may write
 
 Reads stay open. Every write route runs one gate, `refuseWrite` in `server/api.ts`: a trusted peer passes, and so does `Authorization: Bearer <ANSWER_TOKEN>`
-from any address. `trustTailnet` is **Settings › Shared › Trust tailnet devices**, default on, live without a restart.
+from any address. One read asks the same question: `GET /api/routines/:name` hides the file's secrets from a peer that may not write
+([routines](routines.md#security)). `trustTailnet` is **Settings › Shared › Trust tailnet devices**, default on, live without a restart.
 
 | Peer | `trustTailnet` | token set? | valid bearer? | result |
 |---|---|---|---|---|
@@ -93,7 +94,9 @@ The trade-off of Tailscale: every connecting device needs the app, so you can't 
 > ⚠️ **If you pick a public tunnel instead** (ngrok, Cloudflare, …), understand what it
 > exposes: *every* read endpoint is open — full transcripts, chat history,
 > `/api/git-stats` (pinned repos' paths and branch names), and `/api/configs/file`
-> (config file bodies, with a settings file's or plugin manifest's `env` / `headers` / `apiKeyHelper` values redacted, secret-shaped strings scrubbed and the rest of it readable) — to anyone with the link. And if you have
+> (config file bodies, with a settings file's or plugin manifest's `env` / `headers` / `apiKeyHelper` values redacted, secret-shaped strings scrubbed and the rest of it readable),
+> the routine files (`/api/routines`), the routine run log and the errors of failed launches (all three with secret-shaped strings scrubbed; a peer that
+> may write gets a single routine file raw) — to anyone with the link. And if you have
 > set `CLAUDE_BIN`, so is [spawn](spawn.md) for anyone holding the token. A tunnel client
 > terminates on loopback, so the write gate trusts it only through `X-Forwarded-For`: the
 > tunnel must set that header (ngrok and cloudflared do), or every client of it reads
@@ -144,5 +147,5 @@ Setting Tailscale up, publishing to the tailnet with `pnpm tailnet` and phone us
     - package.json
     - scripts/tailnet.ts
   kind: subsystem
-  verified: ecc8715bd13f0d75051afa114f75b44204c16785
+  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
 -->

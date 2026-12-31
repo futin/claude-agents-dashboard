@@ -414,7 +414,7 @@ export function createRequestListener(config: Config): http.RequestListener {
     if (routineJob) {
       const name = decodePath(routineJob[1]);
       if (name === null) return badRequest(res);
-      if (req.method === 'GET' || req.method === 'HEAD') return serveRoutineRead(config, name, res);
+      if (req.method === 'GET' || req.method === 'HEAD') return serveRoutineRead(config, name, req, res);
       if (req.method === 'PUT') return serveRoutineWrite(config, name, req, res);
       if (req.method === 'PATCH') return serveRoutinePatch(config, name, req, res);
       if (req.method === 'DELETE') return serveRoutineDelete(config, name, req, res);

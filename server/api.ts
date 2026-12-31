@@ -72,6 +72,7 @@ import {
 import { clearHandOverFailed, handOverFailedIds, watchHandOver } from './lib/handover.js';
 import { canOpenFolder, openFolder, revealFile } from './lib/open-folder.js';
 import { runQuickOp } from './lib/git-quick.js';
+import { scrubSecretText } from './lib/redact.js';
 import { launchesOf } from './lib/account-launches.js';
 import { launchAccount } from './lib/launch-account.js';
 import { askResumeFolder, copyTarget, resumeTarget, warmResumeTarget } from './lib/resume-target.js';
@@ -96,6 +97,7 @@ import { computeStats } from './lib/routine-log.js';
 import { applyReconcile, lastReconcile, planReconcile, planReconcileCached, scheduled } from './lib/routine-reconcile.js';
 import { runJob, stopJob } from './lib/routine-run.js';
 import { RoutineStoreError, deleteJob, isOwner, readJobs, writeJob, writePinsSnapshot } from './lib/routine-store.js';
+import type { StoredJob } from './lib/routine-store.js';
 import type {
   AccountDefaultRequest, AccountInfo, AccountPatch, AccountSignInRequest, AccountsResponse, AccountTokensResponse,
   AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinRow, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
@@ -597,15 +599,20 @@ function bearerMatches(header: string | undefined, token: string): boolean {
   return timingSafeEqual(digest(header ?? ''), digest(`Bearer ${token}`));
 }
 
+/** Whether this request may write: a trusted peer, or an exact `Bearer <ANSWER_TOKEN>` from anywhere. Answers nothing and logs nothing, so a read may ask. */
+export function mayWrite(config: Config, req: IncomingMessage): boolean {
+  const { access } = requestWriteAccess(config, req);
+  return access === 'open' || (access === 'token' && bearerMatches(req.headers.authorization, config.answerToken));
+}
+
 /**
- * The gate every write route runs: true when it has already sent the 403 and the caller must return. A trusted peer passes; so does an exact
- * `Bearer <ANSWER_TOKEN>` from anywhere. The two refusal bodies tell a client whether a token could help (`bad token`) or not (`read-only from this
+ * The gate every write route runs: true when it has already sent the 403 and the caller must return ({@link mayWrite} decides).
+ * The two refusal bodies tell a client whether a token could help (`bad token`) or not (`read-only from this
  * network`).
  */
 export function refuseWrite(config: Config, req: IncomingMessage, res: ServerResponse): boolean {
+  if (mayWrite(config, req)) return false;
   const { peer, access } = requestWriteAccess(config, req);
-  if (access === 'open') return false;
-  if (access === 'token' && bearerMatches(req.headers.authorization, config.answerToken)) return false;
   const kind = access === 'token' ? 'token' : 'read-only';
   logRejectedWrite(req, peer, kind);
   sendJson(res, 403, { error: (kind === 'token' ? 'bad token' : 'read-only from this network') satisfies WriteRefusalError });
@@ -2009,8 +2016,9 @@ async function pinSnapshot(config: Config): Promise<PinSnapshot[]> {
 }
 
 /**
- * `parseJob` plus the ambiguous-pin check against the pins of this machine now — what PUT, POST and `/validate` all run. A pin read that throws is not
- * caught here: a validation that cannot see the pins must not report "no pin errors", so each caller answers it as a 500 through {@link validateOr500}.
+ * `parseJob` plus the ambiguous-pin check against the pins of this machine now — what PUT, POST, `/validate` and a redacted read all run. A pin read that
+ * throws is not caught here: a validation that cannot see the pins must not report "no pin errors", so each caller answers it as a 500 through
+ * {@link validateOr500}. A settings file that cannot be read does not throw: `settings.ts` answers it with no pins, and so no pin error is found.
  */
 async function validateRoutineText(config: Config, name: string, text: string): Promise<{ job: RoutineJob | null; errors: JobError[] }> {
   const parsed = parseJob(name, text, machineName(config).name);
@@ -2057,6 +2065,23 @@ function nextFire(job: RoutineJob, now: Date): string | null {
   return cron.ok ? nextAfter(cron.cron, now)?.toISOString() ?? null : null;
 }
 
+/**
+ * A job file as any peer may read it: its text, and every part of the parse and of the errors that repeats free text, with secrets redacted (#1009). Never
+ * for a text that goes back to disk.
+ */
+function publicJob(stored: StoredJob): StoredJob {
+  const { job } = stored;
+  const orNull = (s: string | null): string | null => (s === null ? null : scrubSecretText(s));
+  return {
+    ...stored,
+    text: scrubSecretText(stored.text),
+    job: job && {
+      ...job, body: scrubSecretText(job.body), script: orNull(job.script), when: orNull(job.when), allowedTools: job.allowedTools?.map(scrubSecretText) ?? null
+    },
+    errors: stored.errors.map(e => ({ ...e, message: scrubSecretText(e.message) }))
+  };
+}
+
 /** `GET /api/routines` — the ledger. Read-only and open to every peer; plans reconcile against the OS (no writes), and folds the log for pushes. */
 export async function serveRoutines(config: Config, res: ServerResponse): Promise<void> {
   try {
@@ -2073,7 +2098,7 @@ export async function serveRoutines(config: Config, res: ServerResponse): Promis
     const jobs: RoutineJobRow[] = stored.map(s => {
       const desired = s.job !== null && scheduled(s.job);
       return {
-        ...s,
+        ...publicJob(s),
         installed: installedFrom(reconcile, s.name, desired),
         nextAt: desired && s.job ? nextFire(s.job, now) : null,
         last: runs.find(r => r.job === s.name && r.state !== 'running') ?? null,
@@ -2122,12 +2147,18 @@ export function serveRoutineRuns(config: Config, params: URLSearchParams, res: S
   }
 }
 
-/** `GET /api/routines/:name` — the raw file and its parse, for the editor. */
-export function serveRoutineRead(config: Config, name: string, res: ServerResponse): void {
+/**
+ * `GET /api/routines/:name` — the file and its parse. Raw for a peer that may write, since the editor saves what it loaded; every other peer gets
+ * {@link publicJob} marked `redacted`, with an `mtimeMs` no file has, so a page that saves that text all the same is refused as `changed`. Its errors are the
+ * ones `/validate` finds in the raw file, pins included: that page cannot ask for them, having only the text with its secrets cut out.
+ */
+export async function serveRoutineRead(config: Config, name: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!NAME_RE.test(name)) return sendJson(res, 400, { error: 'bad name' });
   const stored = readJobs(routineDirs(config).routines, machineName(config).name).find(s => s.name === name);
   if (!stored) return sendJson(res, 404, { error: 'no such job' });
-  sendJson(res, 200, stored satisfies RoutineFile);
+  if (mayWrite(config, req)) return sendJson(res, 200, stored satisfies RoutineFile);
+  const checked = await validateOr500(config, name, stored.text, res);
+  if (checked) sendJson(res, 200, { ...publicJob({ name, text: stored.text, mtimeMs: 0, ...checked }), redacted: true } satisfies RoutineFile);
 }
 
 /** Answers a {@link writeJob} refused because the file is not the one the save was made from: `404` when it is gone, `409 changed` when it moved. */

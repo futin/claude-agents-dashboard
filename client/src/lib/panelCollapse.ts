@@ -1,5 +1,5 @@
 /**
- * panelCollapse.ts — the one line a minimised wait panel leaves behind.
+ * panelCollapse.ts — the one line a minimised pinned panel leaves behind.
  *
  * A pinned panel floats over the transcript and may grow to the column's full
  * height, so a multi-question ask can cover the chat body — exactly when the
@@ -8,11 +8,12 @@
  * is waiting, and how urgent it is. Pure, so it can be tested without a DOM.
  */
 
-/** Which wait is minimised, plus whatever its stub has to say. */
+/** Which panel is minimised, plus whatever its stub has to say. */
 export type CollapsedPanel =
   | { kind: 'question'; questions: number }
   | { kind: 'plan' }
-  | { kind: 'message'; secsLeft: number };
+  | { kind: 'message'; secsLeft: number }
+  | { kind: 'resume' };
 
 /** Whole seconds until `deadlineMs`, rounded up and clamped at 0 — the reply window's countdown, both stamps on this browser's clock. */
 export function secsLeftAt(deadlineMs: number, nowMs: number): number {
@@ -45,5 +46,7 @@ export function collapsedSummary(panel: CollapsedPanel): string {
       return 'plan waiting · revise from here';
     case 'message':
       return `closes in ${fmtLeft(panel.secsLeft)}`;
+    case 'resume':
+      return 'tap to send a follow-up';
   }
 }

@@ -78,6 +78,53 @@ export function run(): number {
     assert.strictEqual(r.steps[1].why, 'exit 1');
   });
 
+  t('a secret in the text of a step, a refusal or a run\'s error is redacted as it is read (#1009)', () => {
+    const dir = tmp();
+    const s1 = { outcome: 'failed', exit: 1, why: 'gate said TOKEN=abc123', tail: '+ curl -H "Authorization: Bearer abc123"' };
+    const refused = { kind: 'refused', job: 'other', at: iso(T0), trigger: 'schedule', why: 'invalid: 0: API_KEY=abc123', pid: 1 };
+    fs.writeFileSync(path.join(dir, 'mac.jsonl'), complete('r1', { s1, endO: { error: 'planning failed: PASSWORD=abc123' } }) + line(refused));
+    const runs = createLogReader(dir, never, hour, later).read();
+    const r = runs.find(x => x.id === 'r1')!;
+    assert.strictEqual(r.steps[1].tail, '+ curl -H "Authorization: Bearer [redacted]"');
+    assert.strictEqual(r.steps[1].why, 'gate said TOKEN=[redacted]');
+    assert.strictEqual(r.error, 'planning failed: PASSWORD=[redacted]');
+    assert.strictEqual(runs.find(x => x.state === 'refused')!.why, 'invalid: 0: API_KEY=[redacted]');
+    assert.ok(!JSON.stringify(runs).includes('abc123'));
+  });
+
+  t('a quoted secret that spans lines is redacted before the last line is cut out of the tail (#1009)', () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, 'mac.jsonl'), complete('r1', { s1: { tail: 'PASSWORD="first half\nsecond half" run' } }));
+    assert.strictEqual(createLogReader(dir, never, hour, later).read()[0].steps[1].tail, 'PASSWORD="[redacted]" run');
+  });
+
+  t('a tail the wrapper cut inside its only line shows nothing: a secret in it may have lost the name that marks it (#1009)', () => {
+    const wrapper = fs.readFileSync(new URL('../../plugin/lib/run-routine.mjs', import.meta.url), 'utf8');
+    const cap = Number(/const TAIL_MAX_CHARS = (\d+);/.exec(wrapper)?.[1]);
+    assert.ok(cap > 1000, 'the wrapper names its cap');
+    const shown = (tail: string): string | null | undefined => {
+      const dir = tmp();
+      fs.writeFileSync(path.join(dir, 'mac.jsonl'), complete('r1', { s1: { tail } }));
+      return createLogReader(dir, never, hour, later).read()[0].steps[1].tail;
+    };
+    const fill = (head: string, length: number, end = ' done'): string => head + 'x'.repeat(length - head.length - end.length) + end;
+    const cases: Array<[string, string]> = [
+      // What is left of `API_TOKEN=v`, `--password v`, `Bearer v` and `PASSWORD="a b"` after a cut.
+      ['a cut name', fill('KEN=hunter2 ', cap)], ['a cut flag', fill('word hunter2 ', cap)], ['a cut scheme', fill('arer hunter2 ', cap)],
+      ['a cut quoted value', fill('a hunter2" ', cap)],
+      ['a value longer than the cap', `+ API_TOKEN=${'abcdefghij'.repeat(900)}`.slice(-cap)],
+      ['a quoted value of many words, longer than the cap', `PASSWORD="${'some words here '.repeat(600)}"`.slice(-cap)],
+      ['a line that redaction makes short', fill('EN=hunter2 Authorization: Bearer ', cap, '')],
+      ['blank lines after it', fill('KEN=hunter2 ', cap, ' done\r\n \n')]
+    ];
+    for (const [name, tail] of cases) {
+      assert.strictEqual(tail.length, cap, name);
+      assert.strictEqual(shown(tail), null, name);
+    }
+    assert.strictEqual(shown(fill('cut\nstart ', cap)), fill('start ', 500, ''), 'a line that starts behind the cut is whole');
+    assert.strictEqual(shown(fill('start ', cap - 1)), fill('start ', 500, ''), 'a tail under the cap was not cut');
+  });
+
   t('a step keeps only the last non-blank line of its tail, trimmed and cut at 500 characters; none reads null', () => {
     const cases: Array<[string, unknown, string | null]> = [
       ['last line', 'one\ntwo\n', 'two'], ['trimmed, CRLF, blank lines after', 'one\r\n  two  \r\n\r\n  \n', 'two'], ['only blank lines', '\n  \n\n', null],

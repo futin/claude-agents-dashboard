@@ -831,6 +831,37 @@ export async function run(): Promise<number> {
     } finally { setSpawner(null); }
   })) p++; else f++;
 
+  if (test('a secret in stderr is redacted in the error, at exit and after a later close (#1009)', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      const id = launch(cfg(), REF, baseInput());
+      const error = () => listLaunching().find(e => e.sessionId === id)!.error!;
+      children[0].stderr.emit('data', Buffer.from('API_TOKEN=abc123 rejected'));
+      children[0].emit('exit', 1, null);
+      assert.strictEqual(error(), 'API_TOKEN=[redacted] rejected');
+      children[0].stderr.emit('data', Buffer.from('\nPASSWORD=abc123'));
+      children[0].emit('close', 1, null);
+      assert.strictEqual(error(), 'API_TOKEN=[redacted] rejected\nPASSWORD=[redacted]');
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  if (test('a secret that the stderr cap cuts in two shows none of its value (#1009)', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      const id = launch(cfg(), REF, baseInput());
+      const after = ' ' + '.'.repeat(STDERR_TAIL_CAP - 4);
+      children[0].stderr.emit('data', Buffer.from('API_TOKEN=abc123' + after));
+      children[0].emit('exit', 1, null);
+      const error = listLaunching().find(e => e.sessionId === id)!.error!;
+      assert.ok(!/123/.test(error), error.slice(0, 40));
+      assert.strictEqual(error.length, STDERR_TAIL_CAP);
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
   if (test('a character split across two reads of stderr is whole in the error (#1008)', () => {
     resetLaunches();
     const children: FakeChild[] = [];

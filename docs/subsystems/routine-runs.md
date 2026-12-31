@@ -102,6 +102,9 @@ times its steps plus 5 minutes) applies only where the pid cannot be checked, so
 an `end` that arrives later supersedes the lost reading. Runs are kept for 181 days (`RUN_RETAIN_DAYS`), except each job's newest one that is not running;
 the owner deletes a rotated archive past that.
 
+Secrets in `why`, `tail` and `error` are redacted in the fold; the file on disk keeps them ([routines](routines.md#security)). The wrapper logs at most the last
+8,192 characters of a tail. When that cut falls inside its only line the fold shows no `tail`, since a secret there may have lost the name that marks it (#1009).
+
 ## Notifications
 
 `routine-failed` is the fifth push event, next to the four session ones in [push-delivery](push-delivery.md#the-fifth-event-routine-failed). It sits under the
@@ -144,5 +147,5 @@ the pid in the lock file, after the same command-line check the wrapper uses.
     - client/src/lib/routines.ts
     - shared/routine-file.ts
   kind: subsystem
-  verified: ecc8715bd13f0d75051afa114f75b44204c16785
+  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
 -->

@@ -1854,7 +1854,7 @@ code,kbd,samp,pre{font-family:inherit}
    their min-content size instead of scrolling, so `rows` would stop meaning
    anything and the prompt box collapse to a sliver. */
 .qpanel>*{flex-shrink:0}
-/* Minimised wait panel — one row. The whole row is the hit target, not the
+/* Minimised pinned panel — one row. The whole row is the hit target, not the
    caret alone (on a phone a caret-sized target is a miss waiting to happen). */
 .qpanel.min{flex-direction:row;align-items:center;gap:10px;padding:12px 24px}
 .qp-head{display:flex;align-items:center;gap:10px}
@@ -1874,7 +1874,8 @@ code,kbd,samp,pre{font-family:inherit}
 /* Typed text whose question or plan went away (UnsentNote): scrolls on its own, so a long one never pushes the live panel under it off the screen. */
 .qp-unsent{font-size:13px;line-height:1.5;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow-y:auto}
 .qp-min{width:28px;height:28px;flex:none;display:grid;place-items:center;font-family:var(--font);font-size:11px;line-height:1;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:8px;cursor:pointer;transition:color .15s,border-color .15s}
-button.qp-min:hover,.qp-minrow:hover .qp-min,.qp-minrow:hover .qp-hint{color:var(--ink)}
+button.qp-min:disabled{cursor:default;opacity:.55}
+button.qp-min:hover:not(:disabled),.qp-minrow:hover .qp-min,.qp-minrow:hover .qp-hint{color:var(--ink)}
 
 /* The question body is the terminal's own AskUserQuestion dialog: the question
    as the heading, then one full-width row per option — a 15/500 label over a

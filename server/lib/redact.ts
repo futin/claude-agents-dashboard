@@ -41,6 +41,10 @@ const WORD = /[^\s"')]+/y;
 const ARRAY_WORD = /[^\s,[\]{}"'`]+/y;
 /** Left to {@link BEARER}, which keeps the scheme readable. */
 const AUTH_SCHEME = /(?:Bearer|Basic)\s/y;
+/** The start of a flag whose name has dots or colons, up to its last part: the `--spring.datasource.` of `--spring.datasource.password v` (#1009). */
+const FLAG_HEAD = /(?<![\w.:-])--?[A-Za-z0-9][\w.:-]*[.:]$/;
+/** The longest {@link FLAG_HEAD} looked for, so a long dotted run is not read again from each of its names. */
+const FLAG_HEAD_MAX = 80;
 /** What stands between a flag and its value: blanks, or a shell line continuation. */
 const FLAG_GAP = /(?:[ \t]|\\\r?\n)+/y;
 /** The rest of a type annotation up to its `=`, right after the annotation's first word: `TOKEN: str = "v"`. */
@@ -174,11 +178,17 @@ function startsLine(text: string, at: number, firstIsLineStart: boolean): boolea
   return i <= 0 ? firstIsLineStart : text[i - 1] === '\n';
 }
 
+/** Whether the name at `start` is a flag, whole (`--password`) or as the last part of one ({@link FLAG_HEAD}). */
+function isFlagAt(text: string, start: number): boolean {
+  return /^--?[A-Za-z0-9]/.test(text.slice(start, start + 3))
+    || (/[.:]/.test(text[start - 1] ?? '') && FLAG_HEAD.test(text.slice(Math.max(0, start - FLAG_HEAD_MAX), start)));
+}
+
 /** The value a secret name at `[start, nameEnd)` marks, or null. `quotedOnly` never reads an unquoted one, which can run to the end of the text. */
 function valueOf(text: string, start: number, nameEnd: number, firstIsLineStart: boolean, quotedOnly = false): { value: Value; annotated: boolean } | null {
   const sep = matchAt(SEPARATOR, text, nameEnd);
   if (!sep) {
-    const gap = /^--?[A-Za-z0-9]/.test(text.slice(start, start + 3)) ? skip(FLAG_GAP, text, nameEnd) : nameEnd;
+    const gap = isFlagAt(text, start) ? skip(FLAG_GAP, text, nameEnd) : nameEnd;
     if (gap === nameEnd) return null;
     const value = quotedAt(text, gap) ?? (quotedOnly || /[-|&;<>\\[{]/.test(text[gap] ?? '-') ? null : wordAt(text, gap, false));
     return value && { value, annotated: false };
@@ -616,16 +626,17 @@ export function redactUrl(u: string): string {
   return `${parsed.protocol}//${hasUserinfo ? `${REDACTED}@` : ''}${parsed.host}${redactedSegments.join('/')}${query ? `?${query}` : ''}`;
 }
 
-/** MCP/CLI args: a secret-named flag with no `=` (`--api-key`, `-token`) redacts the next arg whole, then every arg goes through {@link scrubSecretText}. */
+/**
+ * MCP/CLI args: a secret-named flag with no `=` (`--api-key`, `-token`, `--db.password`) redacts the next arg whole, then every arg goes through {@link scrubSecretText}.
+ * The next arg is hidden also when it looks like a flag, since a value may start with `-`; when it is itself a secret-named flag, the one after it goes too,
+ * because nothing says which of the two took the value (`--oauth --token v`, #1009).
+ */
 export function redactArgs(args: string[]): string[] {
   let redactNext = false;
   return args.map(arg => {
-    if (redactNext) {
-      redactNext = false;
-      return REDACTED;
-    }
-    if (/^--?[A-Za-z0-9_-]+$/.test(arg) && isSecretName(arg)) redactNext = true;
-    return scrubSecretText(arg);
+    const hidden = redactNext;
+    redactNext = /^-[^\s=]+$/.test(arg) && isSecretName(arg);
+    return hidden ? REDACTED : scrubSecretText(arg);
   });
 }
 
