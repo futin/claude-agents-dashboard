@@ -1,0 +1,90 @@
+# Offer to clean up once a session's PR is merged — design
+
+## Intent
+
+Finished tasks leave a worktree and a branch behind until somebody runs `/git-sync`. The user wants to clean up as we go: when a session's last PR is merged,
+that session offers to remove its worktree and branch, and a yes does it.
+
+**Goals:** one offer per merged PR, in the session that opened it, on the user's next message. A yes removes the worktree, the local branch and its copy on
+`origin`, if one is left, and nothing else.
+
+**Non-goals** (the first two are the user's calls):
+
+- **Headless sessions.** Tick, orchestrator and routine runs get no offer. The nightly `/git-sync` cleans up after them, as today.
+- **Archiving.** The session and its transcript always stay, because they are used for retrospection. Neither the hook nor the cleanup archives anything.
+- **GitLab merge requests.** The dashboard finds PRs through `gh pr create` and reads them with `gh`, so a GitLab repo gets no offer.
+- Earlier PRs of the same session. Only the newest one is offered; the nightly run takes the others.
+
+**Anti-goal:** removing work that somebody is still doing, or asking about the same PR twice.
+
+## Approaches considered
+
+- **A hook that makes the session offer. Picked** (the user's call). Small and mostly made of existing parts. The price: the offer waits for the next message.
+- **The desktop app's "Auto-archive after PR merge or close".** No code, but it never asks, and it archives the session. Rejected by the user.
+- **A scheduled job that cleans up minutes after the merge.** Would cover headless runs too. Dropped with them.
+- **A background wait in each session.** Asks at the moment of the merge, but every session with an open PR would show as working and refuse to be archived.
+
+## 1. The hook
+
+`scripts/merged-offer-hook.sh`, linked as `merged-offer.sh`, on `UserPromptSubmit` with a 5 s timeout. It sources `hook-common.sh` and fails open: any error,
+missing tool or slow answer prints nothing, and the next message tries again.
+
+It prints the offer when all of these hold:
+
+1. Somebody can answer: not a routine run, no autopilot run in progress, and `no_dialog` says the session has a place to type.
+2. `GET /api/sessions/<id>/pr` (3 s limit) says the newest PR this session created is `merged`.
+3. This session was not told about that PR before. A marker per session under `<Claude root>/hooks/.merged-offer/` holds the last PR URL, written and pruned
+   the way `remote-decision-hook.sh` does its own.
+4. The repo of the session's cwd still has a local branch named like the PR's head, and its last commit is not newer than the merge.
+5. No worktree of that branch has uncommitted files.
+
+When 4 or 5 fails, nothing is printed and no marker is written, so the offer can still come later. An open PR costs one local request per message; the server
+caches what `gh` said for up to 60 s, and a merged state for good.
+
+The text tells the model to do what the user asked first, then ask one question through AskUserQuestion (in prose when it has no such tool), naming the PR,
+branch and worktree path: **Remove them** or **Keep them**. It must not ask when the user's message carries on work on that branch. Only a yes to that question
+allows the cleanup. No answer, a skip or a no means keep, and the marker keeps the offer from coming back.
+
+## 2. The cleanup
+
+A new git-sync subcommand, `git-sync.mjs finish <branch>`, run from the main checkout. One call, so the model never improvises `branch -D`. It:
+
+- fetches `origin`, then judges that one branch with the merge proofs, protections and worktree checks the survey uses;
+- removes its worktrees without `--force`, deletes the local branch, and deletes the copy on `origin` under the rules `apply` already has;
+- never checks out, rebases, commits or pushes the trunk, runs no checks, and touches no other branch, worktree or stash;
+- writes each deletion to `deleted.log` and prints the same JSON envelope as the other subcommands, with a recovery line, or the reason it kept something.
+
+The yes stands in for the answer in git-sync's own decision round, so a worktree used in the last 24 hours may go. Everything else that keeps a branch there
+keeps it here: no merge proof, an open PR on it or based on it, uncommitted files, ignored files that count, or a process running in the worktree.
+It must not clear or reuse the state of a full git-sync run in progress on the same repo.
+
+## 3. A session that lives inside the worktree
+
+It cannot remove the folder it runs in: `finish` would find the session's own process there and refuse. So on a yes:
+
+- **Entered with EnterWorktree:** leave with `ExitWorktree`, `keep`, then run `finish`.
+- **Desktop app:** move the session to the main checkout with the app's change-directory tool, which takes effect when the turn ends. `finish` runs on the
+  next message; the session says so.
+- **Anything else,** such as a terminal started in the worktree: say that the folder stays until the session is closed, and that the nightly run takes it.
+
+**To prove first, before the rest is built:** that a moved desktop session no longer counts as a process in the old worktree. If it does, the desktop case gets
+the third answer.
+
+## 4. Tests and docs
+
+- Hook suite in `test/hooks/`: one case per condition in §1, each with its mirror (printed / not printed), plus the marker: once per PR, again for a new PR.
+- git-sync suite: `finish` on a squash-merged branch with a clean worktree; and kept with a reason for each of unmerged, newer commit, dirty, process inside,
+  open PR based on it. The trunk, other branches and other worktrees are unchanged after each.
+- `install-hooks.sh`: one link, one entry. The counts in `.claude/CLAUDE.md` and `docs/workflows/hooks-setup.md` go to eight scripts and ten entries.
+- `docs/workflows/hooks-setup.md` and git-sync's `SKILL.md` and `references/design.md` describe the offer and `finish`.
+
+## Calls made here, to correct if wrong
+
+- Sessions spawned from the dashboard count as headless, even when somebody chats with them from the phone.
+- A session with several PRs gets the offer for its newest one, although an older one may still be open.
+- `finish` is a new subcommand, not a guided run of the full `/git-sync`: the full run also checks out and syncs the trunk in the main checkout, which other
+  sessions share.
+
+## Left to the builder
+
+The offer's exact wording, the names of the reason codes, and how `finish` shares code with `survey` and `apply`.
