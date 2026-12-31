@@ -117,5 +117,5 @@ module's header comment says what it does and the rules it keeps, and most clien
     - package.json
     - scripts/hook-common.sh
   kind: overview
-  verified: ecc8715bd13f0d75051afa114f75b44204c16785
+  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
 -->

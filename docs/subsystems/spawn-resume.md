@@ -115,5 +115,5 @@ The copy keeps the original's permission mode and plugin trim, the latter in a f
     - client/src/components/SessionsView.tsx
     - client/src/lib/resume.ts
   kind: subsystem
-  verified: ecc8715bd13f0d75051afa114f75b44204c16785
+  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
 -->

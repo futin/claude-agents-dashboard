@@ -120,8 +120,7 @@ hook installed produces silence, not an error.
 the notifier, so at the keyboard they hand the question to the terminal dialog and the
 dashboard never learns there was anything to push about. (A question from a session this
 server started is the exception: it has no terminal dialog, so it is pushed at the desk too.) Turning that switch off makes
-*permission* and *task finished* unconditional, but not those two. The Settings page says
-so in a callout; the full layering is in
+*permission* and *task finished* unconditional, but not those two; the full layering is in
 [push-notify](../subsystems/push-notify.md#the-predicate-is-not-the-only-afk-gate).
 
 To ring the desk instead of the phone, see [push-desk-setup.md](push-desk-setup.md); in Docker, pass the variables as [docker.md](docker.md#docker) shows.
@@ -208,5 +207,5 @@ dashboard's address. Assume a leaked topic reveals both.
     - .env.example
     - docker-compose.yml
   kind: workflow
-  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
+  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
 -->

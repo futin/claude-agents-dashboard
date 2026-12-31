@@ -19,7 +19,8 @@ encrypted. That is *stronger* than a shared LAN, which is why the write gate tru
 ## Who may write
 
 Reads stay open. Every write route runs one gate, `refuseWrite` in `server/api.ts`: a trusted peer passes, and so does `Authorization: Bearer <ANSWER_TOKEN>`
-from any address. `trustTailnet` is **Settings › Shared › Trust tailnet devices**, default on, live without a restart.
+from any address. One read asks the same question: `GET /api/routines/:name` hides the file's secrets from a peer that may not write
+([routines](routines.md#security)). `trustTailnet` is **Settings › Shared › Trust tailnet devices**, default on, live without a restart.
 
 | Peer | `trustTailnet` | token set? | valid bearer? | result |
 |---|---|---|---|---|
@@ -146,5 +147,5 @@ Setting Tailscale up, publishing to the tailnet with `pnpm tailnet` and phone us
     - package.json
     - scripts/tailnet.ts
   kind: subsystem
-  verified: ecc8715bd13f0d75051afa114f75b44204c16785
+  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
 -->
