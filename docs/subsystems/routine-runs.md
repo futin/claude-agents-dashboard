@@ -77,8 +77,9 @@ account is signed out, holds another login or does not share `projects` fails wi
 main login unchecked, as before there were accounts. Where the file cannot be read and there are several logins, every step fails with
 `the default account cannot be read from accounts.json`. The wrapper is part of the installed plugin, so a change here reaches routines after `pnpm plugin:sync`.
 
-**The hook marker.** The child gets `CLAUDE_DASHBOARD_ROUTINE=<job>` and `--disallowed-tools AskUserQuestion`. Six user-global hooks
-(`ask-remote`, `plan-remote`, `permission-notify`, `stop-notify`, `stop-failure`, `remote-decision`) exit at once on the marker, so a step is never held
+**The hook marker.** The child gets `CLAUDE_DASHBOARD_ROUTINE=<job>` and `--disallowed-tools AskUserQuestion`. Seven user-global hooks
+(`ask-remote`, `plan-remote`, `permission-notify`, `stop-notify`, `stop-failure`, `remote-decision`, `merged-offer`) exit at once on the marker,
+so a step is never held
 for the answer window and never pushes "finished"; the routine's own failure push is the only one. With the question tool disallowed a step cannot stop to ask,
 so a prompt that needs an answer must say what to do instead. The marker is covered in [remote-message](remote-message.md) and
 [hooks-setup](../workflows/hooks-setup.md).

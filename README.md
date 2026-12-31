@@ -197,8 +197,8 @@ Answers, plan verdicts, messages and dictation all sit behind one write gate —
 
 ## Optional setup
 
-- **All seven hooks, one command** — `pnpm hooks:install` symlinks them into `~/.claude` and merges the nine settings entries, idempotently, with `--dry-run`
-  and `--uninstall`: [setup](docs/workflows/hooks-setup.md). You still choose the token, the topic, and whether remote answering is on. One of the seven,
+- **All eight hooks, one command** — `pnpm hooks:install` symlinks them into `~/.claude` and merges the ten settings entries, idempotently, with `--dry-run`
+  and `--uninstall`: [setup](docs/workflows/hooks-setup.md). You still choose the token, the topic, and whether remote answering is on. One of the eight,
   `kill-guard.sh`, is not a dashboard feature: it refuses a broad `pkill`/`killall`, or a `pgrep` feeding `kill`, from a Bash tool call — what once
   took this repo's own dev server down from a session running somewhere else.
 - **Phone / away-from-home access** — nothing to configure in the app for LAN or Tailscale; a public tunnel's hostname goes in `ALLOWED_HOSTS`. `pnpm
