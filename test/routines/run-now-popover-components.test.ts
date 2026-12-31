@@ -8,6 +8,7 @@ import { act, createElement as h } from 'react';
 
 import { $, click, installDom, render, test, type Dom, type Mounted } from '../client-dom.js';
 import type { RoutineCtl } from '../../client/src/components/routines/ctl.js';
+import { createDeepLink } from '../../client/src/lib/deepLink.js';
 import { jobPins, type JobPin } from '../../client/src/lib/routines.js';
 import { routineRuns } from '../visual/fixtures/routines.js';
 import type { RoutineJob, RoutineJobRow, RoutineRun, RoutineStep } from '../../shared/types.js';
@@ -200,7 +201,7 @@ export async function run(): Promise<number> {
       const calls: Call[] = [];
       const ctl = mkCtl(calls, { pins: APIS });
       const query = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
-      for (const el of [h(RunsList, { query, rows: [apiRow], ctl, focusRun: null, onClearFilters: () => {} }), h(JobFold, { row: apiRow, ctl, runBtn: null })]) {
+      for (const el of [h(RunsList, { query, rows: [apiRow], ctl, focusRun: null, takeReveal: () => false, onClearFilters: () => {} }), h(JobFold, { row: apiRow, ctl, runBtn: null })]) {
         const m = await render(el);
         await act(async () => { await new Promise(r => setTimeout(r, 20)); });
         await click(byText(m.container, 'run again'));
@@ -216,7 +217,7 @@ export async function run(): Promise<number> {
       dom.onFetch(url => (url.startsWith('/api/routines/runs') ? { ...routineRuns, matched: 1, runs: [row.last] } : new Response('{}', { status: 404 })));
       const query = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
       const ctl = mkCtl(calls, { pins: [oss] });
-      for (const el of [h(RunsList, { query, rows: [row], ctl, focusRun: null, onClearFilters: () => {} }), h(JobFold, { row, ctl, runBtn: null })]) {
+      for (const el of [h(RunsList, { query, rows: [row], ctl, focusRun: null, takeReveal: () => false, onClearFilters: () => {} }), h(JobFold, { row, ctl, runBtn: null })]) {
         const m = await render(el);
         await act(async () => { await new Promise(r => setTimeout(r, 20)); });
         assert.match(m.container.textContent ?? '', /exit 1/, 'the step is drawn');
@@ -241,7 +242,7 @@ export async function run(): Promise<number> {
       const lastUrl = () => dom.calls.at(-1)?.url;
       const base = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
       const list = (over: object = {}, focusRun: string | null = null) =>
-        h(RunsList, { query: { ...base, ...over }, rows: [ROW], ctl: mkCtl([]), focusRun, onClearFilters: () => {} });
+        h(RunsList, { query: { ...base, ...over }, rows: [ROW], ctl: mkCtl([]), focusRun, takeReveal: () => false, onClearFilters: () => {} });
       const legend = (m: Mounted) => $(m.container, '.rtn-legend').textContent ?? '';
       const more = (m: Mounted) => buttons(m.container).some(b => b.textContent === 'Show 100 more');
 
@@ -275,11 +276,30 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('Runs list: a linked run is scrolled to once per page, by the first mount that has its row (#1045)', async () => {
+      const scrolls: string[] = [];
+      dom.window.Element.prototype.scrollIntoView = function (this: { className: string }) { scrolls.push(this.className); };
+      const link = createDeepLink({ location: { search: '?view=routines&run=r3', pathname: '/' }, history: { replaceState: () => {} } });
+      const query = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
+      /** One visit to the Runs page: mount, let the answer land, count the scrolls so far, leave. */
+      const visit = async (ids: string[]): Promise<number> => {
+        dom.onFetch(() => ({ ...routineRuns, matched: ids.length, runs: ids.map(id => mkRun({ id })) }));
+        const m = await render(h(RunsList, { query, rows: [ROW], ctl: mkCtl([]), focusRun: link.run(), takeReveal: link.takeRunReveal, onClearFilters: () => {} }));
+        await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+        assert.strictEqual(m.container.querySelectorAll('.rtn-runrow:not(.rtn-head)').length, ids.length, 'the answer is drawn');
+        await m.unmount();
+        return scrolls.length;
+      };
+      assert.strictEqual(await visit(['r1', 'r2']), 0, 'an answer without the run does not spend the reveal');
+      assert.strictEqual(await visit(['r1', 'r2', 'r3']), 1);
+      assert.strictEqual(await visit(['r1', 'r2', 'r3']), 1, 'coming back does not jump to it again');
+    }));
+
     tally(await test('Runs list and job fold: no Show more when every match is on the page; the fold asks for limit=3 and draws the server\'s median (#1007)', async () => {
       const stats = { ...routineRuns.stats, medianMs: 90_000 };
       dom.onFetch(() => ({ stats, matched: 1, runs: [ROW.last] }));
       const query = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
-      const list = await render(h(RunsList, { query, rows: [ROW], ctl: mkCtl([]), focusRun: null, onClearFilters: () => {} }));
+      const list = await render(h(RunsList, { query, rows: [ROW], ctl: mkCtl([]), focusRun: null, takeReveal: () => false, onClearFilters: () => {} }));
       await act(async () => { await new Promise(r => setTimeout(r, 20)); });
       assert.doesNotMatch(list.container.textContent ?? '', /showing|Show 100 more/);
       await list.unmount();

@@ -12,7 +12,7 @@ import { useRoutineWrite } from '../../hooks/useRoutineWrite';
 import { useRoutines } from '../../hooks/useRoutines';
 import { useSessionRow } from '../../hooks/useSessionRow';
 import { useSettings } from '../../hooks/useSettings';
-import { deepLinkRun } from '../../lib/deepLink';
+import { deepLinkRun, takeDeepLinkRunReveal } from '../../lib/deepLink';
 import { drawerRow, routineLock, type RoutineDrawerState } from '../../lib/routineDrawer';
 import { chipClass, copyLabel, jobsSubtitle, launchdLabel, reconcileChip, reconcilePreview, runNowNote, type ReconcilePreview } from '../../lib/routines';
 import { serverNow } from '../../lib/serverClock';
@@ -201,7 +201,7 @@ export default function RoutinesView() {
           <JobLedger rows={data.jobs} ctl={ctl} />
         </>
       ) : (
-        <RunsList query={{ days, ...filters }} rows={data.jobs} ctl={ctl} focusRun={focusRun}
+        <RunsList query={{ days, ...filters }} rows={data.jobs} ctl={ctl} focusRun={focusRun} takeReveal={takeDeepLinkRunReveal}
           onClearFilters={() => update({ routineRunFilters: { outcome: '', runner: '', job: '' } })} />
       )}
       {drawer && data && (drawer.mode === 'new' || shownRow) && (

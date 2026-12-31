@@ -149,6 +149,14 @@ export function run(): number {
     assert.strictEqual(fake(`?session=${UUID}&view=routines`).link.takeTab(), null);
   })) p++; else f++;
 
+  if (test('takeRunReveal: a linked run is revealed once and keeps its id; a link without a run reveals nothing (#1045)', () => {
+    const { link } = fake('?view=routines&run=abc');
+    assert.strictEqual(link.takeRunReveal(), true);
+    assert.strictEqual(link.takeRunReveal(), false);
+    assert.strictEqual(link.run(), 'abc', 'taking the reveal does not spend the run');
+    assert.strictEqual(fake('?view=git').link.takeRunReveal(), false);
+  })) p++; else f++;
+
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;
 }
