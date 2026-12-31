@@ -183,7 +183,8 @@ fi
 ASK="ask one question with AskUserQuestion (in prose without that tool), naming $NAMED: \"Remove them\" or \"Keep them\"."
 YES="Only a yes allows the cleanup; a no, a skip or silence means keep."
 CARRY="Do not ask if this message carries on work on that branch."
-REPORT="Then tell the user kept.reason if something was kept, and give the recovery commands if something was deleted."
+# These sessions do not load git-sync's SKILL.md, so the rule against removing by hand what `finish` kept has to stand here.
+REPORT="Then give the user any recovery commands. If something was kept or the command stopped, say why (kept.detail, or stop and detail) and leave it: never remove it another way (git branch -D, --force, rm)."
 
 # `read` and no `$(cat …)`: bash 3.2 misreads some text in a here-document inside `$(…)`. It ends non-zero at the end of its input, which is expected.
 if [ -z "$INSIDE" ]; then

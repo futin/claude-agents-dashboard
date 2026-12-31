@@ -210,7 +210,7 @@ export async function run(): Promise<number> {
   count(await ok('all conditions hold: the question names the PR, branch, worktree, both options and the command, and the marker holds the URL', async r => {
     const out = await r.run();
     printsAsked(out);
-    for (const part of [...BOTH, URL_1, '#7', BRANCH, r.wt, '"Remove them"', '"Keep them"', 'AskUserQuestion', 'kept.reason', 'recovery']) has(out, part);
+    for (const part of [...BOTH, URL_1, '#7', BRANCH, r.wt, '"Remove them"', '"Keep them"', 'AskUserQuestion', 'kept.detail', 'recovery', 'leave it', 'git branch -D']) has(out, part);
     assert.strictEqual(command(out), `cd '${r.main}' && node '${GIT_SYNC}' finish '${BRANCH}'`);
     assert.ok(atOrdinaryPaths(r, out).length < 1200, `too long: ${atOrdinaryPaths(r, out).length} characters`);
     assert.strictEqual(fs.readFileSync(r.marker, 'utf8'), `${URL_1}\n`);
