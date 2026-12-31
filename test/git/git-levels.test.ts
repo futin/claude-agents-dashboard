@@ -373,7 +373,7 @@ export function run(): number {
     const merged = assessGitRepo(okRepo('a', { mergedCount: 2 }), [], NOW);
     assert.deepStrictEqual(merged.verbs, ['prune']);
     assert.strictEqual(merged.level, 'quiet');
-    assert.strictEqual(gitKeyRoles(merged, { bare: false, compact: false, work: false }).syncPrimary, false);
+    assert.strictEqual(gitKeyRoles(merged, { bare: false, compact: false }).syncPrimary, false);
     assert.deepStrictEqual(verbs(okRepo('a', { trunkVsOrigin: { ahead: 1, behind: 0 } })), ['update main']);
   })) p++; else f++;
 
@@ -438,8 +438,8 @@ export function run(): number {
   const pushP: GitProblem = { sev: 2, k: 'push', short: 'push', text: 'push' };
   const assessed = (level: GitLevel, problems: GitProblem[], verbs: string[] = []): GitAssessed =>
     ({ repo: okRepo('k'), problems, level, weight: 0, steps: [], verbs });
-  const roles = (a: GitAssessed, o: Partial<{ bare: boolean; compact: boolean; work: boolean }> = {}) =>
-    gitKeyRoles(a, { bare: false, compact: false, work: false, ...o });
+  const roles = (a: GitAssessed, o: Partial<{ bare: boolean; compact: boolean }> = {}) =>
+    gitKeyRoles(a, { bare: false, compact: false, ...o });
 
   if (test('gitKeyRoles: retry shows only with a fetch problem', () => {
     assert.strictEqual(roles(assessed('look', [fetchP])).retry, true);
@@ -452,11 +452,11 @@ export function run(): number {
     }
   })) p++; else f++;
 
-  if (test('gitKeyRoles: compact — Sync leads on work, never beside a fetch to retry', () => {
-    assert.strictEqual(roles(assessed('quiet', []), { compact: true, work: true }).syncPrimary, true);
-    assert.strictEqual(roles(assessed('quiet', []), { compact: true, work: false }).syncPrimary, false);
-    assert.strictEqual(roles(assessed('look', [fetchP]), { compact: true, work: true }).syncPrimary, false);
-    assert.strictEqual(roles(assessed('look', [fetchP]), { compact: true, work: false }).syncPrimary, false);
+  if (test('gitKeyRoles: compact — Sync leads on verbs, on a quiet row too, never beside a fetch to retry', () => {
+    assert.strictEqual(roles(assessed('quiet', [], ['prune']), { compact: true }).syncPrimary, true);
+    assert.strictEqual(roles(assessed('quiet', []), { compact: true }).syncPrimary, false, 'no verbs');
+    assert.strictEqual(roles(assessed('look', [pushP]), { compact: true }).syncPrimary, false, 'a problem but no verbs');
+    assert.strictEqual(roles(assessed('look', [fetchP], ['push']), { compact: true }).syncPrimary, false, 'fetch problem');
   })) p++; else f++;
 
   if (test('gitKeyRoles: not compact, bare → neither key leads', () => {

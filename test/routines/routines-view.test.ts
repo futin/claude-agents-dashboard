@@ -554,6 +554,15 @@ export function run(): number {
     assert.deepStrictEqual(reconcileChip({ owner: 'owner', reconcile: rep('failed'), jobs: [] }), { text: 'reconcile failed', tone: 'red' });
   });
 
+  t('the drift chip and the reconcile preview count the same changes: a pending one is not to apply', () => {
+    const changes = [{ name: 'a', action: 'install' as const, why: 'new' }, { name: 'busy', action: 'pending' as const, why: 'running' }];
+    const report = { state: 'drift' as const, changes, unchanged: 0, error: null, at: '' };
+    assert.deepStrictEqual(reconcileChip({ owner: 'owner', reconcile: report, jobs: [] }), { text: 'drift · 1 to apply', tone: 'amber' });
+    assert.strictEqual(reconcilePreview(report)?.summary, '1 change to apply · 1 pending');
+    const deferred = { ...report, state: 'pending' as const, changes: [changes[1]] };
+    assert.deepStrictEqual(reconcileChip({ owner: 'owner', reconcile: deferred, jobs: [] }), { text: '1 pending', tone: 'mustard' });
+  });
+
   t('reconcilePreview: one row per change, pending listed but not counted, the nameless change named, Apply only with work to do', () => {
     const p = reconcilePreview({
       state: 'drift', unchanged: 2, error: null, at: '',

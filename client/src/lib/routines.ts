@@ -546,6 +546,12 @@ export function launchdLabel(name: string): string {
   return `${LABEL_PREFIX}${name}`;
 }
 
+/** A plan's changes counted: `pending` ones are deferred by a running job, so they are not among those Apply would make. The chip and the preview share it. */
+function changeCounts(changes: readonly ReconcileChange[]): { toApply: number; pending: number } {
+  const pending = changes.filter(c => c.action === 'pending').length;
+  return { toApply: changes.length - pending, pending };
+}
+
 /**
  * The toolbar's reconcile chip. A server that does not own the routines says whose they are (`owned by <cwd>:<port>`), or `not owner` when it never opted
  * in; the owner reads its reconcile verdict.
@@ -555,7 +561,7 @@ export function reconcileChip(data: Pick<RoutinesResponse, 'owner' | 'reconcile'
   const { state, changes } = data.reconcile;
   switch (state) {
     case 'in-sync': return { text: `${data.jobs.filter(j => j.installed).length} installed · in sync`, tone: 'green' };
-    case 'drift': return { text: `drift · ${changes.length} to apply`, tone: 'amber' };
+    case 'drift': return { text: `drift · ${changeCounts(changes).toApply} to apply`, tone: 'amber' };
     case 'pending': return { text: `${changes.length} pending`, tone: 'mustard' };
     case 'failed': return { text: 'reconcile failed', tone: 'red' };
     case 'no-plugin': return { text: 'plugin not installed', tone: 'red' };
@@ -581,10 +587,9 @@ export interface ReconcilePreview {
 export function reconcilePreview(body: unknown): ReconcilePreview | null {
   if (!body || typeof body !== 'object' || !Array.isArray((body as { changes?: unknown }).changes)) return null;
   const { changes, unchanged, error } = body as { changes: ReconcileChange[]; unchanged?: unknown; error?: unknown };
-  const acts = changes.filter(c => c.action !== 'pending').length;
-  const pending = changes.length - acts;
+  const { toApply, pending } = changeCounts(changes);
   const parts: string[] = [];
-  if (acts > 0) parts.push(`${acts} change${acts === 1 ? '' : 's'} to apply`);
+  if (toApply > 0) parts.push(`${toApply} change${toApply === 1 ? '' : 's'} to apply`);
   if (pending > 0) parts.push(`${pending} pending`);
   if (parts.length === 0) parts.push('Nothing to do');
   if (typeof unchanged === 'number' && unchanged > 0) parts.push(`${unchanged} unchanged`);
@@ -592,7 +597,7 @@ export function reconcilePreview(body: unknown): ReconcilePreview | null {
     summary: parts.join(' · '),
     rows: changes.map((c, i) => ({ key: `${i}:${c.name}`, name: c.name || 'crontab block', action: c.action, why: c.why })),
     error: typeof error === 'string' && error !== '' ? error : null,
-    canApply: acts > 0
+    canApply: toApply > 0
   };
 }
 

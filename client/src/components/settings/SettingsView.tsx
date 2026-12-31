@@ -578,7 +578,7 @@ export default function SettingsView() {
 
             <SettingsRow
               name="Content width"
-              hint="Fixed keeps the drawn measure — 820px, or 1280px where a section has two columns. Fullscreen drops the cap and lets every section span the window."
+              hint="Fixed keeps the drawn measure — 820px, or 1248px where a section has two columns. Fullscreen drops the cap and lets every section span the window."
             >
               <Segmented
                 value={settings.contentWidth}

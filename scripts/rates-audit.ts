@@ -38,7 +38,7 @@
  *
  *   exit 0   the report ran (for `ledger`: and every gated row reconciles)
  *   exit 1   `ledger` found a row that does not reconcile
- *   exit 2   usage: unknown subcommand, or `--days` is not a positive whole number, or has no value, or the state
+ *   exit 2   usage: unknown subcommand, an unknown or repeated argument, or `--days` is not a positive whole number, or has no value, or the state
  *            folder records per account and nothing says which one is meant
  */
 
@@ -57,7 +57,7 @@ import {
   stratify, surfaceLabel, walkTranscripts
 } from './lib/transcript-audit.js';
 import type { Acc, AuditFile, AuditRecord, Bin, Covariate, LabelledBin } from './lib/transcript-audit.js';
-import { flagValue, flagValues, parseDays } from './lib/cli-args.js';
+import { checkArgs, flagValue, flagValues, parseDays } from './lib/cli-args.js';
 import { usageDir } from './lib/usage-dir.js';
 
 /** The first bare word that is not a flag's value — `pnpm audit:rates -- surfaces` may pass the `--` through. */
@@ -70,6 +70,8 @@ function subcommand(): string | undefined {
   }
   return undefined;
 }
+
+checkArgs({ values: ['--root', '--dir', '--days', '--model', '--tz'], repeatable: ['--root'], words: 1 });
 
 const SUB = subcommand();
 const ROOT = flagValue('root') ?? projectsRoot();
