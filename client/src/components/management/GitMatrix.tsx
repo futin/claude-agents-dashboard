@@ -2,15 +2,16 @@ import { Fragment, useState } from 'react';
 
 import { gitBarMax } from '../../lib/gitBar';
 import { rankGitRepos } from '../../lib/gitLevels';
-import { MATRIX_COLUMNS, matrixCells, matrixHeaderCount, matrixRowHasWork, type MatrixCell } from '../../lib/gitMatrixCells';
+import { MATRIX_COLUMNS, matrixCells, matrixHeaderCount, type MatrixCell } from '../../lib/gitMatrixCells';
 import { gitBranchChipText, gitMergedText, gitStateSentence } from '../../lib/gitStatsText';
 import { GitInBranchRow, GitKeys, GitLevelDot } from './GitParts';
 import type { GitLayoutProps } from './gitLayoutProps';
 import { keyActivate } from '../sessions/atoms';
 
 /**
- * Matrix (management-redesign spec §4.4): a row per repo, a column per check, colour only where Sync has work; open one row to read its branches. It is drawn
- * in Sessions › List's table language (the `.ledger` values, ported into `.git-mx`'s own rules): a dot column, name over branch, the whole row the toggle.
+ * Matrix (management-redesign spec §4.4): a row per repo, a column per check, colour only where something is not clean; open one row to read its branches.
+ * It is drawn in Sessions › List's table language (the `.ledger` values, ported into `.git-mx`'s own rules): a dot column, name over branch, the whole row
+ * the toggle.
  */
 export default function GitMatrix(props: GitLayoutProps) {
   const { repos, sessions, nowMs, clock } = props;
@@ -72,7 +73,7 @@ export default function GitMatrix(props: GitLayoutProps) {
                         {v.note !== undefined && <span className="git-cell-note"> · {v.note}</span>}
                       </td>
                     ))}
-                    <td className="git-mx-act"><GitKeys a={a} ctx={props} compact work={matrixRowHasWork(rowCells)} /></td>
+                    <td className="git-mx-act"><GitKeys a={a} ctx={props} compact /></td>
                   </tr>
                   {open && (
                     <tr className="git-mx-x">
@@ -94,9 +95,9 @@ export default function GitMatrix(props: GitLayoutProps) {
       </div>
       <div className="git-mx-legend">
         <span className="git-cell bad">needs you</span>
-        <span className="git-cell meh">Sync will handle it</span>
+        <span className="git-cell meh">worth knowing</span>
         <span className="git-cell ok">nothing to do</span>
-        <span>Sync key turns amber whenever any cell in the row has work</span>
+        <span>Sync key is amber when Sync has a step for the row</span>
         <span>Header line counts repos, not branches</span>
       </div>
     </>
