@@ -557,6 +557,21 @@ export async function run(): Promise<number> {
       await done(m);
     }));
 
+    tally(await test('a take goes on when the resume box is minimised: one stop button stays, the drawer is held, and the text is in the box on expanding', async () => {
+      api.transcribe = () => ({ text: 'spoken words' });
+      const { m, closes } = await mount(ended(), { spawnAvailable: true });
+      await click(mic(m.container));
+      await minimise(m.container);
+      const stop = recMic(m.container, 'minimised');
+      await strayExits(m);
+      assert.strictEqual(closes.n, 0, 'the take holds the drawer');
+      await click(stop);
+      await settle();
+      await expand(m.container);
+      assert.strictEqual(resumeBox(m.container).value, 'spoken words');
+      await done(m);
+    }));
+
     tally(await test('a take goes on in the resume box when its reply window ends on a session that can be resumed', async () => {
       api.transcribe = () => ({ text: 'spoken words' });
       api.message = replyWindow('m1');

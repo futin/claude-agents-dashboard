@@ -426,6 +426,9 @@ Two rules the losers are not around to argue with:
   §5 floats exactly two things on this board, the chart tooltip and the app shell, and a
   panel inside the modal is neither. The transcript carries 40 px of bottom padding so
   its tail can clear the panel by scrolling.
+- **Every panel you can answer in minimises, from the same corner.** Question, plan, reply window and the ended session's follow-up box share one head row with
+  a caret at its right end, and fold to one row whose whole width expands it again. What was typed or dictated outlives the fold, and a fresh panel always
+  opens expanded.
 - **What the panel is about is never behind a blind toggle.** The drawer put a proposed
   plan behind a `show plan` button shaped like an option row — a control that looked like
   an answer and, once the panel floats, hid the only copy of the plan the reader could

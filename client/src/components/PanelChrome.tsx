@@ -1,12 +1,13 @@
 /**
- * PanelChrome.tsx — the head row every wait panel shares, and the one-line stub
+ * PanelChrome.tsx — the head row every pinned panel shares, and the one-line stub
  * it collapses to.
  *
- * Split out of the three panels (question / plan / message) so the caret sits in
+ * Split out of the four panels (question / plan / message / resume) so the caret sits in
  * the same corner in each: the reader learns "top-right shrinks this" once.
  *
- * The state itself stays in each panel, reset whenever its pending id changes —
- * so a NEW ask always arrives expanded. Minimising is a decision about the ask
+ * The state itself stays in each panel, reset whenever its pending id changes
+ * (the resume panel has none: it unmounts while the session works) — so a NEW ask
+ * always arrives expanded. Minimising is a decision about the ask
  * in front of you, never a standing preference; a collapsed panel that outlived
  * its question would be a wait you can miss. No heuristic collapses one by
  * itself, for the same reason.
@@ -15,11 +16,13 @@
 import type { ReactNode } from 'react';
 import Chevron from './Chevron';
 
-export function PanelHead({ badge, hint, onMinimise }: {
+export function PanelHead({ badge, hint, onMinimise, locked = false }: {
   badge: string;
   /** Right of the badge — the same short line the panel showed before. */
   hint: ReactNode;
   onMinimise: () => void;
+  /** Holds the panel open while a request is out whose refusal only the expanded panel can show. */
+  locked?: boolean;
 }) {
   return (
     <div className="qp-head">
@@ -32,6 +35,7 @@ export function PanelHead({ badge, hint, onMinimise }: {
         aria-expanded={true}
         aria-label="Minimise this panel"
         title="Minimise — read the chat, then expand to answer"
+        disabled={locked}
         onClick={onMinimise}
       >
         <Chevron />
