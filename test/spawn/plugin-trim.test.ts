@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  INVENTORIES_MAX, INVENTORY_TTL_MS, denyMap, existingTrimFile, parsePluginList, resolveTrimFile, setPluginLister, trimDir, trimMap, writeTrimFile,
+  INVENTORIES_MAX, INVENTORY_TTL_MS, denyMap, existingTrimFile, parsePluginList, setPluginLister, trimDir, trimMap, writeTrimFile,
   type PluginLister
 } from '../../server/lib/plugin-trim.js';
 import type { Config } from '../../server/lib/config.js';
@@ -91,12 +91,11 @@ export async function run(): Promise<number> {
     }
   }));
 
-  check(await testAsync('enabled: false is no trim: null, no file, the lister never asked', () => withTmp(async t => {
+  check(await testAsync('enabled: false is no trim: null, the lister never asked', () => withTmp(async t => {
     const lister = counting();
     setPluginLister(lister);
     fs.writeFileSync(t.headless, JSON.stringify({ enabled: false, plugins: ['superpowers'] }));
-    assert.strictEqual(await resolveTrimFile(CONFIG, REF, 'sid-1', [], t.env), null);
-    assert.ok(!fs.existsSync(trimDir()) || fs.readdirSync(trimDir()).length === 0);
+    assert.strictEqual(await trimMap(CONFIG, REF, [], t.env), null);
     assert.strictEqual(lister.calls, 0);
   })));
 
@@ -106,7 +105,7 @@ export async function run(): Promise<number> {
     for (const text of bad) {
       await withTmp(async t => {
         fs.writeFileSync(t.headless, text);
-        assert.strictEqual(await resolveTrimFile(CONFIG, REF, 'sid-1', [], t.env), null, text);
+        assert.strictEqual(await trimMap(CONFIG, REF, [], t.env), null, text);
         assert.strictEqual(t.warns.length, 1, `one warn for ${text}`);
         assert.ok(t.warns[0].includes(t.headless), 'the warn names the file');
       });
@@ -126,20 +125,22 @@ export async function run(): Promise<number> {
     for (const [i, l] of listers.entries()) {
       await withTmp(async t => {
         setPluginLister(l);
-        assert.strictEqual(await resolveTrimFile(CONFIG, REF, 'sid-1', [], t.env), null, `lister ${i}`);
+        assert.strictEqual(await trimMap(CONFIG, REF, [], t.env), null, `lister ${i}`);
         assert.strictEqual(t.warns.length, 1, `one warn for lister ${i}`);
       });
     }
   }));
 
-  check(await testAsync('an inventory of only allowlisted and builtin plugins is no trim and no file', () => withTmp(async t => {
+  check(await testAsync('an inventory of only allowlisted and builtin plugins is no trim', () => withTmp(async t => {
     setPluginLister(counting(JSON.stringify([INVENTORY[0], INVENTORY[1], INVENTORY[5], INVENTORY[6]])));
-    assert.strictEqual(await resolveTrimFile(CONFIG, REF, 'sid-1', [], t.env), null);
-    assert.ok(!fs.existsSync(path.join(trimDir(), 'sid-1.json')));
+    assert.strictEqual(await trimMap(CONFIG, REF, [], t.env), null);
   })));
 
   check(await testAsync('success writes <stateDir>/.plugin-trim/<id>.json holding enabledPlugins and nothing else', () => withTmp(async t => {
-    const file = await resolveTrimFile(CONFIG, REF, 'sid-1', [], t.env);
+    // The two steps of a fresh launch, as `serveSpawn` runs them.
+    const map = await trimMap(CONFIG, REF, [], t.env);
+    assert.ok(map, 'three plugins to switch off');
+    const file = writeTrimFile('sid-1', map);
     assert.strictEqual(file, path.join(t.dir, '.plugin-trim', 'sid-1.json'));
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(file as string, 'utf8')), {
       enabledPlugins: { 'caveman@caveman': false, 'timify-jira@inline': false, 'timify-core@synced': false }

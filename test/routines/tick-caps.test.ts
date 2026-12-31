@@ -13,7 +13,7 @@ import { resetNotify, setSender } from '../../server/lib/notify.js';
 import type { NotifyPayload } from '../../server/lib/notify.js';
 import { resetSettings, setSettings } from '../../server/lib/settings.js';
 import {
-  decideTickCapped, foldTickCaps, readTickReadings, resetTickCapsMemory, setTickCapsFile, setTickCapsOwner, setTickHome, TICK_FRESH_MS
+  decideTickCapped, foldTickCaps, resetTickCapsMemory, scanTickReadings, setTickCapsFile, setTickCapsOwner, setTickHome, TICK_FRESH_MS
 } from '../../server/lib/tick-caps.js';
 import type { TickCapLedger, TickReading } from '../../server/lib/tick-caps.js';
 import { emfile, enoent, failReads } from '../fs-bytes.js';
@@ -163,7 +163,7 @@ export function run(): number {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-tick-home-'));
     try {
       writeDecide(home, '/Users/x/proj', decide(2, 3, '2026-10-28T08:59:00.000Z'));
-      assert.deepStrictEqual(readTickReadings(home), [
+      assert.deepStrictEqual(scanTickReadings(home, new Set()).readings, [
         { root: '/Users/x/proj', name: 'proj', at: '2026-10-28T08:59:00.000Z', planReview: 2, maxPlans: 3 }
       ]);
       assert.ok(fs.readdirSync(home).includes('%2FUsers%2Fx%2Fproj'));
@@ -171,7 +171,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('reader: a missing home reads as no projects', () => {
-    assert.deepStrictEqual(readTickReadings(path.join(os.tmpdir(), 'cad-tick-home-missing-' + process.pid)), []);
+    assert.deepStrictEqual(scanTickReadings(path.join(os.tmpdir(), 'cad-tick-home-missing-' + process.pid), new Set()).readings, []);
   })) p++; else f++;
 
   if (test('reader: malformed files are skipped while a valid sibling is read', () => {
@@ -188,7 +188,7 @@ export function run(): number {
       fs.mkdirSync(path.join(home, encodeURIComponent('/a/nofile')));
       fs.mkdirSync(path.join(home, '%E0%A4%A'));
       writeDecide(home, '/a/good', decide(3));
-      assert.deepStrictEqual(readTickReadings(home).map(r => r.root), ['/a/good']);
+      assert.deepStrictEqual(scanTickReadings(home, new Set()).readings.map(r => r.root), ['/a/good']);
     } finally { fs.rmSync(home, { recursive: true, force: true }); }
   })) p++; else f++;
 

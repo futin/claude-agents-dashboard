@@ -14,7 +14,7 @@
  * JSON yields empty arrays/nulls — a scope is always a complete shape.
  *
  * Security: the file-content endpoint may only serve paths that appear in
- * the set built by `collectServablePaths` — exact membership over paths this
+ * the set `servablePathsFor` answers — exact membership over paths this
  * module itself enumerated, never prefix checks (~/.claude also holds
  * history/credentials; project roots hold .env).
  */
@@ -341,7 +341,7 @@ let claudeJsonMemo: { path: string; mtimeMs: number; size: number; json: JsonObj
 
 /**
  * Parse {@link ownIdentityFile} at most once per (path, mtimeMs, size): the file is large and
- * `collectServablePaths` reads a scope per recent project on every build of the servable set. Missing,
+ * `servablePathsOf` reads a scope per recent project on every build of the servable set. Missing,
  * unreadable or malformed → `{}`, never throws.
  */
 async function readClaudeJson(homeDir?: string): Promise<JsonObject> {
@@ -843,7 +843,7 @@ export function holdCwdWarm(): () => void {
   return release;
 }
 
-/** Forget the cwd cache and any running warm (tests). */
+/** Test seam: forget the cwd cache and any running warm. */
 export function resetProjectCwdsCache(): void {
   cwdCache.clear();
   cwdWarm = null;
@@ -927,7 +927,7 @@ function judgedPerDir(config: Partial<Config>, options: ProjectsOptions, transcr
  * Plus every pinned dir (#161, `options.pinnedDirs`), at any age: one with
  * nothing inside the lookback contributes its newest transcript regardless, and
  * ignores the archived filter for that dir only. Such entries carry
- * `pinned: true`. Because `resolveProject`, `collectServablePaths` and the rail
+ * `pinned: true`. Because `resolveProject`, `servablePathsFor` and the rail
  * all build from this list, a pin makes a project spawnable, makes its config
  * files servable by `GET /api/configs/file`, and lists it on the rail — all
  * three intended; the servable-path widening is the security-relevant one.
@@ -1023,11 +1023,6 @@ function unlistedReason(dir: string, claudeRoots?: readonly string[]): 'gone' | 
   return claudeRoots && isClaudeOwned(dir, claudeRoots) ? 'claude' : null;
 }
 
-/** Whether a cwd passes {@link unlistedReason}'s path rules, the Claude roots left out. */
-export function isListedProjectPath(dir: string): boolean {
-  return unlistedReason(dir) === null;
-}
-
 /**
  * The startup warms every pin reader leans on: the cwd cache each pin list parses into, and the desktop store the archived ids come from. Awaited, so a
  * read that lands during either warm answers late instead of doing the warm's whole pass inline on the event loop (#559, #619, #662). Never rejects.
@@ -1091,12 +1086,9 @@ export function resolvableDirNames(config: Partial<Config>, options: ProjectsOpt
  * (~/.claude/.credentials.json, history.jsonl, project .env) are never
  * members because no scanner emits them. Settings files and plugin manifests
  * are members, and {@link readServableFile} redacts them, and plugin hooks files, on the way out; it scrubs every other body (#628).
+ *
+ * Takes a roster already listed, so {@link servablePathsFor} builds from exactly the roster its key names.
  */
-export async function collectServablePaths(config: Partial<Config>, options: ProjectsOptions = {}): Promise<Set<string>> {
-  return servablePathsOf(listRecentProjects(config, options), options.homeDir);
-}
-
-/** {@link collectServablePaths} over a roster already listed, so {@link servablePathsFor} builds from exactly the roster its key names. */
 async function servablePathsOf(projects: ProjectRef[], homeDir: string | undefined): Promise<Set<string>> {
   const scopes = await Promise.all([
     readGlobalScope(homeDir),
@@ -1175,7 +1167,7 @@ export function resetServablePathsMemo(): void {
 }
 
 /**
- * {@link collectServablePaths}, memoized for `GET /api/configs/file`: rebuilding on every click re-read every scope, ~110 ms with 3 recent projects and
+ * {@link servablePathsOf} the recent projects, memoized for `GET /api/configs/file`: rebuilding on every click re-read every scope, ~110 ms with 3 recent projects and
  * 467 servable paths (measured 2026-11-24, #540).
  *
  * Keyed by the Claude home and the recent-project roster (each project's `path` and `dirName`, in order), listed per call — a pin, an unpin, a lookback

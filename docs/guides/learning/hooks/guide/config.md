@@ -250,8 +250,8 @@ export function notifyGateOpen(
 }
 ```
 
-`shouldNotify` is this gate `&&` the `requireAfk` clause, the only one that reads idle, so a push whose policy forces `requireAfk` off decides without
-waiting on `ioreg`.
+`maybeSend` asks this gate first and then `afkClausePasses`, the `requireAfk` clause and the only one that reads idle, so a push whose policy forces
+`requireAfk` off decides without waiting on `ioreg`.
 
 `requireAutoMode` is the reason `permissionMode` is threaded through every hook POST — you will
 see `--arg pm "$PERM_MODE"` in all four POSTing scripts, with the note *"Absent on older CLIs,
@@ -266,7 +266,7 @@ So flipping the toggle off stops *new* waits from registering but does not stran
 held. And the toggle handler releases the held ones deliberately:
 
 ```ts
-// server/lib/pending.ts:303-313
+// server/lib/pending.ts:304-314
 /**
  * Hand every waiting question back to its terminal dialog. Used when the toggle
  * is switched off: "stop accepting remote answers" should release the waits it
@@ -296,7 +296,7 @@ should mean. Turning the switch off releases what it owns; it does not orphan it
 | `DEFAULT_TIMEOUT_MS` | 600_000 | [`pending.ts:46`](../../../../../server/lib/pending.ts) |
 | `MIN_TIMEOUT_MS` / `MAX_TIMEOUT_MS` | 5_000 / 1_800_000 | `pending.ts:47-48` |
 | `PERMISSION_TTL_MS` | 30 min | [`permissions.ts:26`](../../../../../server/lib/permissions.ts) |
-| idle reaper interval | 5s | [`wait-store.ts:93`](../../../../../server/lib/wait-store.ts) |
+| idle reaper interval | 5s | [`wait-store.ts:88`](../../../../../server/lib/wait-store.ts) |
 | `TEXT_CAP` (follow-up) | 4000 | `messages.ts:27` |
 | `QUESTION_CAP` / `LABEL_CAP` / `DESCRIPTION_CAP` | 2000 / 200 / 500 | `pending.ts:39-41` |
 | CLI Stop-block cap | 8 | `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` |

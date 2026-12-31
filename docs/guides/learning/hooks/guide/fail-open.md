@@ -145,7 +145,7 @@ hung for up to ten minutes.**
 **b) `notify.ts` — unknown idle → DO push.**
 
 ```ts
-// server/lib/notify.ts:92-100
+// server/lib/notify.ts:93-101
 async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Promise<boolean> {
   if (!policy.requireAfk) return true;
   const idle = await ctx.readIdle();
@@ -161,7 +161,7 @@ Cost of guessing wrong: **one unnecessary buzz.** The comment names the other ca
 explicitly and explains the inversion — this is the clearest example in the repo of a fail
 direction being derived rather than inherited from a house rule.
 
-**c) `idle.ts` `backAtDesk` (the shared reaper, and every store's `sweepIdle`) — unknown idle → do NOT release.**
+**c) `idle.ts` `backAtDesk` (asked by `reapIdle`, the one reaper all three stores share) — unknown idle → do NOT release.**
 
 Cost of guessing wrong: **a turn ends that you were about to reply to.** So the deadline timer
 stays the reaper of last resort.

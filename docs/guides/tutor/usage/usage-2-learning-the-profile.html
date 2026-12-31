@@ -1121,7 +1121,7 @@ export function repoRoot(startDir: string = import.meta.dirname): string {
       </summary>
       <p>To break an import cycle. <code>usage.ts</code> imports this module for
       <code>recordTick</code>, so this module importing <code>usage.ts</code> back for
-      <code>getCachedUsageState</code> would be circular. Injection also keeps one code path
+      <code>plainCycle</code> would be circular. Injection also keeps one code path
       to Anthropic: production passes the same non-blocking refresh the
       <code>/api/sessions</code> poll uses, rather than a second fetcher with its own cache
       and its own failure modes.</p>

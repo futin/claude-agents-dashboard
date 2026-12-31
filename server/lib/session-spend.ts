@@ -224,7 +224,10 @@ function evictIfNeeded(): void {
 
 type Spend = Omit<SessionSpend, 'id' | 'error'>;
 
-/** The session's spend so far, or null when its transcript can't be read. A later read failure on that transcript throws. */
+/**
+ * Test seam: the session's spend so far, or null when its transcript can't be read. A later read failure on that transcript throws. The synchronous form the
+ * suites hold {@link readSessionSpendAsync} to; the two share every part but the reading.
+ */
 export function readSessionSpend(mainPath: string): Spend | null {
   const session = sessionOf(mainPath, readSessionFold(mainPath));
   if (!session) return null;
@@ -405,6 +408,7 @@ function usageOf(entry: CacheEntry, agentId: string, filePath: string, t: Tally,
   return { agentId, toolUseId: toolUseIdOf(entry, path.dirname(filePath), agentId, failed), usage: totalsOf(t) };
 }
 
-/** Test hooks. `_resetSessionSpendCache` also restores the default slice budget, as `_setSpendSliceBytes()` does. */
+/** Test seam: drop every fold and restore the default slice budget. */
 export function _resetSessionSpendCache(): void { cache.clear(); sliceBytes = FOLD_CHUNK_BYTES; }
+/** Test seam: the most bytes one slice of a fold reads; no argument restores the default. */
 export function _setSpendSliceBytes(n?: number): void { sliceBytes = n ?? FOLD_CHUNK_BYTES; }

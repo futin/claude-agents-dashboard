@@ -45,7 +45,7 @@ interface Entry extends WaitEntry<MessageWaitResult> {
 const store = createWaitStore<Entry, MessageWaitResult>({
   superseded: { status: 'superseded' },
   released: { status: 'released' },
-  // The headless exemption — see {@link sweepIdle}: a `claude -p` session has no terminal to come back to, so the dashboard window stays its only channel.
+  // The headless exemption from `reapIdle`: a `claude -p` session has no terminal to come back to, so the dashboard window stays its only channel.
   releasable: entry => !entry.headless
 });
 
@@ -157,24 +157,3 @@ export function dismissAll(): number {
 export function resetStore(): void {
   store.reset();
 }
-
-/* ------------------------------------------------- idle auto-release */
-
-/**
- * Release every terminal-backed hold if the user is back at the keyboard.
- * Returns how many. Headless holds are skipped: coming back to the desk gives
- * their sessions no terminal to type into, so the dashboard window stays the
- * only channel and stays open until answered, dismissed, or timed out.
- * `pending.ts` has the same exemption. `plans.ts` has none and needs none: a
- * session the dashboard starts has no plan tools (`buildSpawnArgs` disallows
- * them, and a desktop launch's first turn runs without a permission prompt tool).
- *
- * The fail directions (unreadable idle, `idleSecs === 0`) live in
- * {@link backAtDesk}, shared with the other two stores.
- *
- * The same release runs every 5 s from the one reaper `wait-store.ts` keeps for all three stores, which asks {@link backAtDesk} once per tick, not once per store.
- */
-export function sweepIdle(): Promise<number> {
-  return store.sweepIdle();
-}
-

@@ -317,9 +317,9 @@ export function staleEnvKeys(): string[] {
 }
 
 /**
- * Forget the baseline. For tests, which load configs from tmpdirs that are gone
- * by the time the next suite asks — a dangling baseline would report every key
- * as changed.
+ * Test seam: forget the baseline. The suites load configs from tmpdirs that are
+ * gone by the time the next one asks — a dangling baseline would report every
+ * key as changed.
  */
 export function resetEnvBaseline(): void {
   envAtLoad = null;

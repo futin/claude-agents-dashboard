@@ -309,14 +309,14 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
 }
 
 /**
- * A copy of a folder's gate — for tests and for anything that wants to report state. The gate lives in this module for the life of the process rather than
+ * Test seam: a copy of a folder's gate. The gate lives in this module for the life of the process rather than
  * with the caller so every call site shares one backoff: two poll paths both noticing the same expired token must not each spawn a CLI.
  */
 export function autoRenewGate(folder?: LoginFolder | null): AutoRefreshGate {
   return { ...stateOf(folder).gate };
 }
 
-/** Tests only: every folder's gate as at boot. A renewal still running keeps its flight. */
+/** Test seam: every folder's gate as at boot. A renewal still running keeps its flight. */
 export function resetAutoRenew(): void {
   for (const s of states.values()) s.gate = { inFlight: false, lastAttempt: 0, failures: 0 };
 }

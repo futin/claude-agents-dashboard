@@ -545,8 +545,3 @@ export const plainCycle = createUsageCycle({ folder: null });
 export const refreshNow = plainCycle.refreshNow;
 /** Test seam: {@link plainCycle} as at boot. */
 export const resetUsageCache = plainCycle.reset;
-
-export function getCachedUsageState(): UsageState {
-  const { usage, status } = plainCycle.state();
-  return { usage, status };
-}

@@ -109,13 +109,13 @@ export async function run(): Promise<number> {
     reset();
   })) p++; else f++;
 
-  if (await testAsync('sweepIdle at the desk releases every releasable entry and returns their count; a headless one stays', async () => {
+  if (await testAsync('reapIdle at the desk releases every releasable entry and returns their count; a headless one stays', async () => {
     await atDeskWith(() => 3, async () => {
       reset();
       const t = entry(ms, 's1', 't'), h = entry(ms, 's2', 'h', 60_000, true);
       ms.add(t.e);
       ms.add(h.e);
-      assert.strictEqual(await ms.sweepIdle(), 1);
+      assert.strictEqual(await reapIdle(), 1);
       assert.deepStrictEqual(t.results, [{ status: 'released' }]);
       assert.deepStrictEqual(h.results, []);
       assert.strictEqual(ms.get('s2'), h.e);
@@ -123,14 +123,13 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
-  if (await testAsync('sweepIdle with nothing releasable never reads idle', async () => {
+  if (await testAsync('reapIdle with nothing releasable never reads idle', async () => {
     let reads = 0;
     await atDeskWith(() => { reads++; return 3; }, async () => {
       reset();
-      assert.strictEqual(await ms.sweepIdle(), 0, 'empty store');
+      assert.strictEqual(await reapIdle(), 0, 'empty store');
       ms.add(entry(ms, 's1', 'h', 60_000, true).e);
-      assert.strictEqual(await ms.sweepIdle(), 0, 'headless only');
-      assert.strictEqual(await reapIdle(), 0, 'the shared tick, headless only');
+      assert.strictEqual(await reapIdle(), 0, 'headless only');
       reset();
     });
     assert.strictEqual(reads, 0);
@@ -313,7 +312,7 @@ export async function run(): Promise<number> {
       qs.cancel('s', () => true); // leave only the releasable one we mean
       const released = entry(qs, 'r', 'released');
       qs.add(released.e);
-      assert.strictEqual(await qs.sweepIdle(), 1);
+      assert.strictEqual(await reapIdle(), 1);
     });
     assert.deepStrictEqual(settles, [
       ['answered', 'answered'], ['timeout', 'timeout'], ['superseded', 'superseded'], ['dismissed', 'dismissed'], ['released', 'released']

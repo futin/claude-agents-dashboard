@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  AUTO_MODES, failurePhrase, maybeSend, ntfyHeaders, resetNotify, resolveSessionLabelAsync, routineClickUrl, sendRoutineEvent, sendTest, sendTickCappedEvent, sendUsageEvent,
-  notifySettled, setIdleSource, setLabelResolver, setRequest, setSender, shouldNotify, tickCanSend, tickCappedClickUrl, usageCanSend, usageClickUrl
+  AUTO_MODES, failurePhrase, maybeSend, ntfyHeaders, notifyGateOpen, resetNotify, resolveSessionLabelAsync, routineClickUrl, sendRoutineEvent, sendTest, sendTickCappedEvent, sendUsageEvent,
+  notifySettled, setIdleSource, setLabelResolver, setRequest, setSender, tickCanSend, tickCappedClickUrl, usageCanSend, usageClickUrl
 } from '../../server/lib/notify.js';
 import { _agentsCacheSize } from '../../server/lib/agents-cache.js';
 import { atDesk } from '../../server/lib/idle.js';
@@ -28,6 +28,8 @@ async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
+type GateContext = Pick<PredicateContext, 'remoteAnswer' | 'permissionMode'>;
+
 /** A policy with the master on, one event on, and no optional layers. */
 function policy(over: Partial<NotifyPolicy> = {}): NotifyPolicy {
   return {
@@ -38,15 +40,9 @@ function policy(over: Partial<NotifyPolicy> = {}): NotifyPolicy {
   };
 }
 
-/** A context that satisfies every layer, so each test can break exactly one. */
-function ctx(over: Partial<PredicateContext> = {}): PredicateContext {
-  return {
-    remoteAnswer: true,
-    thresholdSecs: 60,
-    permissionMode: 'bypassPermissions',
-    readIdle: () => 300,
-    ...over
-  };
+/** What the four free clauses read, satisfying each, so a test can break exactly one. */
+function ctx(over: Partial<GateContext> = {}): GateContext {
+  return { remoteAnswer: true, permissionMode: 'bypassPermissions', ...over };
 }
 
 /** Only the fields notify reads. */
@@ -164,86 +160,92 @@ export async function run(): Promise<number> {
   console.log('\n=== notify.ts ===\n');
   let p = 0, f = 0;
 
-  if (await testAsync('sends when every gate passes', async () => {
-    assert.strictEqual(await shouldNotify('question', policy(), ctx()), true);
+  if (test('the free clauses: open when every one passes', () => {
+    assert.strictEqual(notifyGateOpen('question', policy(), ctx()), true);
   })) p++; else f++;
 
-  if (await testAsync('master off blocks everything', async () => {
-    assert.strictEqual(await shouldNotify('question', policy({ enabled: false }), ctx()), false);
+  if (test('master off blocks everything', () => {
+    assert.strictEqual(notifyGateOpen('question', policy({ enabled: false }), ctx()), false);
   })) p++; else f++;
 
-  if (await testAsync('an unselected event is never sent', async () => {
-    assert.strictEqual(await shouldNotify('stop', policy(), ctx()), false);
-    assert.strictEqual(await shouldNotify('plan', policy(), ctx()), false);
-    assert.strictEqual(await shouldNotify('permission', policy(), ctx()), false);
+  if (test('an unselected event is never sent', () => {
+    assert.strictEqual(notifyGateOpen('stop', policy(), ctx()), false);
+    assert.strictEqual(notifyGateOpen('plan', policy(), ctx()), false);
+    assert.strictEqual(notifyGateOpen('permission', policy(), ctx()), false);
   })) p++; else f++;
 
-  if (await testAsync('requireRemoteAnswer honours the toggle', async () => {
+  if (test('requireRemoteAnswer honours the toggle', () => {
     const pol = policy({ requireRemoteAnswer: true });
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ remoteAnswer: true })), true);
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ remoteAnswer: false })), false);
+    assert.strictEqual(notifyGateOpen('question', pol, ctx({ remoteAnswer: true })), true);
+    assert.strictEqual(notifyGateOpen('question', pol, ctx({ remoteAnswer: false })), false);
   })) p++; else f++;
 
-  if (await testAsync('requireRemoteAnswer off ignores the toggle', async () => {
-    assert.strictEqual(await shouldNotify('question', policy(), ctx({ remoteAnswer: false })), true);
+  if (test('requireRemoteAnswer off ignores the toggle', () => {
+    assert.strictEqual(notifyGateOpen('question', policy(), ctx({ remoteAnswer: false })), true);
   })) p++; else f++;
 
-  if (await testAsync('requireAfk compares idle against the threshold', async () => {
-    const pol = policy({ requireAfk: true });
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ readIdle: () => 61 })), true);
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ readIdle: () => 60 })), true, 'equal counts as away');
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ readIdle: () => 59 })), false);
-  })) p++; else f++;
-
-  if (await testAsync('unreadable idle pushes anyway', async () => {
-    const pol = policy({ requireAfk: true });
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ readIdle: () => null })), true);
-  })) p++; else f++;
-
-  if (await testAsync('requireAfk off never reads idle', async () => {
-    let calls = 0;
-    await shouldNotify('question', policy(), ctx({ readIdle: () => { calls++; return 0; } }));
-    assert.strictEqual(calls, 0, 'the ioreg spawn must be skipped entirely');
-  })) p++; else f++;
-
-  if (await testAsync('a failing cheap gate short-circuits before idle', async () => {
-    let calls = 0;
-    const pol = policy({ enabled: false, requireAfk: true });
-    await shouldNotify('question', pol, ctx({ readIdle: () => { calls++; return 0; } }));
-    assert.strictEqual(calls, 0);
-  })) p++; else f++;
-
-  if (await testAsync('requireAutoMode accepts only auto-ish modes', async () => {
+  if (test('requireAutoMode accepts only auto-ish modes', () => {
     const pol = policy({ requireAutoMode: true });
     for (const mode of AUTO_MODES) {
-      assert.strictEqual(await shouldNotify('question', pol, ctx({ permissionMode: mode })), true, mode);
+      assert.strictEqual(notifyGateOpen('question', pol, ctx({ permissionMode: mode })), true, mode);
     }
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ permissionMode: 'default' })), false);
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ permissionMode: 'plan' })), false);
+    assert.strictEqual(notifyGateOpen('question', pol, ctx({ permissionMode: 'default' })), false);
+    assert.strictEqual(notifyGateOpen('question', pol, ctx({ permissionMode: 'plan' })), false);
   })) p++; else f++;
 
-  if (await testAsync('a missing permission mode is not auto-ish', async () => {
+  if (test('a missing permission mode is not auto-ish', () => {
     const pol = policy({ requireAutoMode: true });
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ permissionMode: undefined })), false);
+    assert.strictEqual(notifyGateOpen('question', pol, ctx({ permissionMode: undefined })), false);
   })) p++; else f++;
 
-  if (await testAsync('requireAutoMode off ignores the mode', async () => {
-    assert.strictEqual(await shouldNotify('question', policy(), ctx({ permissionMode: undefined })), true);
-  })) p++; else f++;
-
-  if (await testAsync('all three layers on, all satisfied', async () => {
-    const pol = policy({ requireRemoteAnswer: true, requireAfk: true, requireAutoMode: true });
-    assert.strictEqual(await shouldNotify('question', pol, ctx()), true);
-  })) p++; else f++;
-
-  if (await testAsync('all three layers on, any one violated blocks', async () => {
-    const pol = policy({ requireRemoteAnswer: true, requireAfk: true, requireAutoMode: true });
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ remoteAnswer: false })), false);
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ readIdle: () => 5 })), false);
-    assert.strictEqual(await shouldNotify('question', pol, ctx({ permissionMode: 'default' })), false);
+  if (test('requireAutoMode off ignores the mode', () => {
+    assert.strictEqual(notifyGateOpen('question', policy(), ctx({ permissionMode: undefined })), true);
   })) p++; else f++;
 
   const SID = 'abc12345-0000-0000-0000-000000000000';
+
+  /** Ask for one question push under `policy(over)` with a 60 s threshold and `idle` as the reading; what was sent, and how often idle was read. */
+  const ask = async (
+    sent: NotifyPayload[], idle: number | null, over: Partial<NotifyPolicy>, { mode = 'bypassPermissions', remoteAnswer = true } = {}
+  ): Promise<{ sent: number; reads: number }> => {
+    let reads = 0;
+    sent.length = 0;
+    setSettings({ idleSecs: 60, notify: policy(over) });
+    setIdleSource(() => { reads++; return idle; });
+    maybeSend(conf({ remoteAnswer }), 'question', { sessionId: SID, permissionMode: mode });
+    await notifySettled();
+    return { sent: sent.length, reads };
+  };
+
+  if (await testAsync('requireAfk compares idle against the threshold', () => inTmpCwd(async sent => {
+    assert.strictEqual((await ask(sent, 61, { requireAfk: true })).sent, 1);
+    assert.strictEqual((await ask(sent, 60, { requireAfk: true })).sent, 1, 'equal counts as away');
+    assert.strictEqual((await ask(sent, 59, { requireAfk: true })).sent, 0);
+  }))) p++; else f++;
+
+  if (await testAsync('requireAfk: unreadable idle pushes anyway', () => inTmpCwd(async sent => {
+    assert.strictEqual((await ask(sent, null, { requireAfk: true })).sent, 1);
+  }))) p++; else f++;
+
+  if (await testAsync('requireAfk off and no desk topic never reads idle', () => inTmpCwd(async sent => {
+    assert.deepStrictEqual(await ask(sent, 0, {}), { sent: 1, reads: 0 }, 'the ioreg spawn must be skipped entirely');
+  }))) p++; else f++;
+
+  if (await testAsync('requireAfk: a failing free clause short-circuits before idle', () => inTmpCwd(async sent => {
+    assert.deepStrictEqual(await ask(sent, 300, { enabled: false, requireAfk: true }), { sent: 0, reads: 0 });
+  }))) p++; else f++;
+
+  const LAYERS = { requireRemoteAnswer: true, requireAfk: true, requireAutoMode: true };
+
+  if (await testAsync('all three layers on, all satisfied', () => inTmpCwd(async sent => {
+    assert.strictEqual((await ask(sent, 300, LAYERS)).sent, 1);
+  }))) p++; else f++;
+
+  if (await testAsync('all three layers on, any one violated blocks', () => inTmpCwd(async sent => {
+    assert.strictEqual((await ask(sent, 300, LAYERS, { remoteAnswer: false })).sent, 0, 'remote answers off');
+    assert.strictEqual((await ask(sent, 5, LAYERS)).sent, 0, 'at the desk');
+    assert.strictEqual((await ask(sent, 300, LAYERS, { mode: 'default' })).sent, 0, 'not an auto mode');
+  }))) p++; else f++;
 
   if (await testAsync('maybeSend delivers when the policy passes', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { stop: true } } });
@@ -816,11 +818,11 @@ export async function run(): Promise<number> {
       assert.match(outcome, /no NTFY_TOPIC set/);
     }))) p++; else f++;
 
-  if (await testAsync('routine-failed is the fifth event, and only it passes a policy that selects only it', async () => {
+  if (test('routine-failed is the fifth event, and only it passes a policy that selects only it', () => {
     assert.strictEqual(NOTIFY_EVENTS[4], 'routine-failed');
     const pol = policy({ events: { ...DEFAULT_NOTIFY.events, 'routine-failed': true } });
-    assert.strictEqual(await shouldNotify('routine-failed', pol, ctx()), true);
-    assert.strictEqual(await shouldNotify('question', pol, ctx()), false);
+    assert.strictEqual(notifyGateOpen('routine-failed', pol, ctx()), true);
+    assert.strictEqual(notifyGateOpen('question', pol, ctx()), false);
   })) p++; else f++;
 
   if (await testAsync('sendRoutineEvent: master off sends nothing, even with the event ticked', () => inTmpCwd(async sent => {

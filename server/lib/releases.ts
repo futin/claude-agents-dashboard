@@ -23,14 +23,14 @@ function makeReader(): ReleasesReader {
 
 let reader = makeReader();
 
-/** Point the reader at `dir` instead of the dashboard's own checkout; `null` restores it. Starts a fresh memo and clears the read count. Tests only. */
+/** Test seam: point the reader at `dir` instead of the dashboard's own checkout; `null` restores it. Starts a fresh memo and clears the read count. */
 export function overrideReleasesRoot(dir: string | null): void {
   rootOverride = dir;
   reader = makeReader();
   reads = 0;
 }
 
-/** How many times the tags were actually read since the last {@link overrideReleasesRoot}. Tests only. */
+/** Test seam: how many times the tags were actually read since the last {@link overrideReleasesRoot}. */
 export function releasesReadCount(): number {
   return reads;
 }

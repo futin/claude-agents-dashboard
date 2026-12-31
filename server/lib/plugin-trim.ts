@@ -196,14 +196,6 @@ export function writeTrimFile(sessionId: string, map: Record<string, false>, now
   }
 }
 
-/** {@link trimMap} then {@link writeTrimFile}: the trim file for a fresh launch, or `null`. */
-export async function resolveTrimFile(
-  config: Config, ref: Pick<ProjectRef, 'path'>, sessionId: string, keep: readonly string[], env: NodeJS.ProcessEnv, now: number = Date.now()
-): Promise<string | null> {
-  const map = await trimMap(config, ref, keep, env, now);
-  return map ? writeTrimFile(sessionId, map, now) : null;
-}
-
 /** The trim file of `fromId` written again for its copy, so the replies the copy gets later find one under their own id; `null` when there is none. */
 export function copyTrimFile(fromId: string, toId: string): string | null {
   const from = existingTrimFile(fromId);

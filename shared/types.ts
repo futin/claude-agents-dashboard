@@ -1362,6 +1362,7 @@ export interface MessageWaitRequest {
 /** Body of `POST /api/permissions/notify`, sent by `scripts/permission-notify-hook.sh` (shell, not type-checked). */
 export interface PermissionNotifyRequest {
   sessionId: string;
+  /** The hook sends the dialog's text; the server reads none of it. */
   message?: string;
   permissionMode?: string;
 }

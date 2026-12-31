@@ -170,7 +170,7 @@ export interface WaitEntry&lt;R&gt; {
     <h2>One entry per session, and a newer one wins</h2>
     <p>Every store keys by session id and holds at most one entry. A second registration for a
     session that already has one does not error and does not queue — it <em>supersedes</em>:</p>
-<pre>// wait-store.ts:132-137
+<pre>// wait-store.ts:126-131
     add(entry) {
       const prev = entries.get(entry.sessionId);
       if (prev) settle(prev, opts.superseded);
@@ -195,7 +195,7 @@ export interface WaitEntry&lt;R&gt; {
     <h2>Every exit runs through one funnel</h2>
     <p>Answered, dismissed, superseded, expired, released — every terminal transition that still has someone to answer
     goes through one function:</p>
-<pre>// wait-store.ts:113-120
+<pre>// wait-store.ts:108-115
   const settle = (entry: E, result: R): void =&gt; {
     if (settled.has(entry)) return;
     settled.add(entry);
@@ -286,17 +286,17 @@ export interface WaitEntry&lt;R&gt; {
     <details class="qa-item">
       <summary>The card says every exit runs through <code>settle</code> — but <code>cancel</code> deletes the entry directly. Which is it?</summary>
       <p><code>cancel</code> is the one exit that must <em>not</em> resolve. It fires when the hook's
-      own socket closes — session interrupted, hook killed — and as <code>pending.ts:292-293</code>
+      own socket closes — session interrupted, hook killed — and as <code>pending.ts:293-294</code>
       puts it: "No <code>resolve</code>: there is nobody left to answer to." Firing one would push a
-      verdict into a dead response. So <code>cancel</code> (<code>wait-store.ts:138-144</code>) clears
+      verdict into a dead response. So <code>cancel</code> (<code>wait-store.ts:132-138</code>) clears
       the timer, marks the entry settled and deletes by hand, while guarding the same staleness the funnel does —
-      <code>pending.ts:298-300</code> passes a check on the <code>questionId</code>, and a mismatch returns early,
+      <code>pending.ts:299-301</code> passes a check on the <code>questionId</code>, and a mismatch returns early,
       "so a late close can't evict a newer entry". The funnel covers every exit that still has someone to answer to.</p>
     </details>
     <details class="qa-item">
       <summary>What happens to every open wait when the dashboard server restarts?</summary>
       <p>They vanish, by design. All three stores hold their entries in a plain in-memory
-      <code>Map</code> (<code>wait-store.ts:86</code>, one per store), and <code>pending.ts:10-11</code> states the consequence:
+      <code>Map</code> (<code>wait-store.ts:81</code>, one per store), and <code>pending.ts:10-11</code> states the consequence:
       "nothing here ever touches disk, so a restart just drops every wait (the hooks fall back to the
       terminal dialog)". No <code>resolve</code> fires, so each hook's held HTTP request dies with the
       process, the CLI sees the hook fail, and the terminal dialog or plan card takes over. That is
@@ -346,7 +346,7 @@ export interface WaitEntry&lt;R&gt; {
     that may be on the open internet. Both are treated as hostile. <code>sanitizeQuestions</code>
     caps the number of questions, the number of options, and the length of every string, and
     drops anything malformed rather than throwing:</p>
-<pre>// pending.ts:106-116 (compacted here)
+<pre>// pending.ts:107-117 (compacted here)
 export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
   …
   if (!input || typeof input !== 'object' || !Array.isArray(input.questions)) return [];
@@ -418,21 +418,21 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     <details class="qa-item">
       <summary>Why doesn't <code>validateAnswer</code> check the submitted values against the option labels?</summary>
       <p>Because the terminal dialog it mirrors always offers a free-text "Other".
-      <code>pending.ts:138-139</code> says so directly: values are "deliberately NOT checked against
+      <code>pending.ts:139-140</code> says so directly: values are "deliberately NOT checked against
       the option labels". Validation is therefore structural only
-      (<code>pending.ts:141-159</code>) — one answer per question, no duplicate
+      (<code>pending.ts:142-160</code>) — one answer per question, no duplicate
       <code>index</code>, non-empty strings under <code>SELECTED_CAP</code>, and exactly one value
       unless the question is <code>multiSelect</code>. Label-matching would break the single case the
       panel exists to support: typing an answer the model never listed.</p>
     </details>
     <details class="qa-item">
       <summary>When the hook falls back to a <em>deny</em>, what stops the model from just asking again?</summary>
-      <p>The deny reason does. <code>composeReason</code> (<code>pending.ts:166-179</code>) writes the
+      <p>The deny reason does. <code>composeReason</code> (<code>pending.ts:167-180</code>) writes the
       prose the hook returns as <code>permissionDecisionReason</code>, and <code>:146-148</code> names
       its two jobs: state the choice, and stop the re-ask, "a denied AskUserQuestion is otherwise an
       invitation to try again". Both the one-question and many-question branches end on the same
       instruction:</p>
-<pre>// pending.ts:178-179
+<pre>// pending.ts:179-180
     return `The user answered via the dashboard (not the terminal dialog) — ${lines[0]}. `
       + 'Treat this as the user\'s selection and continue; do not ask again.';</pre>
     </details>
@@ -442,7 +442,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
       wrote, which runs long by accident as easily as by attack. The caps at
       <code>pending.ts:38-43</code> carry their own reason — "a hostile/runaway tool input must not
       pin memory". Note the shape of the enforcement: <code>prose()</code>
-      (<code>pending.ts:85-88</code>) <em>cuts</em> rather than rejecting, so an over-long question
+      (<code>pending.ts:86-89</code>) <em>cuts</em> rather than rejecting, so an over-long question
       still yields a usable panel, ending in <code>…</code>, instead of collapsing to the terminal. The caps bound memory; the
       empty-array return handles genuinely malformed input.</p>
     </details>
@@ -469,7 +469,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     as requiring user interaction, and for such tools the CLI discards a hook's bare
     <code>allow</code>. Approval only counts when it happens on the plan card itself.</p>
     <p>So the store's verdict union has exactly two members, and anything else is malformed:</p>
-<pre>// plans.ts:145-149
+<pre>// plans.ts:146-150
   if (req.verdict === 'dismiss') {
     store.settle(entry, { status: 'dismissed' });
     return 'ok';
@@ -487,7 +487,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     <h2>Feedback is mandatory, and it is the payload</h2>
     <p>A reject with an empty feedback string is rejected as malformed — the store will not let
     you send a bare "no":</p>
-<pre>// plans.ts:151-154
+<pre>// plans.ts:152-155
   // Feedback is the whole point of a remote reject: without it the model has
   // nothing to revise against, and a bare "no" is better said on the card.
   const feedback = typeof req.feedback === 'string' ? req.feedback.slice(0, FEEDBACK_CAP) : '';
@@ -539,9 +539,9 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     <details class="qa-item">
       <summary>What does the model actually receive when I send a plan back?</summary>
       <p>Feedback wrapped in instructions. <code>composeReason</code>
-      (<code>plans.ts:79-85</code>) exists because a denied <code>ExitPlanMode</code> is otherwise a
-      dead end (<code>plans.ts:73-77</code>):</p>
-<pre>// plans.ts:81-84
+      (<code>plans.ts:80-86</code>) exists because a denied <code>ExitPlanMode</code> is otherwise a
+      dead end (<code>plans.ts:74-78</code>):</p>
+<pre>// plans.ts:82-85
   return 'The user reviewed this plan on the dashboard (not the plan card) and sent it back '
     + `for revision. Their feedback: ${trimmed}\n`
     + 'Revise the plan accordingly and call ExitPlanMode again. Stay in plan mode; '
@@ -552,8 +552,8 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     <details class="qa-item">
       <summary>If a rejected plan comes straight back as a new <code>ExitPlanMode</code>, doesn't the old wait leak?</summary>
       <p>No — the new registration evicts it. <code>register</code> hands the entry to the shared <code>add</code>
-      (<code>wait-store.ts:114-119</code>), which settles any existing entry for that session as <code>superseded</code>
-      before installing the new one, and the docstring names this exact loop at <code>plans.ts:91-93</code>: it "self-heals the
+      (<code>wait-store.ts:109-114</code>), which settles any existing entry for that session as <code>superseded</code>
+      before installing the new one, and the docstring names this exact loop at <code>plans.ts:92-94</code>: it "self-heals the
       revise loop: a rejected plan comes straight back as a new <code>ExitPlanMode</code> call". The
       superseded waiter is released rather than orphaned, so its hook falls through to the plan card
       instead of hanging to its deadline. One entry per session is what makes that safe — there is
@@ -616,7 +616,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     <p>The release condition is not about the session at all — it is about <em>you</em>. It is the same rule for all
     three stores, so it lives once, in <code>wait-store.ts</code>: every 5 seconds one reaper collects the releasable
     entries of every store and asks <code>backAtDesk()</code> once for all of them:</p>
-<pre>// wait-store.ts:86-97
+<pre>// wait-store.ts:81-92
 export async function reapIdle(): Promise&lt;number&gt; {
   if (reaping) return 0;
   const release = [...stores].flatMap(s =&gt; s.releasable());
@@ -636,13 +636,13 @@ export async function reapIdle(): Promise&lt;number&gt; {
     <p>If your machine reports recent input, you are back at the keyboard, and holding a wait open
     for a phone reply is pointless — so the releasable holds go at once, questions and plans included. What only
     <code>messages.ts</code> adds is a say in which of its holds count as releasable — the next card.</p>
-    <p>Read the guard conditions in <code>backAtDesk</code> (<code>idle.ts:89-97</code>) as failure directions. Unreadable
+    <p>Read the guard conditions in <code>backAtDesk</code> (<code>idle.ts:90-98</code>) as failure directions. Unreadable
     idle time, on Docker or non-macOS, reads as "not at the desk" and releases nothing, leaving the deadline timer as
     the reaper of last resort. Never releasing is a delay; releasing wrongly would cut short a window you were about
     to use.</p>
     <details><summary>More detail: the reaper only exists while holds do</summary>
       <p>The 5-second interval is created on the first hold in any store and cleared once every store is empty
-      (<code>ensureReaper</code>, wait-store.ts:100-106, and <code>stopReaperIfEmpty</code>, 76-78), and it is <code>unref()</code>'d so it cannot keep the process alive. With
+      (<code>ensureReaper</code>, wait-store.ts:95-101, and <code>stopReaperIfEmpty</code>, 76-78), and it is <code>unref()</code>'d so it cannot keep the process alive. With
       nothing releasable the tick returns before asking <code>backAtDesk</code>, so an idle server never spawns the
       <code>ioreg</code> subprocess that reads idle time — the cost is paid only while someone is actually waiting, and
       once per tick however many stores hold entries.</p>
@@ -672,7 +672,7 @@ export async function reapIdle(): Promise&lt;number&gt; {
 const store = createWaitStore&lt;Entry, MessageWaitResult&gt;({
   superseded: { status: 'superseded' },
   released: { status: 'released' },
-  // The headless exemption — see {@link sweepIdle}: a `claude -p` session has no terminal to come back to, so the dashboard window stays its only channel.
+  // The headless exemption from `reapIdle`: a `claude -p` session has no terminal to come back to, so the dashboard window stays its only channel.
   releasable: entry =&gt; !entry.headless
 });</pre>
     <p>Checking the flag inside the release loop instead would be equally correct and quietly
@@ -769,8 +769,8 @@ const store = createWaitStore&lt;Entry, MessageWaitResult&gt;({
     <details class="qa-item">
       <summary>If the idle threshold is set to 0, does that release every hold instantly, or never?</summary>
       <p>Never. <code>backAtDesk</code>, which the shared reaper in <code>wait-store.ts</code> asks for all three stores,
-      returns false before it even reads idle time when the threshold is zero (<code>idle.ts:90-95</code>), and the
-      fail-direction comment at <code>idle.ts:83-84</code> gives the reason: "Zero disables the idle gate everywhere
+      returns false before it even reads idle time when the threshold is zero (<code>idle.ts:91-96</code>), and the
+      fail-direction comment at <code>idle.ts:84-85</code> gives the reason: "Zero disables the idle gate everywhere
       else (the hooks skip the check entirely), so it disables auto-release too." Zero means "no idle gating",
       not "zero seconds of idleness required". Under that setting a hold ends the ordinary ways — you
       answer, you dismiss, a new hook supersedes it, or its own deadline timer fires.</p>

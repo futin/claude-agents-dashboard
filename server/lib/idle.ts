@@ -9,9 +9,10 @@
  * in `messages.ts`, which is precisely why held questions and plans sat parked
  * until their deadlines.
  *
- * The stores keep their own `sweepIdle()`: what is releasable (headless holds
- * are exempt in `messages.ts` and `pending.ts`) and what status it settles as
- * are per-store, but the reading and the fail directions are not.
+ * `reapIdle` in `wait-store.ts` asks it for all three at once. What is
+ * releasable (headless holds are exempt in `messages.ts` and `pending.ts`) and
+ * what status it settles as are per-store, but the reading and the fail
+ * directions are not.
  *
  * See `docs/subsystems/remote-answer.md`.
  */
@@ -24,7 +25,7 @@ import { getSettings } from './settings.js';
  *
  * Same source `ask-remote-hook.sh` uses. Unreadable means non-macOS or a
  * container, and the predicate treats that as "push anyway" — see
- * `shouldNotify` in `notify.ts`.
+ * `maybeSend` in `notify.ts`.
  *
  * Async so the ~30–40 ms `ioreg` run never blocks the loop (spec `2026-11-14-poll-path-probes-design.md` A1). Never rejects.
  */
@@ -67,7 +68,7 @@ let idleReader: (() => IdleReading) | null = null;
 
 /**
  * Test seam: swap the idle source so no test spawns `ioreg`. `null` restores
- * the real reader. Shared by every store's `sweepIdle` tests.
+ * the real reader. Shared by every store's `reapIdle` tests.
  */
 export function setIdleReader(fn: (() => IdleReading) | null): void {
   idleReader = fn;

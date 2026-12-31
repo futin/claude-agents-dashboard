@@ -639,7 +639,7 @@ export function overrideGitRunner(run: GitRunner | null): void {
 /** Each pin's last full read, kept while its `.git` print holds (#747). Pruned to the pinned paths after every read. */
 const factsCache: FactsCache = new Map();
 
-/** The facts cache's keys (pin paths). Test-only, like {@link gitStatsMemoKeys}. */
+/** Test seam: the facts cache's keys (pin paths), like {@link gitStatsMemoKeys}. */
 export function gitStatsFactsKeys(): string[] {
   return [...factsCache.keys()];
 }
@@ -647,7 +647,7 @@ export function gitStatsFactsKeys(): string[] {
 /** The memo that outlives one API read, so a poll with no sha moved makes only the cheap calls. */
 const memo: GitMemo = new Map();
 
-/** The module memo's keys. Test-only: the API suites observe the memo through this and nothing else. */
+/** Test seam: the module memo's keys. The API suites observe the memo through this and nothing else. */
 export function gitStatsMemoKeys(): string[] {
   return memoKeys(memo);
 }

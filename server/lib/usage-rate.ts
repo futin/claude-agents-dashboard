@@ -838,7 +838,7 @@ const bandMemo = new Map<string, { key: string; error: ReadonlyMap<string, Error
 /** {@link separationBands}' last computation per scope, running or settled; a rejected one is dropped. */
 const bandsInFlight = new Map<string, { key: string; bands: Promise<ReadonlyMap<string, ErrorBand>> }>();
 
-/** Forget the memoized bands — for tests, whose fixtures share a clock hour and a model set but not their data. */
+/** Test seam: forget the memoized bands. The suites' fixtures share a clock hour and a model set but not their data. */
 export function resetSeparationMemo(): void {
   bandMemo.clear();
   bandsInFlight.clear();
@@ -1778,15 +1778,6 @@ export function explainSplits(intervals: Interval[], sinceMs: number, untilMs: n
     };
   }
   return diagnostics;
-}
-
-/** Just the models whose split is worth reporting — see {@link explainSplits}. */
-export function fitSplits(intervals: Interval[], sinceMs: number, untilMs: number): Map<string, SplitFit> {
-  const out = new Map<string, SplitFit>();
-  for (const diagnostic of explainSplits(intervals, sinceMs, untilMs)) {
-    if (diagnostic.fit !== null) out.set(diagnostic.model, diagnostic.fit);
-  }
-  return out;
 }
 
 /** One model's rate from the one-term joint fit, in both the units the card speaks. */

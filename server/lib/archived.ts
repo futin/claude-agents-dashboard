@@ -46,7 +46,7 @@ export interface ArchivedOptions {
   homeDir?: string;
 }
 
-/** Where the desktop app keeps its session records, in its standard data dir. */
+/** Test seam: where the desktop app keeps its session records, in its standard data dir, so a fixture plants its store where the scan looks. */
 export function appSessionsRoot(homeDir?: string): string {
   return storeRoots({ homeDir })[0]!;
 }
@@ -76,7 +76,7 @@ interface Verdicts {
 /** Bytes read to *rule out* an archive without parsing the whole record. */
 const PREFIX_BYTES = 8192;
 
-/** Reset the verdict cache (tests). */
+/** Test seam: reset the verdict cache. */
 export function resetArchivedCache(): void {
   cache.clear();
   inFlight = null;

@@ -89,7 +89,7 @@ export function notifyGateOpen(
   return true;
 }
 
-/** The `requireAfk` clause alone — the one clause that reads idle. */
+/** The `requireAfk` clause alone — the one clause that reads idle, so {@link maybeSend} asks it only once {@link notifyGateOpen} has passed. */
 async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Promise<boolean> {
   if (!policy.requireAfk) return true;
   const idle = await ctx.readIdle();
@@ -98,15 +98,6 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
   // wrong guess costs one extra push rather than a hidden dialog — which is
   // why this fails the opposite way to `ask-remote-hook.sh`.
   return !(idle !== null && idle < ctx.thresholdSecs);
-}
-
-/**
- * The whole policy: {@link notifyGateOpen}, then the `requireAfk` clause. The
- * clauses short-circuit, so `readIdle` is called only when every free check has
- * already passed.
- */
-export async function shouldNotify(event: NotifyEvent, policy: NotifyPolicy, ctx: PredicateContext): Promise<boolean> {
-  return notifyGateOpen(event, policy, ctx) && afkClausePasses(policy, ctx);
 }
 
 /* -------------------------------------------------- delivery */
@@ -257,6 +248,7 @@ export async function notifySettled(): Promise<void> {
   await Promise.all([...deferred]);
 }
 
+/** Test seam: put back the real transport, request call, label lookup and idle reader. */
 export function resetNotify(): void {
   sender = null;
   request = null;
@@ -550,7 +542,7 @@ export function maybeSend(
     // desk routing below — and it costs an `ioreg` spawn (~40ms). Memoised, so
     // wanting it twice cannot spawn twice; still a thunk, so a policy without
     // `requireAfk` and a run without a desk topic never spawn at all. That last
-    // property is the whole reason `shouldNotify` takes a thunk rather than a
+    // property is the whole reason `afkClausePasses` takes a thunk rather than a
     // value, and `test/notify/notify.test.ts` counts the calls to hold it.
     let idleValue: Promise<number | null> | null = null;
     const readIdle = (): Promise<number | null> => (idleValue ??= Promise.resolve((idleSource ?? readIdleSecs)()));

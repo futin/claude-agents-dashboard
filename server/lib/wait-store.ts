@@ -53,11 +53,6 @@ export interface WaitStore<E extends WaitEntry<R>, R> {
   /** A fresh Set: callers never get a handle on the store's keys. */
   sessionIds(): Set<string>;
   readonly size: number;
-  /**
-   * This store's own idle sweep: release its releasable entries if the user is back at the desk. Never reads idle with nothing to release. Settles only
-   * the entries collected before the read that are still held when it answers, and resolves their count.
-   */
-  sweepIdle(): Promise<number>;
   /** Test seam: drop every entry without resolving. Stops the shared reaper once every store is empty. */
   reset(): void;
 }
@@ -119,7 +114,6 @@ export function createWaitStore<E extends WaitEntry<R>, R>(opts: WaitStoreOption
     entry.resolve(result);
   };
 
-  const releasableEntries = (): E[] => [...entries.values()].filter(releasable);
   /** Settle `entry` as released unless something settled it while the idle reading was in flight. */
   const releaseIfHeld = (entry: E): boolean => {
     if (settled.has(entry)) return false;
@@ -146,12 +140,6 @@ export function createWaitStore<E extends WaitEntry<R>, R>(opts: WaitStoreOption
     values: () => [...entries.values()],
     sessionIds: () => new Set(entries.keys()),
     get size() { return entries.size; },
-    async sweepIdle() {
-      const release = releasableEntries();
-      if (release.length === 0) return 0; // nothing to release — don't spawn ioreg
-      if (!(await backAtDesk())) return 0;
-      return release.filter(entry => releaseIfHeld(entry)).length;
-    },
     reset() {
       for (const entry of entries.values()) { settled.add(entry); clearTimeout(entry.timer); }
       entries.clear();
@@ -161,7 +149,7 @@ export function createWaitStore<E extends WaitEntry<R>, R>(opts: WaitStoreOption
 
   stores.add({
     get size() { return entries.size; },
-    releasable: () => releasableEntries().map(entry => () => releaseIfHeld(entry))
+    releasable: () => [...entries.values()].filter(releasable).map(entry => () => releaseIfHeld(entry))
   });
   return store;
 }

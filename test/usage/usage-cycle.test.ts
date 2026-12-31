@@ -169,7 +169,7 @@ export async function run(): Promise<number> {
       await within(fresh, 2000, 'new cycle');
       reply(byToken('tok-old').res, 200, body(99));
       await within(old, 2000, 'old cycle');
-      const state = usage.getCachedUsageState();
+      const state = usage.plainCycle.state();
       assert.strictEqual(state.status, 'ok');
       assert.strictEqual(state.usage?.fiveHour.utilization, 10, 'the abandoned cycle must not write the cache');
     })) p++; else f++;
@@ -181,13 +181,13 @@ export async function run(): Promise<number> {
       assert.strictEqual(reads, 1);
       await within(usage.refreshNow(true), 2000, 'second cycle');
       assert.strictEqual(reads, 2, 'a settled cycle left pinned as in-flight blocks the next one');
-      assert.strictEqual(usage.getCachedUsageState().status, 'unavailable');
+      assert.strictEqual(usage.plainCycle.state().status, 'unavailable');
     })) p++; else f++;
 
     if (await test('refreshNow: an expired token reports token-expired and asks for one renewal', async () => {
       setup(() => ({ state: 'expired' }));
       await within(usage.refreshNow(true), 2000, 'cycle');
-      assert.strictEqual(usage.getCachedUsageState().status, 'token-expired');
+      assert.strictEqual(usage.plainCycle.state().status, 'token-expired');
       assert.strictEqual(renewals.length, 1);
       assert.strictEqual(held.length, 0, 'no request goes out without a usable token');
     })) p++; else f++;
@@ -201,13 +201,13 @@ export async function run(): Promise<number> {
       usage.setUsageCycleDeps({ readToken: async () => ({ state: 'ok', token: 'tok-async' }), autoRenew: async (o) => { renewals.push(o); } });
       await within(usage.refreshNow(true), 2000, 'ok cycle');
       assert.strictEqual(held[0]?.token, 'tok-async');
-      assert.strictEqual(usage.getCachedUsageState().status, 'ok');
+      assert.strictEqual(usage.plainCycle.state().status, 'ok');
 
       usage.resetUsageCache();
       held.length = 0;
       usage.setUsageCycleDeps({ readToken: async () => ({ state: 'expired' }), autoRenew: async (o) => { renewals.push(o); } });
       await within(usage.refreshNow(true), 2000, 'expired cycle');
-      assert.strictEqual(usage.getCachedUsageState().status, 'token-expired');
+      assert.strictEqual(usage.plainCycle.state().status, 'token-expired');
       assert.strictEqual(renewals.length, 1);
       assert.strictEqual(held.length, 0);
       assert.strictEqual(await renewals[0].probe(), false, 'the renewal probe awaits the async source');
@@ -224,7 +224,7 @@ export async function run(): Promise<number> {
       setup(() => ({ state: 'ok', token: 'tok' }));
       onRequest = (h) => reply(h.res, 200, body(5));
       await within(usage.refreshNow(true), 2000, 'ok cycle');
-      assert.strictEqual(usage.getCachedUsageState().status, 'ok');
+      assert.strictEqual(usage.plainCycle.state().status, 'ok');
       assert.strictEqual(renewals.length, 0, 'valid token');
 
       for (const state of ['missing', 'signed-out'] as const) {
@@ -243,7 +243,7 @@ export async function run(): Promise<number> {
       setup(() => ({ state: 'ok', token: 'tok' }));
       onRequest = (h) => reply(h.res, 503, body(42));
       await within(usage.refreshNow(true), 2000, 'cycle');
-      assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status: 'unavailable' });
+      assert.deepStrictEqual(usage.plainCycle.state(), { usage: null, status: 'unavailable', readAtMs: null });
     })) p++; else f++;
 
     // #521: one failed fetch used to blank the bars for a whole CACHE_TTL_MS though a minute-old reading was in hand.
@@ -253,7 +253,7 @@ export async function run(): Promise<number> {
       await within(usage.refreshNow(true), 2000, 'good cycle');
       onRequest = (h) => reply(h.res, 429, '{}');
       await within(usage.refreshNow(true), 2000, 'failed cycle');
-      const state = usage.getCachedUsageState();
+      const state = usage.plainCycle.state();
       assert.strictEqual(state.status, 'ok');
       assert.strictEqual(state.usage?.fiveHour.utilization, 30);
     })) p++; else f++;
@@ -266,7 +266,7 @@ export async function run(): Promise<number> {
       Date.now = () => start + usage.STALE_MAX_MS + 1000;
       onRequest = (h) => reply(h.res, 429, '{}');
       await within(usage.refreshNow(true), 2000, 'failed cycle');
-      assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status: 'unavailable' });
+      assert.deepStrictEqual(usage.plainCycle.state(), { usage: null, status: 'unavailable', readAtMs: null });
     })) p++; else f++;
     Date.now = realNow;
 
@@ -283,7 +283,7 @@ export async function run(): Promise<number> {
       const t0 = realNow();
       await goodAt(t0);
       Date.now = () => t0 + usage.STALE_MAX_MS;
-      const state = usage.getCachedUsageState();
+      const state = usage.plainCycle.state();
       assert.strictEqual(state.status, 'ok');
       assert.strictEqual(state.usage?.fiveHour.utilization, 30);
       await waitForRequests(1);
@@ -302,7 +302,7 @@ export async function run(): Promise<number> {
       const refreshed = usage.refreshNow();
       reply(held[0].res, 200, body(44));
       await within(refreshed, 2000, 'background cycle');
-      const state = usage.getCachedUsageState();
+      const state = usage.plainCycle.state();
       assert.strictEqual(state.status, 'ok');
       assert.strictEqual(state.usage?.fiveHour.utilization, 44);
     })) p++; else f++;
@@ -314,9 +314,9 @@ export async function run(): Promise<number> {
       onRequest = (h) => reply(h.res, 503, '{}');
       Date.now = () => t0 + usage.STALE_MAX_MS / 2;
       await within(usage.refreshNow(true), 2000, 'failed cycle');
-      assert.strictEqual(usage.getCachedUsageState().status, 'ok', 'kept while young enough');
+      assert.strictEqual(usage.plainCycle.state().status, 'ok', 'kept while young enough');
       Date.now = () => t0 + usage.STALE_MAX_MS + 1;
-      assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status: 'unavailable' });
+      assert.deepStrictEqual(usage.plainCycle.state(), { usage: null, status: 'unavailable', readAtMs: null });
       await within(usage.refreshNow(), 2000, 'background cycle');
     })) p++; else f++;
     Date.now = realNow;
@@ -327,9 +327,9 @@ export async function run(): Promise<number> {
       const hung = usage.refreshNow(true);
       await waitForRequests(1);
       Date.now = () => t0 + usage.STALE_MAX_MS;
-      assert.strictEqual(usage.getCachedUsageState().status, 'ok', 'young enough, whatever the request does');
+      assert.strictEqual(usage.plainCycle.state().status, 'ok', 'young enough, whatever the request does');
       Date.now = () => t0 + usage.STALE_MAX_MS + 1;
-      assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status: 'unavailable' });
+      assert.deepStrictEqual(usage.plainCycle.state(), { usage: null, status: 'unavailable', readAtMs: null });
       await waitForRequests(2);
       const second = usage.refreshNow();
       held.forEach((h) => reply(h.res, 503, '{}'));
@@ -344,7 +344,7 @@ export async function run(): Promise<number> {
       await within(usage.refreshNow(true), 2000, 'good cycle');
       state = { state: 'expired' };
       await within(usage.refreshNow(true), 2000, 'expired cycle');
-      assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status: 'token-expired' });
+      assert.deepStrictEqual(usage.plainCycle.state(), { usage: null, status: 'token-expired', readAtMs: null });
     })) p++; else f++;
 
     // #1015: a keychain that could not be asked is a miss, not a login that is gone.
@@ -382,7 +382,7 @@ export async function run(): Promise<number> {
         await within(usage.refreshNow(true), 2000, 'unread cycle, young reading');
         Date.now = () => t0 + usage.STALE_MAX_MS + 60_000;
         await within(usage.refreshNow(true), 2000, 'unread cycle, old reading');
-        assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status }, otherwise);
+        assert.deepStrictEqual(usage.plainCycle.state(), { usage: null, status, readAtMs: null }, otherwise);
         assert.strictEqual(renewals.length, renewed, otherwise);
         assert.strictEqual(held.length, 0, otherwise);
       }
@@ -393,7 +393,7 @@ export async function run(): Promise<number> {
       for (const [otherwise, status, renewed] of [['missing', 'unavailable', 0], ['signed-out', 'signed-out', 0], ['expired', 'token-expired', 1]] as const) {
         setup(() => ({ state: 'unread', otherwise: { state: otherwise } }));
         await within(usage.refreshNow(true), 2000, `unread cycle, otherwise ${otherwise}`);
-        assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status }, otherwise);
+        assert.deepStrictEqual(usage.plainCycle.state(), { usage: null, status, readAtMs: null }, otherwise);
         assert.strictEqual(renewals.length, renewed, otherwise);
       }
     })) p++; else f++;
@@ -402,7 +402,7 @@ export async function run(): Promise<number> {
       for (const [state, status] of [['missing', 'unavailable'], ['signed-out', 'signed-out']] as const) {
         await goodThen(realNow(), { state });
         await within(usage.refreshNow(true), 2000, `${state} cycle`);
-        assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status });
+        assert.deepStrictEqual(usage.plainCycle.state(), { usage: null, status, readAtMs: null });
       }
     })) p++; else f++;
     Date.now = realNow;

@@ -21,7 +21,6 @@ import {
   driftRow,
   explainSplits,
   externalShare,
-  fitSplits,
   ledgerBreakMs,
   mixAdjustedDeviation,
   poolRate,
@@ -30,7 +29,7 @@ import {
   separatedRate,
   totalWeighted
 } from '../../server/lib/usage-rate.js';
-import type { Interval, RateFloors, SeparationContext } from '../../server/lib/usage-rate.js';
+import type { Interval, RateFloors, SeparationContext, SplitFit } from '../../server/lib/usage-rate.js';
 
 function test(name: string, fn: () => void): boolean {
   // The bands are memoized per clock hour and model set; every fixture here shares NOW, so each case starts cold.
@@ -130,6 +129,11 @@ function split(opts: {
 /** The truth the synthetic fixtures below are generated from. */
 const TRUE_PCT_PER_MTOK = 0.5;
 const TRUE_PCT_PER_REQUEST = 0.02;
+
+/** What {@link explainSplits} publishes: each fitted model's coefficients. Size 0 means every `fit` is null. */
+function fitsOf(...args: Parameters<typeof explainSplits>): Map<string, SplitFit> {
+  return new Map(explainSplits(...args).flatMap((d): [string, SplitFit][] => (d.fit === null ? [] : [[d.model, d.fit]])));
+}
 
 /**
  * `count` intervals whose tokens and requests vary independently, with
@@ -796,9 +800,7 @@ export function run(): number {
     // The guard: nothing is published, and the reason is named.
     assert.strictEqual(a.refusal, 'unidentified');
     assert.strictEqual(b.refusal, 'unidentified');
-    assert.strictEqual(a.fit, null);
-    assert.strictEqual(b.fit, null);
-    assert.strictEqual(fitSplits(ill, FIT_FROM, NOW).size, 0, 'no row may carry a coefficient here');
+    assert.deepStrictEqual(found.map(d => d.fit), [null, null], 'no row may carry a coefficient here');
     assert.ok(a.independentShare < SPLIT_MIN_INDEPENDENT_SHARE, `A share ${a.independentShare}`);
     assert.ok(b.independentShare < SPLIT_MIN_INDEPENDENT_SHARE, `B share ${b.independentShare}`);
   })) p++; else f++;
@@ -816,14 +818,14 @@ export function run(): number {
     const err = Math.abs(survivor.raw.pctPerMWeighted - PAIR_TRUTH.A.perMTok) / PAIR_TRUTH.A.perMTok;
     assert.ok(err > 0.5, `the survivor must be badly wrong unguarded, was off ${(err * 100).toFixed(0)}%`);
     assert.strictEqual(survivor.refusal, 'unidentified', 'and it must be refused all the same');
-    assert.strictEqual(fitSplits(coupledPair(0.999), FIT_FROM, NOW).size, 0);
+    assert.deepStrictEqual(found.map(d => d.fit), [null, null]);
   })) p++; else f++;
 
   if (test('the same fixture without the coupling fits both models', () => {
     // The complement, so the refusal above is about conditioning and not about
     // the noise, the interval count or the `mixed` kind.
     const fine = coupledPair(0);
-    const fits = fitSplits(fine, FIT_FROM, NOW);
+    const fits = fitsOf(fine, FIT_FROM, NOW);
     for (const [model, truth] of Object.entries(PAIR_TRUTH)) {
       const fit = fits.get(model);
       assert.ok(fit, `${model} must fit when its columns are independent`);
@@ -869,14 +871,14 @@ export function run(): number {
     // rank-deficient, and *every* model reported no split. Only the column it
     // cannot identify may be dropped.
     const rare = split({ toT: NOW - 90 * MIN, dUtil: 0.9, model: 'Z', mtok: 0.2, reqs: 9 });
-    const fits = fitSplits([...splitSeries(30), rare], FIT_FROM, NOW);
+    const fits = fitsOf([...splitSeries(30), rare], FIT_FROM, NOW);
     assert.ok(fits.get('A'), 'A must still fit alongside a one-interval model');
     assert.ok(Math.abs(fits.get('A')!.pctPerMWeighted - TRUE_PCT_PER_MTOK) / TRUE_PCT_PER_MTOK < 0.05);
     assert.strictEqual(fits.get('Z'), undefined, 'and Z itself reports nothing');
   })) p++; else f++;
 
   if (test('both coefficients are recovered from a fixture generated with them', () => {
-    const fits = fitSplits(splitSeries(30), FIT_FROM, NOW);
+    const fits = fitsOf(splitSeries(30), FIT_FROM, NOW);
     const fit = fits.get('A');
     assert.ok(fit, 'a 30-interval fixture with separable regressors must fit');
     const tokErr = Math.abs(fit.pctPerMWeighted - TRUE_PCT_PER_MTOK) / TRUE_PCT_PER_MTOK;
@@ -911,7 +913,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('mixed intervals feed the fit — that is where the information is', () => {
-    const fits = fitSplits(splitSeries(30, 'A', 'mixed'), FIT_FROM, NOW);
+    const fits = fitsOf(splitSeries(30, 'A', 'mixed'), FIT_FROM, NOW);
     const fit = fits.get('A');
     assert.ok(fit, 'dominance is not required by a joint fit');
     assert.ok(Math.abs(fit.pctPerMWeighted - TRUE_PCT_PER_MTOK) / TRUE_PCT_PER_MTOK < 0.05);
@@ -922,17 +924,17 @@ export function run(): number {
     // split out of `gap` had to be added here explicitly — a fixture of
     // otherwise-perfect `partial` intervals must fit nothing at all.
     for (const kind of ['gap', 'pre-ledger', 'partial', 'external'] as const) {
-      assert.strictEqual(fitSplits(splitSeries(30, 'A', kind), FIT_FROM, NOW).size, 0, kind);
+      assert.strictEqual(fitsOf(splitSeries(30, 'A', kind), FIT_FROM, NOW).size, 0, kind);
     }
   })) p++; else f++;
 
   if (test('an interval with unrecorded counts is dropped, and a whole ledger of them fits nothing', () => {
     const noCounts = splitSeries(30).map(i => ({ ...i, req: {}, reqUsable: false }));
-    assert.strictEqual(fitSplits(noCounts, FIT_FROM, NOW).size, 0, 'no counts recorded → no split, ever');
+    assert.strictEqual(fitsOf(noCounts, FIT_FROM, NOW).size, 0, 'no counts recorded → no split, ever');
 
     const one = splitSeries(30);
     one[0] = { ...one[0], reqUsable: false };
-    assert.strictEqual(fitSplits(one, FIT_FROM, NOW).get('A')!.intervals, 29,
+    assert.strictEqual(fitsOf(one, FIT_FROM, NOW).get('A')!.intervals, 29,
       'the other 29 still fit; only the poisoned interval is out');
   })) p++; else f++;
 
@@ -946,7 +948,7 @@ export function run(): number {
         model: 'A', mtok, reqs
       });
     });
-    assert.strictEqual(fitSplits(collinear, FIT_FROM, NOW).size, 0,
+    assert.strictEqual(fitsOf(collinear, FIT_FROM, NOW).size, 0,
       'two columns that are one column cannot be split apart');
   })) p++; else f++;
 
@@ -958,26 +960,26 @@ export function run(): number {
       dUtil: i % 2 === 0 ? 1.0 : 0.8,
       model: 'A', mtok: 1, reqs: i % 2 === 0 ? 100 : 200
     }));
-    assert.strictEqual(fitSplits(negative, FIT_FROM, NOW).size, 0,
+    assert.strictEqual(fitsOf(negative, FIT_FROM, NOW).size, 0,
       'a negative per-request cost is impossible — report nothing, never a clamped 0');
 
     // The same shape with the sign the other way up does fit, so the refusal
     // above is about the sign and not about the fixture.
     const positive = negative.map(i => ({ ...i, dUtil: i.req.A === 100 ? 1.0 : 1.2 }));
-    const fit = fitSplits(positive, FIT_FROM, NOW).get('A');
+    const fit = fitsOf(positive, FIT_FROM, NOW).get('A');
     assert.ok(fit, 'the mirror fixture must fit');
     assert.ok(Math.abs(fit.pctPerRequest - 0.002) < 1e-9, `per-request was ${fit.pctPerRequest}`);
     assert.ok(Math.abs(fit.pctPerMWeighted - 0.8) < 1e-9, `per-Mtok was ${fit.pctPerMWeighted}`);
   })) p++; else f++;
 
   if (test('both split floors bind independently', () => {
-    assert.strictEqual(fitSplits(splitSeries(19), FIT_FROM, NOW).size, 0, '19 intervals is under the count floor');
-    assert.ok(fitSplits(splitSeries(20), FIT_FROM, NOW).get('A'), '20 is the floor');
+    assert.strictEqual(fitsOf(splitSeries(19), FIT_FROM, NOW).size, 0, '19 intervals is under the count floor');
+    assert.ok(fitsOf(splitSeries(20), FIT_FROM, NOW).get('A'), '20 is the floor');
 
     // 20 intervals whose utilization sums to 4 points — under minUtil 10.
     const faint = splitSeries(20).map(i => ({ ...i, dUtil: i.dUtil * 0.05 }));
     assert.ok(faint.reduce((s, i) => s + i.dUtil, 0) < SPLIT_FLOORS.minUtil);
-    assert.strictEqual(fitSplits(faint, FIT_FROM, NOW).size, 0, 'movement floor binds on its own');
+    assert.strictEqual(fitsOf(faint, FIT_FROM, NOW).size, 0, 'movement floor binds on its own');
   })) p++; else f++;
 
   if (test('two models are fitted jointly, each keeping its own coefficients', () => {
@@ -993,7 +995,7 @@ export function run(): number {
         model: 'B', mtok, reqs
       });
     });
-    const fits = fitSplits([...a, ...b], FIT_FROM, NOW);
+    const fits = fitsOf([...a, ...b], FIT_FROM, NOW);
     assert.ok(Math.abs(fits.get('A')!.pctPerMWeighted - 0.5) < 0.005, String(fits.get('A')!.pctPerMWeighted));
     assert.ok(Math.abs(fits.get('B')!.pctPerMWeighted - 1.2) < 0.012, String(fits.get('B')!.pctPerMWeighted));
     assert.ok(Math.abs(fits.get('B')!.pctPerRequest - 0.03) < 0.0003, String(fits.get('B')!.pctPerRequest));
@@ -1001,13 +1003,13 @@ export function run(): number {
 
   if (test('the fit reads only its own window', () => {
     const old = splitSeries(30).map(i => ({ ...i, fromT: i.fromT - 5 * DAY, toT: i.toT - 5 * DAY }));
-    assert.strictEqual(fitSplits(old, FIT_FROM, NOW).size, 0, 'everything is older than the window');
-    assert.ok(fitSplits(old, NOW - 6 * DAY, NOW).get('A'), 'and inside a wider one it fits');
+    assert.strictEqual(fitsOf(old, FIT_FROM, NOW).size, 0, 'everything is older than the window');
+    assert.ok(fitsOf(old, NOW - 6 * DAY, NOW).get('A'), 'and inside a wider one it fits');
   })) p++; else f++;
 
   if (test('no usable intervals at all is an empty map, never a throw', () => {
-    assert.strictEqual(fitSplits([], 0, NOW).size, 0);
-    assert.strictEqual(fitSplits([kinded(NOW - MIN, 1, 'idle')], 0, NOW).size, 0);
+    assert.strictEqual(fitsOf([], 0, NOW).size, 0);
+    assert.strictEqual(fitsOf([kinded(NOW - MIN, 1, 'idle')], 0, NOW).size, 0);
   })) p++; else f++;
 
   // ── the coverage counters ──

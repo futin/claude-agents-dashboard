@@ -188,7 +188,7 @@ the module's header names it: every transcript already on disk carries the old w
 ask the same question to decide it:
 
 ```ts
-// server/lib/idle.ts:89-97
+// server/lib/idle.ts:90-98
 export async function backAtDesk(): Promise<boolean> {
   const thresholdSecs = getSettings().idleSecs;
   // Checked before the read, not inside `atDesk`: the reading costs an `ioreg`
@@ -207,16 +207,22 @@ below `await`s it.
 immediately — not to make you find a phone panel and dismiss it. Each store settles such a hold as `released`.
 
 This policy first lived only in `messages.ts`, which is why held questions and plans used to sit parked until their deadlines. `idle.ts` now owns
-it, and [`wait-store.ts`](../../../../../server/lib/wait-store.ts) runs it: each store's `sweepIdle()` is a one-line call into the shared sweep.
+it, and [`wait-store.ts`](../../../../../server/lib/wait-store.ts) runs it for all three stores at once, in `reapIdle`:
 
 ```ts
-// server/lib/wait-store.ts:149-154
-    async sweepIdle() {
-      const release = releasableEntries();
-      if (release.length === 0) return 0; // nothing to release — don't spawn ioreg
-      if (!(await backAtDesk())) return 0;
-      return release.filter(entry => releaseIfHeld(entry)).length;
-    },
+// server/lib/wait-store.ts:81-92
+export async function reapIdle(): Promise<number> {
+  if (reaping) return 0;
+  const release = [...stores].flatMap(s => s.releasable());
+  if (release.length === 0) return 0;
+  reaping = true;
+  try {
+    if (!(await backAtDesk())) return 0;
+  } finally {
+    reaping = false;
+  }
+  return release.filter(r => r()).length;
+}
 ```
 
 The await opens a window: you can answer a hold from the phone while the reading is in flight. `releaseIfHeld` settles an entry as `released` only if
@@ -226,7 +232,7 @@ What differs per store is an option. `messages.ts` is the one that passes it, be
 
 ```ts
 // server/lib/messages.ts:48-49
-  // The headless exemption — see {@link sweepIdle}: a `claude -p` session has no terminal to come back to, so the dashboard window stays its only channel.
+  // The headless exemption from `reapIdle`: a `claude -p` session has no terminal to come back to, so the dashboard window stays its only channel.
   releasable: entry => !entry.headless
 ```
 
@@ -237,7 +243,7 @@ And the reaper self-terminates. There is one, shared by all three stores. Each t
 release:
 
 ```ts
-// server/lib/wait-store.ts:100-106
+// server/lib/wait-store.ts:95-101
 function ensureReaper(): void {
   if (reaper) return;
   reaper = setInterval(() => {
@@ -265,7 +271,7 @@ Note the fail direction. It is the *same* as the hook's, never act on a guess. H
 the terminal:
 
 ```ts
-// server/lib/idle.ts:79-84
+// server/lib/idle.ts:80-85
  * Fail directions, both deliberately "stay held":
  *  - unreadable idle (Docker, non-macOS) → false. Never end a wait on a guess;
  *    the deadline timer is the reaper of last resort. Same direction

@@ -60,7 +60,8 @@ interface Entry extends WaitEntry<WaitResult> {
 
 const store = createWaitStore<Entry, WaitResult>({
   superseded: { status: 'superseded' },
-  // Released rather than dismissed purely to record who triggered it — see {@link sweepIdle}.
+  // Back at the keyboard, `reapIdle` hands the question to its terminal dialog; `sweepDecided` would not, since typing does not grow the transcript.
+  // Released rather than dismissed purely to record who triggered it: the hook exits 0 on both.
   released: { status: 'released' },
   releasable: entry => !entry.headless,
   // Anything but `answered` means the terminal dialog takes over, and that
@@ -352,31 +353,3 @@ export function resetStore(): void {
   store.reset();
   unanswered.clear();
 }
-
-/* ------------------------------------------------- idle auto-release */
-
-/**
- * Hand every held question back to its terminal dialog if the user is back at
- * the keyboard. Returns how many.
- *
- * Walking away is what sent the question to the phone, so walking back should
- * bring it home — without this the entry sat out its full `answerSecs` window
- * (10 minutes by default) and the only way out was tapping "answer in the
- * terminal" on the panel. `sweepDecided` does not cover it: that fires on the
- * transcript growing, and typing at the keyboard does not grow the transcript.
- *
- * Settles as `released` rather than `dismissed` purely to record who triggered
- * it; the hook exits 0 on both, which is what makes the terminal dialog appear.
- *
- * The fail directions (unreadable idle, `idleSecs === 0`) live in
- * {@link backAtDesk}, shared with `plans.ts` and `messages.ts`.
- *
- * A headless entry is exempt, as in `messages.ts`: the session has no dialog to
- * hand the question to, so being back at the keyboard changes nothing for it.
- *
- * The same release runs every 5 s from the one reaper `wait-store.ts` keeps for all three stores, which asks {@link backAtDesk} once per tick, not once per store.
- */
-export function sweepIdle(): Promise<number> {
-  return store.sweepIdle();
-}
-

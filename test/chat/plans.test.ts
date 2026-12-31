@@ -7,9 +7,12 @@ import { setIdleReader } from '../../server/lib/idle.js';
 import {
   FEEDBACK_CAP, PLAN_CAP,
   answer, cancel, composeReason, dismissAll, getPendingPlan, planSessionIds,
-  register, resetStore, sanitizePlan, sweepDecided, sweepIdle
+  register, resetStore, sanitizePlan, sweepDecided
 } from '../../server/lib/plans.js';
 import { setSettings, resetSettings } from '../../server/lib/settings.js';
+import { resetStore as resetMessages } from '../../server/lib/messages.js';
+import { resetStore as resetPending } from '../../server/lib/pending.js';
+import { reapIdle } from '../../server/lib/wait-store.js';
 import type { PlanWaitResult } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -69,6 +72,9 @@ const PLAN = '## Steps\n1. Wire the store\n2. Ship it';
 export async function run(): Promise<number> {
   console.log('\n=== plans.ts ===\n');
   let p = 0, f = 0;
+  // `reapIdle` sweeps all three stores, so a hold another suite left would be counted here.
+  resetMessages();
+  resetPending();
   resetStore();
 
   /* ------------------------------------------------------ sanitizePlan (pure) */
@@ -287,7 +293,7 @@ export async function run(): Promise<number> {
 
   /* ----------------------------------------------------- idle auto-release */
 
-  if (await testAsync('sweepIdle releases a held plan when you are back at the keyboard', async () => {
+  if (await testAsync('reapIdle releases a held plan when you are back at the keyboard', async () => {
     await inTmpCwdAsync(async () => {
       resetStore();
       setSettings({ idleSecs: 60 });
@@ -295,7 +301,7 @@ export async function run(): Promise<number> {
       register('s1', PLAN, 60_000, w.resolve);
       setIdleReader(() => 3); // 3s idle < 60s threshold
       try {
-        assert.strictEqual(await sweepIdle(), 1);
+        assert.strictEqual(await reapIdle(), 1);
         assert.deepStrictEqual(w.results, [{ status: 'released' }]);
         assert.strictEqual(getPendingPlan('s1'), null);
       } finally {
@@ -304,7 +310,7 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
-  if (await testAsync('sweepIdle leaves a held plan alone while still away', async () => {
+  if (await testAsync('reapIdle leaves a held plan alone while still away', async () => {
     await inTmpCwdAsync(async () => {
       resetStore();
       setSettings({ idleSecs: 60 });
@@ -312,7 +318,7 @@ export async function run(): Promise<number> {
       register('s1', PLAN, 60_000, w.resolve);
       setIdleReader(() => 9999); // 9999s idle >= 60s threshold
       try {
-        assert.strictEqual(await sweepIdle(), 0);
+        assert.strictEqual(await reapIdle(), 0);
         assert.strictEqual(w.results.length, 0);
       } finally {
         setIdleReader(null);
@@ -328,7 +334,7 @@ export async function run(): Promise<number> {
       register('s1', PLAN, 60_000, w.resolve);
       setIdleReader(() => null); // unreadable idle
       try {
-        assert.strictEqual(await sweepIdle(), 0);
+        assert.strictEqual(await reapIdle(), 0);
         assert.strictEqual(w.results.length, 0);
       } finally {
         setIdleReader(null);
@@ -336,7 +342,7 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
-  if (await testAsync('sweepIdle returns 0 when idleSecs is 0 (idle check disabled)', async () => {
+  if (await testAsync('reapIdle returns 0 when idleSecs is 0 (idle check disabled)', async () => {
     await inTmpCwdAsync(async () => {
       resetStore();
       setSettings({ idleSecs: 0 });
@@ -344,7 +350,7 @@ export async function run(): Promise<number> {
       register('s1', PLAN, 60_000, w.resolve);
       setIdleReader(() => 3);
       try {
-        assert.strictEqual(await sweepIdle(), 0);
+        assert.strictEqual(await reapIdle(), 0);
         assert.strictEqual(w.results.length, 0);
       } finally {
         setIdleReader(null);
@@ -352,14 +358,14 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
-  if (await testAsync('sweepIdle with nothing held never reads idle', async () => {
+  if (await testAsync('reapIdle with nothing held never reads idle', async () => {
     await inTmpCwdAsync(async () => {
       resetStore();
       setSettings({ idleSecs: 60 });
       let reads = 0;
       setIdleReader(() => { reads++; return 3; });
       try {
-        assert.strictEqual(await sweepIdle(), 0);
+        assert.strictEqual(await reapIdle(), 0);
         assert.strictEqual(reads, 0);
       } finally {
         setIdleReader(null);
@@ -367,7 +373,7 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
-  if (await testAsync('sweepIdle releases every held plan, not just the first', async () => {
+  if (await testAsync('reapIdle releases every held plan, not just the first', async () => {
     await inTmpCwdAsync(async () => {
       resetStore();
       setSettings({ idleSecs: 60 });
@@ -376,7 +382,7 @@ export async function run(): Promise<number> {
       register('s2', PLAN, 60_000, b.resolve);
       setIdleReader(() => 3);
       try {
-        assert.strictEqual(await sweepIdle(), 2);
+        assert.strictEqual(await reapIdle(), 2);
         assert.deepStrictEqual(a.results, [{ status: 'released' }]);
         assert.deepStrictEqual(b.results, [{ status: 'released' }]);
         assert.deepStrictEqual([...planSessionIds()], []);

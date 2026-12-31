@@ -7,10 +7,13 @@ import { setIdleReader } from '../../server/lib/idle.js';
 import {
   DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, MIN_TIMEOUT_MS, SELECTED_CAP,
   answer, cancel, clampTimeout, composeReason, getPending, noteUserActive, pendingSessionIds,
-  register, resetStore, unheldResult, sanitizeQuestions, sweepDecided, sweepIdle, validateAnswer
+  register, resetStore, unheldResult, sanitizeQuestions, sweepDecided, validateAnswer
 } from '../../server/lib/pending.js';
 import { handedToTerminal, resetPermissions } from '../../server/lib/permissions.js';
 import { setSettings, resetSettings } from '../../server/lib/settings.js';
+import { resetStore as resetMessages } from '../../server/lib/messages.js';
+import { resetStore as resetPlans } from '../../server/lib/plans.js';
+import { reapIdle } from '../../server/lib/wait-store.js';
 import type { PendingQuestionItem, WaitResult } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -77,6 +80,9 @@ const LANGS: PendingQuestionItem = {
 export async function run(): Promise<number> {
   console.log('\n=== pending.ts ===\n');
   let p = 0, f = 0;
+  // `reapIdle` sweeps all three stores, so a hold another suite left would be counted here.
+  resetMessages();
+  resetPlans();
   resetStore();
 
   /* ---------------------------------------------- sanitizeQuestions (pure) */
@@ -509,7 +515,7 @@ export async function run(): Promise<number> {
     resetPermissions();
   })) p++; else f++;
 
-  if (await testAsync('headless: sweepIdle keeps it when you are back at the keyboard, and releases the terminal-backed one', async () => {
+  if (await testAsync('headless: reapIdle keeps it when you are back at the keyboard, and releases the terminal-backed one', async () => {
     await inTmpCwdAsync(async () => {
       resetStore();
       setSettings({ idleSecs: 60 });
@@ -518,7 +524,7 @@ export async function run(): Promise<number> {
       register('s2', [AUTH], 60_000, t.resolve);
       setIdleReader(() => 3);
       try {
-        assert.strictEqual(await sweepIdle(), 1);
+        assert.strictEqual(await reapIdle(), 1);
         assert.strictEqual(w.results.length, 0);
         assert.deepStrictEqual(t.results, [{ status: 'released' }]);
       } finally { setIdleReader(null); resetStore(); }
@@ -578,7 +584,7 @@ export async function run(): Promise<number> {
 
   /* ----------------------------------------------------- idle auto-release */
 
-  if (await testAsync('sweepIdle releases a held question when you are back at the keyboard', async () => {
+  if (await testAsync('reapIdle releases a held question when you are back at the keyboard', async () => {
     await inTmpCwdAsync(async () => {
       resetStore();
       setSettings({ idleSecs: 60 });
@@ -586,7 +592,7 @@ export async function run(): Promise<number> {
       register('s1', [AUTH], 60_000, w.resolve);
       setIdleReader(() => 3); // 3s idle < 60s threshold
       try {
-        assert.strictEqual(await sweepIdle(), 1);
+        assert.strictEqual(await reapIdle(), 1);
         assert.deepStrictEqual(w.results, [{ status: 'released' }]);
         assert.strictEqual(getPending('s1'), null);
       } finally {
@@ -595,7 +601,7 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
-  if (await testAsync('sweepIdle leaves a held question alone while still away', async () => {
+  if (await testAsync('reapIdle leaves a held question alone while still away', async () => {
     await inTmpCwdAsync(async () => {
       resetStore();
       setSettings({ idleSecs: 60 });
@@ -603,7 +609,7 @@ export async function run(): Promise<number> {
       register('s1', [AUTH], 60_000, w.resolve);
       setIdleReader(() => 9999); // 9999s idle >= 60s threshold
       try {
-        assert.strictEqual(await sweepIdle(), 0);
+        assert.strictEqual(await reapIdle(), 0);
         assert.strictEqual(w.results.length, 0);
       } finally {
         setIdleReader(null);
@@ -619,7 +625,7 @@ export async function run(): Promise<number> {
       register('s1', [AUTH], 60_000, w.resolve);
       setIdleReader(() => null); // unreadable idle
       try {
-        assert.strictEqual(await sweepIdle(), 0);
+        assert.strictEqual(await reapIdle(), 0);
         assert.strictEqual(w.results.length, 0);
       } finally {
         setIdleReader(null);
@@ -627,7 +633,7 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
-  if (await testAsync('sweepIdle returns 0 when idleSecs is 0 (idle check disabled)', async () => {
+  if (await testAsync('reapIdle returns 0 when idleSecs is 0 (idle check disabled)', async () => {
     await inTmpCwdAsync(async () => {
       resetStore();
       setSettings({ idleSecs: 0 });
@@ -635,7 +641,7 @@ export async function run(): Promise<number> {
       register('s1', [AUTH], 60_000, w.resolve);
       setIdleReader(() => 3);
       try {
-        assert.strictEqual(await sweepIdle(), 0);
+        assert.strictEqual(await reapIdle(), 0);
         assert.strictEqual(w.results.length, 0);
       } finally {
         setIdleReader(null);
@@ -643,14 +649,14 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
-  if (await testAsync('sweepIdle with nothing held never reads idle', async () => {
+  if (await testAsync('reapIdle with nothing held never reads idle', async () => {
     await inTmpCwdAsync(async () => {
       resetStore();
       setSettings({ idleSecs: 60 });
       let reads = 0;
       setIdleReader(() => { reads++; return 3; });
       try {
-        assert.strictEqual(await sweepIdle(), 0);
+        assert.strictEqual(await reapIdle(), 0);
         assert.strictEqual(reads, 0);
       } finally {
         setIdleReader(null);
@@ -658,7 +664,7 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
-  if (await testAsync('sweepIdle releases every held question, not just the first', async () => {
+  if (await testAsync('reapIdle releases every held question, not just the first', async () => {
     await inTmpCwdAsync(async () => {
       resetStore();
       setSettings({ idleSecs: 60 });
@@ -667,7 +673,7 @@ export async function run(): Promise<number> {
       register('s2', [AUTH], 60_000, b.resolve);
       setIdleReader(() => 3);
       try {
-        assert.strictEqual(await sweepIdle(), 2);
+        assert.strictEqual(await reapIdle(), 2);
         assert.deepStrictEqual(a.results, [{ status: 'released' }]);
         assert.deepStrictEqual(b.results, [{ status: 'released' }]);
         assert.deepStrictEqual([...pendingSessionIds()], []);

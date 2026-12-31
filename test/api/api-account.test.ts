@@ -8,7 +8,7 @@
  * 404 or a 500 — the chip has a signed-out state, not an error state.
  *
  * `SHOW_USAGE` stays **false** in every case but the one that is about it:
- * `getCachedUsageState()` reaches the developer's own keychain and the network,
+ * the usage cycle's `state()` reaches the developer's own keychain and the network,
  * and no test may pass or fail on whether their token happens to be valid.
  */
 
