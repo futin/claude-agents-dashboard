@@ -63,12 +63,12 @@ It must not clear or reuse the state of a full git-sync run in progress on the s
 It cannot remove the folder it runs in: `finish` would find the session's own process there and refuse. So on a yes:
 
 - **Entered with EnterWorktree:** leave with `ExitWorktree`, `keep`, then run `finish`.
-- **Desktop app:** move the session to the main checkout with the app's change-directory tool, which takes effect when the turn ends. `finish` runs on the
-  next message; the session says so.
-- **Anything else,** such as a terminal started in the worktree: say that the folder stays until the session is closed, and that the nightly run takes it.
+- **Anything else,** a desktop session or a terminal started in the worktree: say that the folder stays until the session is closed, and that the nightly run
+  takes it. The branch stays with it, because git cannot delete a branch that a worktree has checked out.
 
-**To prove first, before the rest is built:** that a moved desktop session no longer counts as a process in the old worktree. If it does, the desktop case gets
-the third answer.
+**Why the desktop app gets no answer of its own** (probed 2026-12-31, app build of that day). Its change-directory tool does move the CLI process, but the app
+starts that process through a helper, `Claude.app/Contents/Helpers/disclaimer`, whose own working directory stays in the old folder for as long as the process
+lives, so `finish` still finds a process there. For a session in a worktree the app made itself, the app refuses the move outright.
 
 ## 4. Tests and docs
 
