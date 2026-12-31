@@ -9,7 +9,8 @@
  *   2. this toggle (UI)       — am I accepting remote answers right now?
  *   3. keyboard idle (hook)   — am I actually away from the desk? Checked by
  *                               `ask-remote-hook.sh`, so a question at your desk
- *                               always goes straight to the terminal dialog.
+ *                               goes straight to the terminal dialog, unless this
+ *                               server started the session: it has no dialog.
  *
  * The toggle is persisted because `tsx watch` restarts the server on every edit
  * and a switch you flipped before walking away must survive that. The write fails

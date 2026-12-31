@@ -90,7 +90,7 @@ Above 615 (the installed 630 less the hooks' 15s margin), it warns and names the
                       <span>
                         Above {MAX_COVERED_ANSWER_SECS}s the CLI kills the hook before the window closes, unless you also raise{' '}
                         <code>timeout</code> on the hook entry in <code>~/.claude/settings.json</code> to at least{' '}
-                        <code>{requiredHookTimeout(server.state.answerSecs)}</code>. Until then it falls back to the terminal dialog early.
+                        <code>{requiredHookTimeout(server.state.answerSecs)}</code>. Until then the wait ends early.
                       </span>
                     </div>
                   )}
@@ -99,7 +99,7 @@ Above 615 (the installed 630 less the hooks' 15s margin), it warns and names the
 Meanwhile the server clamps to a *wider* bound:
 
 ```ts
-// server/lib/settings.ts:60-63
+// server/lib/settings.ts:64-67
 export const DEFAULT_ANSWER_SECS = 600;
 /** Mirrors `MIN_TIMEOUT_MS` / `MAX_TIMEOUT_MS` in `pending.ts` — the same window. */
 export const MIN_ANSWER_SECS = 5;
@@ -163,7 +163,7 @@ Docker, CI, a second dashboard on another port. But a silently-losing UI control
 experience, so the server *detects* the override and the UI says so:
 
 ```ts
-// server/lib/settings.ts:302
+// server/lib/settings.ts:306
 export function detectEnvOverride(name: string, homeDir?: string): EnvOverride | null {
 ```
 

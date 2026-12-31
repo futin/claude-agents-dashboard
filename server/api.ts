@@ -984,7 +984,7 @@ export async function serveRemoteAnswerToggle(
  *
  * Any non-200 makes the hook exit 0, i.e. the terminal dialog appears — so every
  * rejection below degrades to the pre-feature behaviour rather than blocking the
- * session. The id is checked against the enumerated transcript list, never joined
+ * session; one with no dialog goes on without an answer. The id is checked against the enumerated transcript list, never joined
  * into a path (same rule as the read endpoints).
  */
 export async function serveQuestionWait(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {

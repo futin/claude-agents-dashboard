@@ -7,10 +7,13 @@
  * *separate process* has to agree on can live here. The hooks read two:
  *
  *   `idleSecs`   — how long you must be away from the keyboard before the
- *                  remote-answer hooks stop handing questions to the terminal.
+ *                  remote-answer hooks stop handing questions to the terminal
+ *                  (one from a session this server started is offered here at
+ *                  the desk too: it has no terminal).
  *   `answerSecs` — how long a question (or plan) then stays answerable in the
  *                  dashboard before the hook gives up and the terminal dialog
- *                  appears instead. The hooks' wait window.
+ *                  appears instead, or, in a session with none, the model is
+ *                  told that nobody answered. The hooks' wait window.
  *
  * Plus `pinnedProjects` (#161): shared by every device, and read by the server
  * itself rather than a hook, so it cannot live in localStorage either. It has

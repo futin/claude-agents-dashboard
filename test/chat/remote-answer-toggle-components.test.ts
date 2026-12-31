@@ -18,6 +18,7 @@ export async function run(): Promise<number> {
   console.log('\n=== remote answer toggle component ===\n');
   const dom: Dom = installDom();
   const { RemoteAnswerToggle } = await import('../../client/src/components/RemoteAnswerToggle.js');
+  const { DASHBOARD_SESSION, REMOTE_OFF_TEXT } = await import('../../client/src/lib/remoteAnswerText.js');
   const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
@@ -45,6 +46,7 @@ export async function run(): Promise<number> {
       const sw = $<HTMLButtonElement>(m.container, 'button.ra-switch');
       assert.deepStrictEqual([sw.className, sw.getAttribute('role'), sw.getAttribute('aria-checked'), sw.disabled], ['ra-switch on', 'switch', 'true', false]);
       assert.ok(sw.getAttribute('title')!.startsWith('On: a question asked while you are away'));
+      assert.ok(sw.getAttribute('title')!.includes(DASHBOARD_SESSION), 'names the session that has no terminal (#1046)');
       assert.ok(sw.querySelector('.ra-track i') !== null);
       assert.deepStrictEqual(warns(m.container), []);
       await m.unmount();
@@ -54,7 +56,8 @@ export async function run(): Promise<number> {
       const m = await mount(control({ state: health({ enabled: false, persisted: false }) }));
       const sw = $(m.container, 'button.ra-switch');
       assert.deepStrictEqual([sw.className, sw.getAttribute('aria-checked'), sw.getAttribute('title')],
-        ['ra-switch', 'false', 'Off: every question goes to the terminal dialog.']);
+        ['ra-switch', 'false', REMOTE_OFF_TEXT]);
+      assert.ok(REMOTE_OFF_TEXT.includes(DASHBOARD_SESSION), 'names the session that has no terminal (#1046)');
       assert.deepStrictEqual(warns(m.container), []);
       await m.unmount();
     }));
