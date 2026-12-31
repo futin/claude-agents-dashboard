@@ -12,7 +12,8 @@ import {
   FIELDS, UNREADABLE, cronFor, defaultTimeoutText, fmValue, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, setKey, switchPreset, timeoutAmountEdit, timeoutUnitView, timeoutWithUnit, validMinute, validTime, visibleFields
 } from '../../client/src/lib/routineForm.js';
 import { jobTemplate, setRepos } from '../../client/src/lib/routines.js';
-import { KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, matchPin, parseJob } from '../../shared/routine-file.js';
+import { KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, checkPins, matchPin, parseJob } from '../../shared/routine-file.js';
+import type { JobError } from '../../shared/routine-file.js';
 import type { FieldId, Schedule } from '../../client/src/lib/routineForm.js';
 import { findRepoRoot } from '../guards/docs-links.test.js';
 
@@ -496,24 +497,50 @@ export function run(): number {
     assert.deepStrictEqual(visibleFields(null), ['schedule', 'repos', 'limits']);
   });
 
+  /** The validator's own errors for `text`, so a case holds no message text of its own. */
+  const errorsOf = (text: string) => parseJob('a', text, 'mac').errors;
+  const claudeFile = (...extra: string[]): string => ['---', 'cron: 0 7 * * *', 'run: claude', ...extra, '---', 'hi', ''].join('\n');
+  const shellFile = (...body: string[]): string => ['---', 'cron: 0 7 * * *', 'run: shell', '---', ...body, ''].join('\n');
+  /** Every error of `text` lands in the one row `field`, and none in `rest`. */
+  const allIn = (text: string, errors: JobError[], kind: 'claude' | 'shell', field: FieldId): void => {
+    assert.strictEqual(errors.length, 1, JSON.stringify(errors));
+    assert.deepStrictEqual(routeErrors(text, errors, kind), { byField: { [field]: errors }, rest: [] });
+  };
+
+  t('routeErrors: what the validator reports about a missing part goes to that part\'s row', () => {
+    const noCron = claudeFile().replace('cron: 0 7 * * *\n', '');
+    allIn(noCron, errorsOf(noCron), 'claude', 'schedule');
+    const noPrompt = claudeFile().replace('hi\n', '');
+    allIn(noPrompt, errorsOf(noPrompt), 'claude', 'prompt');
+    const noBlock = shellFile('just prose');
+    allIn(noBlock, errorsOf(noBlock), 'shell', 'script');
+    const openBlock = shellFile('x', '```bash', 'one');
+    allIn(openBlock, errorsOf(openBlock), 'shell', 'script');
+  });
+
+  t('routeErrors: a repo name two listed pins share is the Repos row\'s error', () => {
+    const text = claudeFile('foreach: [api]');
+    const { job } = parseJob('a', text, 'mac');
+    assert.ok(job);
+    const pins = ['dir-a', 'dir-b'].map(dirName => ({ dirName, name: 'api', path: `/r/${dirName}`, listed: true }));
+    allIn(text, checkPins(job, pins), 'claude', 'repos');
+  });
+
   t('routeErrors: owned lines go to their row, hidden rows and unowned lines to rest', () => {
     const e = (line: number, message: string) => ({ line, message });
     const model = e(lineOf(SKILL, 'model:'), 'model must be one token');
-    const prompt = e(0, 'claude job needs a prompt');
-    const cron0 = e(0, 'cron is required');
     const comment = e(lineOf(SKILL, '# cwd:'), 'x');
+    const whole = e(0, 'run is required');
     const cron = e(2, 'cron: bad');
-    const r = routeErrors(SKILL, [model, prompt, cron0, comment, cron], 'claude');
-    assert.deepStrictEqual(r.byField, { model: [model], prompt: [prompt], schedule: [cron0, cron] });
-    assert.deepStrictEqual(r.rest, [comment]);
+    const r = routeErrors(SKILL, [model, comment, whole, cron], 'claude');
+    assert.deepStrictEqual(r.byField, { model: [model], schedule: [cron] });
+    assert.deepStrictEqual(r.rest, [comment, whole]);
+    assert.deepStrictEqual(routeErrors(SKILL, [model], 'shell'), { byField: {}, rest: [model] });
 
-    const bash = e(5, 'shell job needs a ```bash block');
-    const shellModel = e(lineOf(SKILL, 'model:'), 'model must be one token');
-    const rs = routeErrors(SKILL, [bash, shellModel], 'shell');
-    assert.deepStrictEqual(rs.byField, { script: [bash] });
-    assert.deepStrictEqual(rs.rest, [shellModel]);
-
-    assert.deepStrictEqual(routeErrors(SKILL, [prompt], 'shell'), { byField: {}, rest: [prompt] });
+    const noPrompt = claudeFile().replace('hi\n', '');
+    const prompt = errorsOf(noPrompt);
+    assert.strictEqual(prompt.length, 1);
+    assert.deepStrictEqual(routeErrors(noPrompt, prompt, 'shell'), { byField: {}, rest: prompt });
   });
 
   t('routeErrors: an error on each key\'s line lands in the row that shows the key; run and enabled have no row', () => {

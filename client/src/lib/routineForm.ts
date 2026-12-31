@@ -5,7 +5,7 @@
  */
 import { describeCron, isManualCron, parseCron } from '../../../shared/cron';
 import { frontmatterFence, frontmatterKeyIndex, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
-import { DEFAULT_TIMEOUT_MS, KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, fileEntry, inlineList as inlineItems, matchPin, readKey, scriptBlock, scriptFenceLength, type JobError, type PinSnapshot } from '../../../shared/routine-file';
+import { DEFAULT_TIMEOUT_MS, KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, fileEntry, inlineList as inlineItems, matchPin, readKey, scriptBlock, scriptFenceLength, type JobError, type JobErrorField, type PinSnapshot } from '../../../shared/routine-file';
 import { entryPin, pinLabels, readForeach, setRepos, type ForeachMode, type PinLabel } from './routines';
 
 export type FormKind = 'shell' | 'claude' | null;
@@ -583,9 +583,13 @@ export const FIELDS: {
 /** Which row owns a frontmatter key's line, read off each field's `keys`. */
 const OWNER: Record<string, FieldId> = Object.fromEntries(Object.values(FIELDS).flatMap(f => f.keys.map(key => [key, f.id])));
 
+/** Which row shows an error that names its field. */
+const FIELD_ROW: Record<JobErrorField, FieldId> = { cron: 'schedule', foreach: 'repos', prompt: 'prompt', script: 'script' };
+
 /**
- * Hand each validator error to the row that owns its line (§Validation in rows). Three errors are matched by message, since the validator pins them to
- * line 0 or to the `run:` line — `cron is required` (a blank Custom removes the line) and the two body ones; an error a hidden row would own, or on a line no row owns, goes to `rest` so a disabled Save always shows its reason.
+ * Hand each validator error to its row (§Validation in rows): the one its `field` names, which the validator sets where the line cannot say it (a blank Custom
+ * removes the `cron:` line, a body has no key, a pin check has no position), else the one that owns its line. An error a hidden row would own, or on a line no
+ * row owns, goes to `rest` so a disabled Save always shows its reason.
  */
 export function routeErrors(text: string, errors: JobError[], kind: FormKind): { byField: Partial<Record<FieldId, JobError[]>>; rest: JobError[] } {
   const d = doc(text);
@@ -594,9 +598,7 @@ export function routeErrors(text: string, errors: JobError[], kind: FormKind): {
   const rest: JobError[] = [];
   for (const err of errors) {
     let owner: FieldId | undefined;
-    if (err.message === 'cron is required') owner = 'schedule';
-    else if (err.message === 'claude job needs a prompt') owner = 'prompt';
-    else if (err.message === 'shell job needs a ```bash block') owner = 'script';
+    if (err.field) owner = FIELD_ROW[err.field];
     else if (d && err.line > 1 && err.line - 1 < d.close) {
       const key = /^([A-Za-z0-9_-]+):/.exec(d.lines[err.line - 1])?.[1];
       owner = key === undefined ? undefined : OWNER[key];

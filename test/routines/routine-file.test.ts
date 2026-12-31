@@ -132,7 +132,7 @@ export function run(): number {
 
   if (test('run: shell without a bash fence is an error at the run line', () => {
     const text = ['---', 'cron: "0 9 * * *"', 'run: shell', '---', 'just prose', ''].join('\n');
-    assert.deepStrictEqual(errs('a', text), [{ line: 3, message: 'shell job needs a ```bash block' }]);
+    assert.deepStrictEqual(errs('a', text), [{ line: 3, message: 'shell job needs a ```bash block', field: 'script' }]);
   })) p++; else f++;
 
   if (test('run: shell body with a fence -> script is the fence inner text; body is the whole body', () => {
@@ -145,7 +145,7 @@ export function run(): number {
     const two = ['---', 'cron: "0 9 * * *"', 'run: shell', '---', '```bash', 'one', '```', '```bash', 'two', '```'].join('\n');
     assert.strictEqual(must('a', two).script, 'one');
     const open = ['---', 'cron: "0 9 * * *"', 'run: shell', '---', 'x', '```bash', 'one'].join('\n');
-    assert.deepStrictEqual(errs('a', open), [{ line: 6, message: 'shell job needs a ```bash block' }]);
+    assert.deepStrictEqual(errs('a', open), [{ line: 6, message: 'shell job needs a ```bash block', field: 'script' }]);
   })) p++; else f++;
 
   /** A shell job whose body is `body`; the body starts at line 5. */
@@ -163,7 +163,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('longer fence: a block of four closed only by a line of three is unclosed, an error at its opening line', () => {
-    assert.deepStrictEqual(errs('a', job('x', '````bash', 'one', '```')), [{ line: 6, message: 'shell job needs a ```bash block' }]);
+    assert.deepStrictEqual(errs('a', job('x', '````bash', 'one', '```')), [{ line: 6, message: 'shell job needs a ```bash block', field: 'script' }]);
   })) p++; else f++;
 
   if (test('longer fence: a first block of four wins over a second of three', () => {
@@ -248,7 +248,7 @@ export function run(): number {
 
   if (test('a claude job with an empty body is an error', () => {
     const text = ['---', 'cron: "0 9 * * *"', 'run: claude', '---', '', '  '].join('\n');
-    assert.deepStrictEqual(errs('a', text), [{ line: 0, message: 'claude job needs a prompt' }]);
+    assert.deepStrictEqual(errs('a', text), [{ line: 0, message: 'claude job needs a prompt', field: 'prompt' }]);
   })) p++; else f++;
 
   if (test('no frontmatter / unclosed frontmatter are line-0 errors', () => {
@@ -296,7 +296,7 @@ export function run(): number {
 
   if (test('an absent cron line is still "cron is required", so a forgotten line does not become Manual', () => {
     const text = ['---', 'run: claude', '---', 'x'].join('\n');
-    assert.deepStrictEqual(errs('a', text), [{ line: 0, message: 'cron is required' }]);
+    assert.deepStrictEqual(errs('a', text), [{ line: 0, message: 'cron is required', field: 'cron' }]);
   })) p++; else f++;
 
   if (test('cron: Manual is not manual: five-fields error at the cron line', () => {
@@ -322,7 +322,7 @@ export function run(): number {
   if (test('checkPins: two pins named lookout is one ambiguity error naming both dirNames', () => {
     assert.deepStrictEqual(
       checkPins(withForeach(['lookout']), [pin('dir-a', 'lookout'), pin('dir-b', 'lookout')]),
-      [{ line: 0, message: 'foreach: lookout is ambiguous here (dir-a, dir-b); use the dirName' }],
+      [{ line: 0, message: 'foreach: lookout is ambiguous here (dir-a, dir-b); use the dirName', field: 'foreach' }],
     );
   })) p++; else f++;
 

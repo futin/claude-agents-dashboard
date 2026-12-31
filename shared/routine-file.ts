@@ -10,8 +10,13 @@ import type { RoutineJob } from './types.js';
 
 export { unquote };
 
-/** `line` is 1-based in the whole file (the opening `---` is line 1); 0 means the file as a whole. */
-export interface JobError { line: number; message: string }
+/** What an error is about when its line cannot say so: a missing `cron:`, a pin check with no file position, or the body. */
+export type JobErrorField = 'cron' | 'foreach' | 'prompt' | 'script';
+
+/**
+ * `line` is 1-based in the whole file (the opening `---` is line 1); 0 means the file as a whole. `field` is set only where the line does not name the field.
+ */
+export interface JobError { line: number; message: string; field?: JobErrorField }
 
 export interface PinSnapshot { dirName: string; name: string; path: string | null; listed: boolean }
 
@@ -170,7 +175,7 @@ const isIndented = (l: string): boolean => /^\s+\S/.test(l) && !isComment(l);
 
 export function parseJob(name: string, text: string, machine: 'mac' | 'wsl'): ParsedJob {
   const errors: JobError[] = [];
-  const push = (line: number, message: string): void => { errors.push({ line, message }); };
+  const push = (line: number, message: string, field?: JobErrorField): void => { errors.push(field ? { line, message, field } : { line, message }); };
   const done = (job: RoutineJob | null): ParsedJob => ({ job: errors.length === 0 ? job : null, errors });
 
   if (!NAME_RE.test(name)) push(0, 'name must match [a-z0-9-]+');
@@ -252,7 +257,7 @@ export function parseJob(name: string, text: string, machine: 'mac' | 'wsl'): Pa
       if (!r.ok) push(cronE.line, r.error);
       else cron = cronE.value;
     }
-  } else if (!seen.has('cron')) push(0, 'cron is required');
+  } else if (!seen.has('cron')) push(0, 'cron is required', 'cron');
 
   // run
   let runKind: 'shell' | 'claude' | null = null;
@@ -334,10 +339,10 @@ export function parseJob(name: string, text: string, machine: 'mac' | 'wsl'): Pa
   let script: string | null = null;
   if (runKind === 'shell') {
     const block = scriptBlock(bodyLines);
-    if (!block) push(seen.get('run')?.line ?? 0, 'shell job needs a ```bash block');
-    else if (block.close === -1) push(end + 1 + block.open + 1, 'shell job needs a ```bash block');
+    if (!block) push(seen.get('run')?.line ?? 0, 'shell job needs a ```bash block', 'script');
+    else if (block.close === -1) push(end + 1 + block.open + 1, 'shell job needs a ```bash block', 'script');
     else script = bodyLines.slice(block.open + 1, block.close).join('\n');
-  } else if (runKind === 'claude' && body === '') push(0, 'claude job needs a prompt');
+  } else if (runKind === 'claude' && body === '') push(0, 'claude job needs a prompt', 'prompt');
 
   errors.sort((a, b) => a.line - b.line);
   if (errors.length > 0 || cron === null || runKind === null) return done(null);
@@ -373,7 +378,8 @@ export function fileEntry(pin: PinSnapshot, pins: PinSnapshot[]): string {
 
 /**
  * Ambiguity check for `foreach: [names]`: a name shared by two listed pins cannot say which repo is meant, so the file must use a dirName. A name
- * matching no listed pin is not an error here — the wrapper skips it as `not pinned` on a machine that lacks it. Line 0: pins carry no file position.
+ * matching no listed pin is not an error here — the wrapper skips it as `not pinned` on a machine that lacks it.
+ * Line 0: pins carry no file position, so `field` names the key.
  */
 export function checkPins(job: RoutineJob, pins: PinSnapshot[]): JobError[] {
   if (!Array.isArray(job.foreach)) return [];
@@ -381,7 +387,7 @@ export function checkPins(job: RoutineJob, pins: PinSnapshot[]): JobError[] {
   for (const entry of job.foreach) {
     const hit = matchPin(entry, pins);
     if (hit && 'ambiguous' in hit) {
-      errors.push({ line: 0, message: `foreach: ${entry} is ambiguous here (${hit.ambiguous.map((p) => p.dirName).join(', ')}); use the dirName` });
+      errors.push({ line: 0, message: `foreach: ${entry} is ambiguous here (${hit.ambiguous.map((p) => p.dirName).join(', ')}); use the dirName`, field: 'foreach' });
     }
   }
   return errors;
