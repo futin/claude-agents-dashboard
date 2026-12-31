@@ -483,6 +483,7 @@ test('T11.13b #598 mirror: the remote tip\'s M4 label is re-proved live, so a PR
 
 test('T11.14 R16: the local and remote tips are proved independently, each against origin/<trunk>', (t) => {
   const w = world(t)
+  w.ghKnows({}) // the copy on origin goes only when GitHub says that no open PR is based on it (R83)
   // x: the local tip is merged into origin main, the other box then pushed one more commit onto origin/x.
   const xLocal = branch(w, 'x', { push: true })
   // y: the remote tip is merged into origin main, this box then committed once more onto local y.
@@ -612,6 +613,7 @@ const applyStateOf = (w) => JSON.parse(fs.readFileSync(path.join(w.a, '.git', 'g
 
 test('T11.18 a non-git error after one deletion is failed/internal, and the deletion keeps its recovery line (R36)', (t) => {
   const w = world(t)
+  w.ghKnows({}) // the copy on origin goes only when GitHub says that no open PR is based on it (R83)
   const tip = branch(w, 'gone', { push: true })
   surveyOf(w)
   w.git(w.a, 'checkout', '--detach')
@@ -975,6 +977,7 @@ test('B4.10 a downgraded repo never pushes a carry branch', (t) => {
 // #942, R55: one timeout ends the network part of the run. Each hung push may take the whole network timeout, so a plan with many of them took an hour.
 test('T11.23 network-timeout: after one remote deletion that timed out no other network action starts, and a local one still runs', (t) => {
   const w = world(t)
+  w.ghKnows({}) // the copy on origin goes only when GitHub says that no open PR is based on it (R83)
   const names = ['r1', 'r2', 'r3', 'r4']
   const tips = Object.fromEntries(names.map((name) => [name, branch(w, name, { push: true })]))
   const old = branch(w, 'old')
@@ -1015,6 +1018,7 @@ test('T11.24 network-timeout: a push-branch and the carry are skipped too, with 
 
 test('T11.25 a push that is refused, not timed out, does not stop the next one', (t) => {
   const w = world(t)
+  w.ghKnows({}) // the copy on origin goes only when GitHub says that no open PR is based on it (R83)
   const tips = ['r1', 'r2'].map((name) => [name, branch(w, name, { push: true })])
   originHook(w, 'pre-receive', ['echo "refused by test hook" >&2', 'exit 1'])
   const json = applied(w, tips.map(([target, expectTip]) => ({ kind: 'delete-remote', target, expectTip, basis: 'picked' })))
@@ -1026,6 +1030,7 @@ test('T11.25 a push that is refused, not timed out, does not stop the next one',
 
 test('T11.26 killed apply: a kill during the second action leaves the first one in a partial apply.json, and report prints it', async (t) => {
   const w = world(t)
+  w.ghKnows({}) // the copy on origin goes only when GitHub says that no open PR is based on it (R83)
   const old = branch(w, 'old', { push: true })
   const gone = path.join(w.root, 'wt gone')
   w.git(w.a, 'worktree', 'add', '--detach', gone, 'main')
@@ -1172,6 +1177,7 @@ test('T11.38 LFS uploaded: carry-trunk sends the objects of the carry branch bef
 
 test('T11.39 not LFS: git-lfs is not called for a branch without filter=lfs or for a remote deletion, and is for one in a nested .gitattributes', (t) => {
   const w = world(t)
+  w.ghKnows({}) // the copy on origin goes only when GitHub says that no open PR is based on it (R83)
   const lfsCalls = w.stubLfs()
   const plain = branch(w, 'plain')
   const gone = lfsBranch(w, 'gone')

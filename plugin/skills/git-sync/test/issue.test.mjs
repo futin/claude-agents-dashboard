@@ -376,6 +376,7 @@ test('IS15 apply refuses a plan whose issue-done action lacks what it is checked
 })
 
 test('IS16 the whole way: worktree, origin copy and branch go, each with its recovery line, for one issue call and one PR call per branch', (t) => {
+  // The copy on origin costs one call more: is an open PR based on it (R83)?
   const w = world(t)
   const { git, a } = w
   plant(w, { 'backlog/864': 10, 'backlog/865': 10 })
@@ -396,7 +397,9 @@ test('IS16 the whole way: worktree, origin copy and branch go, each with its rec
   ])
   const calls = w.calls().slice(before)
   assert.deepEqual(calls.filter(isIssueCall).map(askedNumbers), [[864], [865]])
-  assert.deepEqual(calls.filter((call) => !isIssueCall(call)).map((call) => call.argv.slice(0, 2)), [['pr', 'list'], ['pr', 'list']])
+  const prCalls = calls.filter((call) => !isIssueCall(call))
+  assert.deepEqual(prCalls.map((call) => call.argv.slice(0, 2)), [['pr', 'list'], ['pr', 'list'], ['pr', 'list']])
+  assert.deepEqual(prCalls.filter((call) => call.argv.includes('--base')).map((call) => call.argv[call.argv.indexOf('--base') + 1]), ['backlog/864'])
   assert.equal(fs.existsSync(tree), false)
   assert.deepEqual([branches(w, a), branches(w, w.origin)], [['main'], ['main']])
   const log = fs.readFileSync(path.join(a, '.git/git-sync/deleted.log'), 'utf8').trim().split('\n').map((line) => line.split('\t').slice(2))
@@ -501,7 +504,7 @@ test('IS18 gh gone between plan and apply: nothing is confirmed, so nothing goes
   fs.rmSync(path.join(w.root, 'stubs/gh'))
 
   assert.deepEqual(outcomes(phase(w, 'apply')).map(([kind, , status, reason]) => [kind, status, reason]), [
-    ['remove-worktree', 'skipped', 'issue-not-confirmed'], ['delete-remote', 'skipped', 'checked-out-in-worktree'],
+    ['remove-worktree', 'skipped', 'issue-not-confirmed'], ['delete-remote', 'skipped', 'pr-base-unknown'],
     ['delete-local', 'skipped', 'checked-out-in-worktree'],
   ])
   assert.deepEqual([branches(w, w.a), branches(w, w.origin)], [['backlog/864', 'main'], ['backlog/864', 'main']])

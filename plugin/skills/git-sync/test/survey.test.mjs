@@ -100,6 +100,7 @@ test('T7.3 a branch only the other box pushed is a remote-only active record', (
 
 test('T7.4 merged only when every present tip is proven (Review Focus 1)', (t) => {
   const w = world(t)
+  w.ghKnows({}) // without an answer, no branch with a copy on origin is offered (R83)
   // This box merged `feat`, then the other box pushed one more commit onto origin/feat: the remote tip holds unmerged work.
   branch(w, 'feat', { push: true })
   w.git(w.a, 'merge', '--ff-only', 'feat')
