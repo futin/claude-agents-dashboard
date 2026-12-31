@@ -92,7 +92,7 @@ is registered on `SessionStart` too and prints again there. A marker that cannot
 
 ## Install
 
-`pnpm hooks:install` covers this hook and the other six
+`pnpm hooks:install` covers this hook and the other seven
 ([hooks-setup](../workflows/hooks-setup.md)); by hand it is:
 
 ```bash

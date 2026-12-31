@@ -851,3 +851,28 @@ Rulings made while the tasks were implemented that change behaviour this spec de
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
+
+## 17. `finish`: one merged branch, outside a run
+
+`git-sync.mjs finish <branch>` removes one merged branch, its worktrees and its copy on `origin`. It is no phase of §4 and asks no question: the caller asks
+the user first, and calls it only on a yes. It runs from the main checkout; a linked worktree is refused (`linked-worktree`).
+
+**Shared with `survey` and `apply`.** It fetches `origin`, then judges that one branch as `survey` does, and runs `apply`'s own removal and deletion steps,
+which prove everything again right before they act (§10).
+
+**Its own rules:**
+
+- The merge is proved against `origin/<trunk>`, as for a PR-only trunk: it neither syncs the local trunk nor pushes it.
+- Only a `merged` branch goes. `superseded`, stale and done-issue branches stay.
+- The yes stands in for the decision round, so a worktree used in the last 24 hours may go. All else that keeps a branch still keeps it: an open PR on it or
+  based on it, a locked or dirty worktree (ignored files that count included), a process in the worktree, a git operation in progress, the main checkout.
+- A worktree goes without `--force`. It runs no `worktree prune`, which would reach other branches' worktrees. When a removal does not happen, no copy of the
+  branch is deleted. The copy on `origin` also stays when the local branch has moved.
+- It never checks out, rebases, commits or pushes the trunk, runs no checks, and touches no other branch, worktree or stash.
+
+**Answer.** The usual JSON envelope with `finished`, `kept` (`{reason, detail}`, or null), `results` and `recovery`. Each deletion is appended to
+`deleted.log`, as in invariant 7.
+
+**No state file.** A full run may be part-way in the same state dir, between `survey` and `report`. So `finish` neither reads nor writes that run's state,
+its own envelope included: a later phase or the report would otherwise act on, or print, what another call saw. The one thing it adds there is the
+`deleted.log` lines, which are a ledger across runs.

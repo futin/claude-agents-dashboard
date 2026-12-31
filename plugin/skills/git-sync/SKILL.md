@@ -210,7 +210,9 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 ## One merged branch, outside a run
 
 `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" finish <branch>`, run from the main checkout, removes one merged branch with
-its worktrees and its copy on `origin`. Call it only after the user said yes to removing that branch. It is no phase of a full run and writes no state file, so never run `report` after
+its worktrees and its copy on `origin`. Call it only after the user said yes to removing that branch.
+The dashboard's `merged-offer.sh` hook asks for that after a session's PR is merged. Run the command it gives as written: it names the `git-sync.mjs` of the
+hook's own checkout. It is no phase of a full run and writes no state file, so never run `report` after
 it, whatever it answers: relay its `recovery` commands, and when `kept` is not null, say from `kept.detail` why something stayed (a plain sentence, or
 git's own message when a step failed; `kept.reason` is its code), and leave that as it is.
 

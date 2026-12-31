@@ -53,7 +53,7 @@ that you edited `.env` rather than `.env.example`.
 arrive on hooks you may already have; this one has nothing to ride on, because a finished
 turn registers nothing with the dashboard.
 
-> `pnpm hooks:install` installs this hook along with the other six — `stop-failure-hook.sh`, the *turn failed* push, among them —
+> `pnpm hooks:install` installs this hook along with the other seven — `stop-failure-hook.sh`, the *turn failed* push, among them —
 > see [hooks-setup](hooks-setup.md).
 
 ```bash
