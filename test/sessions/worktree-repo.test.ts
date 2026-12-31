@@ -155,6 +155,18 @@ export async function run(): Promise<number> {
     assert.strictEqual(repoNameFor(wt), 'my-repo');
   })) p++; else f++;
 
+  if (test('the null of a main checkout is held like a name, until the memo is cleared', () => {
+    const repo = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cad-wtrepo-')), 'main-repo');
+    const dotGit = path.join(repo, '.git');
+    fs.mkdirSync(dotGit, { recursive: true });
+    assert.strictEqual(repoNameFor(repo), null);
+    fs.rmdirSync(dotGit);
+    fs.writeFileSync(dotGit, 'gitdir: /nowhere/moved/.git/worktrees/zen\n');
+    assert.strictEqual(repoNameFor(repo), null);
+    clearRepoNameMemo();
+    assert.strictEqual(repoNameFor(repo), 'moved');
+  })) p++; else f++;
+
   if (await testAsync('the warm answers as the read does, and what it has read is not read again', async () => {
     const wt = layout(repoGit => path.join(repoGit, 'worktrees', 'zen'));
     const main = path.join(path.dirname(path.dirname(wt)), 'my-repo');

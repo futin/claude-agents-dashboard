@@ -401,6 +401,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('a login folder we may not enter stops the pin only for an account found nowhere else (#949)', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const s = twoLogins();
     const old = path.join(s.home, '.claude-old');
     fs.mkdirSync(old);
@@ -418,6 +419,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('a launch log we may not read does not stop the pin: it goes by the owner until the log can be read (#949)', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     const s = twoLogins();
     recordLaunch({ sessionId: 's1', accountUuid: SECOND, atMs: 1000 }, s.home);
     const log = path.join(s.home, '.claude', 'dashboard', 'account-launches.jsonl');
@@ -431,6 +433,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('a settings file we may not read counts as empty and does not stop the pin (#949)', () => {
+    if (process.getuid?.() === 0) { console.log('    (skipped: root ignores file modes)'); return; }
     for (const locked of ['settings.local.json', 'managed', 'the folder']) {
       const s = sandbox();
       write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 200000 });

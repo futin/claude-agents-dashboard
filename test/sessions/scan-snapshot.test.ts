@@ -54,8 +54,8 @@ function resetInjected(): void {
 }
 
 /** `fn` in a server whose injected stores start empty and are emptied again, whatever the case does. */
-async function withInjected(fn: Parameters<typeof withServer>[1]): Promise<void> {
-  await withServer(ENV, async h => {
+async function withInjected(fn: Parameters<typeof withServer>[1], env = ENV): Promise<void> {
+  await withServer(env, async h => {
     resetInjected();
     try { await fn(h); } finally { resetInjected(); }
   });
@@ -366,6 +366,24 @@ export async function run(): Promise<number> {
         assert.deepStrictEqual(calls, { comm: 1, args: 1, lsof: 1 });
       } finally { setProbeExec(null); resetProcProbeCache(); }
     });
+  }));
+
+  check(await testAsync('with the process probe on, sessionStatus says what the list says: working where a claude runs, idle where none does', async () => {
+    await withInjected(async h => {
+      const timestamp = new Date(Date.now() - 60_000).toISOString();
+      for (const [id, cwd] of [['p-live', h.home], ['p-gone', '/x/gone']] as const) {
+        h.plant(id, [{ ...(userRecord(`${id}-u1`, 'hello', cwd) as object), timestamp }]);
+      }
+      resetProcProbeCache();
+      setProbeExec(async (bin, args) => ({
+        code: 0, signal: null, stdout: bin === 'lsof' ? `p12\nn${h.home}\n` : args.includes('pid=,comm=') ? '12 claude\n' : ''
+      }));
+      try {
+        const listed = Object.fromEntries((await scanSnapshot(h.cfg)).sessions.map(s => [s.id, s.status]));
+        assert.deepStrictEqual(listed, { 'p-live': 'working', 'p-gone': 'idle' });
+        assert.deepStrictEqual(await statusesOf(h.cfg, ['p-live', 'p-gone']), listed);
+      } finally { setProbeExec(null); resetProcProbeCache(); }
+    }, PROBE_ENV);
   }));
 
   check(await testAsync('a scan that rejects still answers 200 with the error snapshot, and no rejection escapes', async () => {

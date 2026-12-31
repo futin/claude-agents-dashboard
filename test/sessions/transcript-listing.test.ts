@@ -55,6 +55,15 @@ export function run(): number {
     });
   })) p++; else f++;
 
+  if (test('a clock that steps back walks again: a listing from the future has no age', () => {
+    withRoot((root, write) => {
+      write('-p', 'a');
+      sharedListing(root, T);
+      write('-p', 'b');
+      assert.deepStrictEqual(sharedListing(root, T - 1).map(r => r.id).sort(), ['a', 'b']);
+    });
+  })) p++; else f++;
+
   if (test('maxAgeMs narrows the window: the default serves a 1.5 s-old listing, a 1 s max walks again', () => {
     withRoot((root, write) => {
       write('-p', 'a');
