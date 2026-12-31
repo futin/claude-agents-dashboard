@@ -1114,3 +1114,42 @@ test('T3.63 when git refuses the narrowed add, the full one runs: a sparse check
   sparseFile(path.join(w.a, 'node_modules', 'f.js'), 1)
   assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail, { hits: [{ path: 'node_modules/', reason: 'junk-path', files: 1 }] })
 })
+
+// Overwrites `file`, whose content git has just written into the index, with `content` of the same size, and gives the file and the index one mtime: what an
+// edit in the second of the last index write leaves. git itself sees the edit, because the file is as new as the index. The ctime cannot be set, so git is
+// told not to look at it.
+function editInTheSecondOfTheIndex(w, file, content) {
+  const second = 1_700_000_000
+  const [onDisk, index] = [path.join(w.a, file), path.join(w.a, '.git', 'index')]
+  w.git(w.a, 'config', 'core.trustctime', 'false')
+  fs.utimesSync(onDisk, second, second)
+  w.git(w.a, 'update-index', '--refresh')
+  assert.equal(fs.statSync(onDisk).size, Buffer.byteLength(content), 'the edit keeps the size')
+  fs.writeFileSync(onDisk, content)
+  fs.utimesSync(onDisk, second, second)
+  fs.utimesSync(index, second, second)
+  assert.equal(w.git(w.a, 'diff-files', '--name-only'), file, 'git sees the edit through the index itself')
+}
+
+test('T3.64 a staged file edited at the same size in the second of the index write is staged as it is on disk (R44)', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, 'f.txt'), 'aaaa\n')
+  w.git(w.a, 'add', 'f.txt')
+  editInTheSecondOfTheIndex(w, 'f.txt', 'bbbb\n')
+
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.deepEqual(result.json.staged, ['f.txt'])
+  assert.equal(w.git(w.a, 'show', ':f.txt'), 'bbbb')
+  assert.equal(w.git(w.a, 'status', '--porcelain'), 'A  f.txt')
+})
+
+test('T3.65 a committed file edited like that is staged, not reported as a clean tree (R44)', (t) => {
+  const w = world(t)
+  w.commit(w.a, { file: 'f.txt', content: 'aaaa\n', msg: 'add f' })
+  editInTheSecondOfTheIndex(w, 'f.txt', 'bbbb\n')
+
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.deepEqual([result.json.staged, result.json.clean], [['f.txt'], false])
+  assert.equal(w.git(w.a, 'show', ':f.txt'), 'bbbb')
+  assert.equal(w.git(w.a, 'status', '--porcelain'), 'M  f.txt')
+})

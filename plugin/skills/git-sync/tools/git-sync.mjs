@@ -909,6 +909,16 @@ function objectQuarantine(store, name = 'tmp_objdir-git-sync') {
   }
 }
 
+// Copies the index file with its time, which is part of what it says: git trusts a file's recorded size and time only when the file is older than the index.
+// A copy with a time of its own is newer than all of them, and an edit of the same size in the second of the last index write would pass as no change.
+// Rounded down to the second, so that no build of git finds the copy newer than the index, and at least 1, because git reads 0 as "no time known".
+// Not 1, which `distrustTimes` sets where the files may be deleted afterwards: git would read every tracked file again, on each of the scan's passes.
+function copyIndex(index, copy) {
+  const second = Math.max(1, Math.floor(fs.statSync(index).mtimeMs / 1000))
+  fs.copyFileSync(index, copy)
+  fs.utimesSync(copy, second, second)
+}
+
 // Phase 1 (§4, §8). `repoOf()` is called for the same reason it backs preflight: no-origin/no-trunk
 // must refuse here too, not just when preflight happened to run first in this invocation — even
 // though this phase's own payload never touches the Repo fields.
@@ -939,7 +949,7 @@ function stageScan(ctx) {
   try {
     discardCopy()
     quarantine.open()
-    if (fs.existsSync(index)) fs.copyFileSync(index, copy)
+    if (fs.existsSync(index)) copyIndex(index, copy)
     const taken = fs.existsSync(copy) ? fs.readFileSync(copy) : null
     const scan = { ...ctx, env: { ...ctx.env, GIT_INDEX_FILE: copy, GIT_OBJECT_DIRECTORY: quarantine.dir } }
     const early = judgeBeforeAdd(scan)

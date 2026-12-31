@@ -617,6 +617,8 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   `<index>.lock` and refuses with `scan-failed` when another process has it, as `add -A` on the real index did, or when the index is no longer
   byte-identical to the one copied: a merge or a branch switch that finished during the scan moved HEAD too, and the copy would stage its reversal. An index an older version left fully staged cannot be told apart from the user's own staging
   and is left alone. Names and sizes are read in one git call each and contents in batches, never one launch per path.
+  The copy keeps the index's time, rounded down to the second (2026-12-31): with a newer one git trusted the recorded size and time of a file edited in the
+  second of the last index write, so its old content was staged, or the tree called clean, and the edit stayed hidden from `git status` afterwards.
 - R45 — the scan covers every commit the engine makes and every file in it (2026-12-24, #850). `stash-branch` committed what it had staged itself, with
   the user's hooks off and no scan, so a `.env` that stopped `stage-scan` and was then stashed reached origin through "Branch + push". `scanStaged` now
   runs in the temporary worktree before that commit; a hit is `skipped` / `secret-or-junk`, with up to five `<path> (<reason>)` in `detail` and never the
