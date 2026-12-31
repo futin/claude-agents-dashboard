@@ -4,10 +4,12 @@ import { ContinueOn } from './ContinueOn';
 import TokenPrompt from './TokenPrompt';
 import { NextStepChoices, OWN_REPLY_PLACEHOLDER, SuggestionChip, composerKeyDown } from './ComposerSuggestion';
 import MicButton from './MicButton';
+import { MinimisedPanel, PanelHead } from './PanelChrome';
 import { visibleSuggestion } from '../lib/composer';
 import type { DictationState } from '../hooks/useDictation';
 import { useSpawn } from '../hooks/useSpawn';
 import type { ContinueOffer } from '../lib/continueOn';
+import { collapsedSummary } from '../lib/panelCollapse';
 import { resumeErrorText } from '../lib/resume';
 import { PROMPT_CAP } from '../lib/spawnOptions';
 import type { Session, WrapUpNextStep } from '../../../shared/types';
@@ -59,10 +61,12 @@ export default function ResumePanel({ session, text, setText, dictation, onCompo
   };
   const offered = visibleSuggestion(suggestion, nextStep);
   const [sent, setSent] = useState(false);
+  const [minimised, setMinimised] = useState(false);
   const draft = text.trim() !== '';
   useEffect(() => { onDraft?.(draft); return () => onDraft?.(false); }, [draft, onDraft]);
 
-  useLayoutEffect(() => { onComposer(!sent); return () => onComposer(false); }, [sent, onComposer]);
+  const composing = !sent && !minimised;
+  useLayoutEffect(() => { onComposer(composing); return () => onComposer(false); }, [composing, onComposer]);
 
   useEffect(() => {
     if (!sent) return;
@@ -88,12 +92,20 @@ export default function ResumePanel({ session, text, setText, dictation, onCompo
     );
   }
 
+  if (minimised) {
+    return (
+      <MinimisedPanel
+        badge="session ended"
+        summary={collapsedSummary({ kind: 'resume' })}
+        tone="resume"
+        onExpand={() => setMinimised(false)}
+      />
+    );
+  }
+
   return (
     <div className="qpanel resume">
-      <div className="qp-head">
-        <span className="qp-badge">session ended</span>
-        <span className="qp-hint">send a follow-up to resume it</span>
-      </div>
+      <PanelHead badge="session ended" hint="send a follow-up to resume it" onMinimise={() => setMinimised(true)} locked={busy} />
 
       {continueOn && (
         <ContinueOn

@@ -2,8 +2,8 @@ import type { DictationState } from '../hooks/useDictation';
 import MicButton from './MicButton';
 
 /**
- * The mic of a take that no composer on screen shows: its window was minimised or ended, its reply was sent, or the resume box went. A recording always has a
- * stop button in sight, and a take that failed here says why until discard.
+ * The mic of a take that no composer on screen shows: its panel was minimised, its window ended, its reply was sent, or the resume box went. A recording always
+ * has a stop button in sight, and a take that failed here says why until discard.
  */
 export default function TakeRow({ dictation }: { dictation: DictationState }) {
   return (
