@@ -12,6 +12,7 @@ import type { FetchRunner } from './git-fetch.js';
 import { currentBranch, hasOrigin, repoIdentity, shortRefName } from './git-identity.js';
 import { tryLockRepo } from './git-locks.js';
 import { trunkOf } from './git-stats.js';
+import { scrubSecretText } from './redact.js';
 
 /** Longer than fetch-all's 30s: a push runs the user's pre-push hook, which may run a test suite. */
 export const QUICK_TIMEOUT_MS = 60_000;
@@ -41,6 +42,11 @@ const REJECTED = /^! \[[^\]]+\].* -> \S+\s+\((.*)\)$/;
 /** Lines that name an address or give advice, never a reason. */
 const NOT_A_REASON = /^(To|From|hint:)( |$)/;
 
+/** Why git refused, for the reply: {@link reasonLine} with secrets redacted, since a remote's address in it can hold a login (#1009). */
+export function gitReason(stderr: string, op: 'push' | 'merge' | 'fetch'): string {
+  return scrubSecretText(reasonLine(stderr, op));
+}
+
 /**
  * Why git refused, as one line read from its stderr, without the `error: ` / `fatal: ` prefix the UI would only repeat; `''` when git said nothing. Which
  * line says it depends on the operation:
@@ -50,7 +56,7 @@ const NOT_A_REASON = /^(To|From|hint:)( |$)/;
  * - a fetch: the first line that is not indented, since the indented ones are the refs it did move; git's own advice to prune goes on over two lines
  * - anything else: the first line
  */
-export function gitReason(stderr: string, op: 'push' | 'merge' | 'fetch'): string {
+function reasonLine(stderr: string, op: 'push' | 'merge' | 'fetch'): string {
   const raw = stderr.split('\n').filter(l => l.trim().length > 0);
   const lines = raw.map(l => l.trim());
   const plain = (l: string): string => l.replace(/^(error|fatal): /, '');

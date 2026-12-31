@@ -132,6 +132,9 @@ read-only Docker mount; `chmod 600`). It hands the header to curl through a file
 whole hold (`test/hooks/hooks-token.test.ts`). The hooks swallow a 403, so the server's `rejected write:` line on stderr is the only sign of a missing or wrong
 token file.
 
+The browser keeps the token in `localStorage`, in clear and with no expiry, on purpose (#1009): a script that runs in the dashboard's origin can already send
+every write from the page itself, so another store or an expiry would not stop it, while a phone would ask for the token again and again.
+
 HTTP + a static token is a tripwire, not real auth.
 `REMOTE_ANSWER=false` turns the feature off server-side. Over a tailnet the network
 itself is the perimeter, so `ANSWER_TOKEN` can stay empty unless you share the tailnet —

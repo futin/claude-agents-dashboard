@@ -8,7 +8,8 @@ import { useAnswerToken } from '../../hooks/useAnswerToken';
 import { useGone } from '../../hooks/useGone';
 import { useOverlayExit } from '../../hooks/useOverlayExit';
 import type { RoutineWriteControl } from '../../hooks/useRoutineWrite';
-import { boundedFetch, createLatest } from '../../lib/pollSeq';
+import { authHeaders } from '../../lib/answerToken';
+import { boundedFetch, createLatest, POLL_TIMEOUT_MS } from '../../lib/pollSeq';
 import { postWrite } from '../../lib/postWrite';
 import { drawerGate, unfinishedText } from '../../lib/routineDrawer';
 import { FIELDS, UNREADABLE, formKind, visibleFields } from '../../lib/routineForm';
@@ -28,7 +29,8 @@ const KINDS: Array<{ kind: JobKind; title: string; line: string; small: string }
  * New job and Edit job (spec §UI, screens 4–5): one drawer over one text, shown as Form (`JobRows`, a summary row per setting, each control rewriting
  * only its own lines) or File (the raw textarea). A Kind card opens that kind's own text, its template the first time. The text is checked against `/validate` as it is typed. An edit
  * whose file changed on disk since it was loaded (the row's `mtimeMs` moved) cannot be saved until it is reloaded; the save also sends the loaded
- * `mtimeMs`, so a change the last poll missed is the server's 409 `changed` rather than an overwrite. A non-owner sees the file read-only.
+ * `mtimeMs`, so a change the last poll missed is the server's 409 `changed` rather than an overwrite. A non-owner sees the file read-only,
+ * and so does a page that may not write: the server hides the secrets from it, so that text must never be saved (#1009).
  */
 export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, send, onClose, onLateFailure, gone = false }: {
   mode: 'new' | 'edit';
@@ -50,7 +52,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   const [text, setText] = useState(mode === 'new' ? jobTemplate('shell') : '');
   /** The text of every kind picked before, so going back to one shows it as it was left. Save sends `text`, the selected kind's, alone. */
   const kindTexts = useRef<Partial<Record<JobKind, string>>>({});
-  const [loaded, setLoaded] = useState<{ text: string; mtimeMs: number } | null>(null);
+  const [loaded, setLoaded] = useState<{ text: string; mtimeMs: number; redacted: boolean } | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [check, setCheck] = useState<RoutineValidateResponse | null>(null);
   // The text `check` answered, so the schedule hint never shows a next fire computed for an earlier schedule.
@@ -64,7 +66,8 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   const [asking, setAsking] = useState(confirmDelete);
   const [view, setView] = useState<'form' | 'file'>('form');
   const seq = useRef(0);
-  const readOnly = !ctl.owner;
+  const redacted = loaded?.redacted === true;
+  const readOnly = !ctl.owner || redacted;
   // A save closes the drawer when it is accepted, so what is typed while it is out would be lost: no field takes input until the reply.
   // Cancel, and Keep over a delete, stay on, so a slow server holds nobody in the drawer.
   const fieldsLocked = readOnly || saving;
@@ -72,24 +75,30 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
 
   // Reload stays live while a read is out, so two can overlap: only the newest may land, its failure included.
   const [reads] = useState(createLatest);
+  /** The token of the newest read. */
+  const readWith = useRef(token);
   const load = () => {
     if (!row) return;
     const mine = reads.next();
+    readWith.current = token;
     setLoadFailed(false);
-    boundedFetch(`/api/routines/${encodeURIComponent(row.name)}`)
+    boundedFetch(`/api/routines/${encodeURIComponent(row.name)}`, POLL_TIMEOUT_MS, authHeaders(token))
       .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json() as Promise<RoutineFile>; })
       .then(file => {
         if (!reads.isLatest(mine)) return;
         setText(file.text);
         setToolName('');
-        setLoaded({ text: file.text, mtimeMs: file.mtimeMs });
+        setLoaded({ text: file.text, mtimeMs: file.mtimeMs, redacted: file.redacted === true });
         setLoadFailed(false);
-        setServerErrors(null);
+        // What the raw file gives: the check below would judge the text with its secrets cut out.
+        setServerErrors(file.redacted ? file.errors : null);
         setFailure(null);
       })
       .catch(() => { if (reads.isLatest(mine)) setLoadFailed(true); });
   };
   useEffect(() => { if (mode === 'edit') load(); }, []);
+  // Another token may open what the last one could not, once each. Only a redacted reading, or none, is dropped for it: there are no edits in either.
+  useEffect(() => { if ((loaded ? loaded.redacted : loadFailed) && readWith.current !== token) load(); }, [loaded, loadFailed, token]);
 
   // Validate as typed; the seq drops an answer that a later keystroke already superseded.
   useEffect(() => {
@@ -116,9 +125,8 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   const sched = FIELDS.schedule.read(text);
   // A manual job installs nowhere, so New job's install-or-keep-paused choice means nothing for it: one Save, written enabled.
   const manual = sched !== UNREADABLE && sched.preset === 'manual';
-  const reading = mode === 'edit' && loaded === null
-    ? <span className="rtn-dsub">{loadFailed ? 'Couldn’t read the file.' : 'Reading the file…'}</span>
-    : null;
+  // Stands in for the fields until the file is read. A failed read leaves their place empty: the note with Reload below says it.
+  const reading = mode === 'edit' && loaded === null ? <span className="rtn-dsub">{loadFailed ? '' : 'Reading the file…'}</span> : null;
 
   const nameErr = mode === 'new' ? nameProblem(name, existing) : null;
   const errors = serverErrors ?? check?.errors ?? [];
@@ -126,7 +134,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   const toolsShown = visibleFields(formKind(text)).includes('tools') && FIELDS.tools.read(text) !== UNREADABLE;
   const unfinished = unfinishedText(toolsShown ? toolName : '', noDay);
   const gate = drawerGate({
-    mode, readOnly, locked: ctl.locked, saving, gone, rowMtimeMs: row?.mtimeMs ?? null, loaded, text, nameErr, errorCount: errors.length, unfinished
+    mode, readOnly, locked: ctl.locked, saving, gone, rowMtimeMs: redacted ? null : row?.mtimeMs ?? null, loaded, text, nameErr, errorCount: errors.length, unfinished
   });
   const { diskChanged, dirty, canSave } = gate;
   const strayExit = useOverlayExit(onClose, () => gate.keepOpen);
@@ -266,6 +274,17 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
                 <button type="button" className="git-link" onClick={load}>Reload</button>
               </div>
             )}
+            {mode === 'edit' && loaded === null && loadFailed && (
+              <div className="rtn-vmsg warn">
+                Couldn’t read the file. <button type="button" className="git-link" onClick={load}>Reload</button>
+              </div>
+            )}
+            {redacted && !loadFailed && <div className="rtn-vmsg warn">Secrets in this file are hidden. Saving needs write access.</div>}
+            {redacted && loadFailed && (
+              <div className="rtn-vmsg warn">
+                Couldn’t read the file again, so its secrets are still hidden. <button type="button" className="git-link" onClick={load}>Reload</button>
+              </div>
+            )}
             {gone && (
               <div className="rtn-vmsg warn">
                 This job’s file is gone on disk: it was renamed or deleted elsewhere. Save is off; copy your edits out before you Cancel.
@@ -287,7 +306,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
                 <button type="button" className="rtn-btn rtn-primary" disabled={!canSave} onClick={() => { void save(null); }}>Save and reconcile</button>
               )}
               <span className="rtn-spacer" />
-              {!readOnly && mode === 'edit' && <button type="button" className="rtn-btn rtn-danger" disabled={ctl.locked} onClick={() => setAsking(true)}>Delete…</button>}
+              {ctl.owner && mode === 'edit' && <button type="button" className="rtn-btn rtn-danger" disabled={ctl.locked} onClick={() => setAsking(true)}>Delete…</button>}
               <button type="button" className="rtn-btn" onClick={onClose}>{readOnly ? 'Close' : 'Cancel'}</button>
             </div>
             {!readOnly && mode === 'new' && (

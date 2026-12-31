@@ -205,6 +205,10 @@ The write routes are gate-only writes ([who may write](remote-access.md#who-may-
   A shell body runs as a file through `bash -e <tmpfile>`, never `sh -c` interpolation.
 - Names are checked against `[a-z0-9-]+` (`NAME_RE` in `shared/routine-file.ts`; no file under `server/` keeps a copy: `test/guards/routine-name.test.ts`)
   before they touch a path, and the routines folder and the wrapper's path come from config and the installed plugin, never from a request.
+- **A job file and what a run printed can hold secrets, so they leave the server redacted** (#1009). `GET /api/routines` is redacted for every peer, this
+  machine included. `GET /api/routines/:name` is raw only for a peer that may write, because the editor saves what it loaded; everyone else gets
+  `redacted: true` and `mtimeMs: 0`, which no file has, so a page that saves that text anyway gets `409 changed`. Only secret-shaped strings are found, so a
+  secret with neither a telling name nor a known form still shows. `test/guards/config-secrets.test.ts` holds every route to this.
 
 ## Test seams
 

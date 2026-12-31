@@ -40,7 +40,7 @@ writes local refs and the working tree — but only by fast-forward.
   pushed: `main` is PR-only.
 - **Pull** fast-forwards the checked-out branch, and the trunk too when it is checked out nowhere. A trunk checked out in another worktree is left alone.
 - **Never forces.** No `--force`, `reset`, merge commit or rebase. A part git refuses comes back `ok: false` with git's reason in one line, and the copy says
-  Use Sync.
+  Use Sync. Secrets in that line are redacted, since a remote's address can hold a login (#1009).
 - **Hooks run** (fetch-all turns them off): a `pre-push` or `post-merge` hook is the user's own gate, and has 60s before the part is reported as timed out.
 
 ## The merged proof, and its accepted error

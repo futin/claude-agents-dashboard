@@ -51,8 +51,8 @@ export const POLL_TIMEOUT_MS = 30_000;
  * fetch. Every GET a hook or component sends goes through this or {@link pollFetch} (`test/guards/poll-hooks.test.ts`), which is why the server clock is
  * read here, from the answer's `Date` header (`serverClock.ts`).
  */
-export async function boundedFetch(url: string, timeoutMs = POLL_TIMEOUT_MS): Promise<Response> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+export async function boundedFetch(url: string, timeoutMs = POLL_TIMEOUT_MS, headers?: Record<string, string>): Promise<Response> {
+  const res = await fetch(url, { ...(headers ? { headers } : {}), signal: AbortSignal.timeout(timeoutMs) });
   // `headers?.get?.` because test doubles answer without them.
   noteServerDate(res.headers?.get?.('date'));
   return res;

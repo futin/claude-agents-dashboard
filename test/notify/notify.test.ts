@@ -789,6 +789,25 @@ export async function run(): Promise<number> {
       }
     })))) p++; else f++;
 
+  const LOGIN_SERVER = { ntfyServer: 'https://bob:hunter2@ntfy.lan/secret-path' } as Partial<Config>;
+  const loginCases: Array<[string, { ok: boolean; status: number; detail: string } | null, number, RegExp]> = [
+    ['not reached', { ok: false, status: 0, detail: 'getaddrinfo ENOTFOUND ntfy.lan' }, 300, /^couldn't reach https:\/\/ntfy\.lan: getaddrinfo/],
+    ['refused', { ok: false, status: 403, detail: 'forbidden' }, 300, /^https:\/\/ntfy\.lan refused it \(HTTP 403\)/],
+    ['sent to the desk', null, 10, /^sent to https:\/\/ntfy\.lan \(desk topic\)/],
+    ['sent to the phone', null, 300, /^sent to https:\/\/ntfy\.lan \(phone topic\)/]
+  ];
+  for (const [name, result, idle, want] of loginCases) {
+    if (await testAsync(`sendTest names the server without its login or path: ${name} (#1009)`, () => inTmpCwd(async () => {
+      setIdleSource(() => idle);
+      if (result) setSender(() => Promise.resolve(result));
+      for (const publicUrl of ['https://dash.example', '']) {
+        const { outcome } = await sendTest(twoTopic({ ...LOGIN_SERVER, publicUrl }));
+        assert.match(outcome, want);
+        assert.doesNotMatch(outcome, /hunter2|bob|secret-path/);
+      }
+    }))) p++; else f++;
+  }
+
   // A desk topic with no phone topic behind it is a misconfiguration, not a mode.
   if (await testAsync('sendTest still refuses when only the desk topic is set', () =>
     inTmpCwd(async () => {
