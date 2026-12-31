@@ -29,6 +29,7 @@ const HOOKS: { script: string; payload: Record<string, unknown> }[] = [
   { script: 'plan-remote-hook.sh', payload: { session_id: 's1', tool_name: 'ExitPlanMode', tool_input: { plan: 'p' }, permission_mode: 'plan' } },
   { script: 'permission-notify-hook.sh', payload: { session_id: 's1', hook_event_name: 'PermissionRequest', tool_name: 'Bash', permission_mode: 'auto' } },
   { script: 'stop-failure-hook.sh', payload: { session_id: 's1', hook_event_name: 'StopFailure', error: 'rate_limit' } },
+  { script: 'merged-offer-hook.sh', payload: { session_id: 's1', hook_event_name: 'UserPromptSubmit', cwd: REPO } },
 ];
 
 /** A dashboard that says remote answering is on, answers every other request `timeout`, and records the lot. */
@@ -48,7 +49,7 @@ async function fakeDashboard(): Promise<{ url: string; requests: string[]; close
 }
 
 async function runHook(script: string, payload: Record<string, unknown>, url: string, home: string, marker: string | undefined, markerVar = 'CLAUDE_DASHBOARD_ROUTINE'): Promise<{ code: number | null; stdout: string }> {
-  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECODE: '1', CLAUDE_DASHBOARD_URL: url, CLAUDE_DASHBOARD_IDLE_SECS: '0', HOME: home };
+  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECODE: '1', CLAUDE_DASHBOARD_URL: url, CLAUDE_DASHBOARD_IDLE_SECS: '0', CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', HOME: home };
   for (const k of ['BM_ORCH_RUN', 'CLAUDE_DASHBOARD_ONESHOT', 'CLAUDE_DASHBOARD_REFRESH', 'CLAUDE_DASHBOARD_ANSWER_TIMEOUT', 'CLAUDE_DASHBOARD_ROUTINE', 'CLAUDE_DASHBOARD_SCHEDULE',
     'CLAUDE_CONFIG_DIR']) delete env[k];
   if (marker !== undefined) env[markerVar] = marker;

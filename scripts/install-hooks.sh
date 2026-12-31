@@ -1,9 +1,9 @@
 #!/bin/bash
-# install-hooks.sh — wire this repo's seven Claude Code hooks into the user's
-# own ~/.claude, so a teammate gets remote answers, remote plans, remote
-# replies, permission notices, failed-turn pushes, the away-mode injection and the broad-kill guard
-# with one command instead of seven symlinks and nine settings entries copied out
-# of five docs.
+# install-hooks.sh — wire this repo's eight Claude Code hooks into the user's
+# own ~/.claude, so a teammate gets remote answers, remote plans, remote replies,
+# permission notices, failed-turn pushes, the away-mode injection, the broad-kill guard and the merged-PR cleanup offer
+# with one command instead of eight symlinks and ten settings entries copied out
+# of the docs.
 #
 # Registration is USER-GLOBAL on purpose, and that is the whole reason this is
 # an installer rather than a checked-in `.claude/settings.json`. The dashboard
@@ -69,6 +69,7 @@ stop-notify-hook.sh|stop-notify.sh
 stop-failure-hook.sh|stop-failure.sh
 remote-decision-hook.sh|remote-decision.sh
 kill-guard-hook.sh|kill-guard.sh
+merged-offer-hook.sh|merged-offer.sh
 "
 
 # One row per settings entry: <event>|<matcher>|<installed name>|<timeout>.
@@ -104,6 +105,7 @@ Notification||permission-notify.sh|5
 Stop||stop-notify.sh|630
 StopFailure||stop-failure.sh|10
 UserPromptSubmit||remote-decision.sh|5
+UserPromptSubmit||merged-offer.sh|5
 SessionStart|compact|resume|clear|remote-decision.sh|5
 "
 

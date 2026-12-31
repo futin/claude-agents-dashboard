@@ -1,5 +1,5 @@
 /**
- * `scripts/hook-common.sh` — the preamble the five dashboard hooks source (DASH, TOKEN_FILE, dash_curl, autopilot_running).
+ * `scripts/hook-common.sh` — the preamble the dashboard hooks source (DASH, TOKEN_FILE, dash_curl, autopilot_running).
  *
  * Three things are pinned here. No hook keeps its own copy of a shared function, so the next edit is made once. `autopilot_running` answers the same over
  * fixture state files as the per-hook copies did, its `--blocked-unasked` opt-in included (stop-notify's case). And each hook finds the file beside its own
@@ -22,7 +22,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const SCRIPTS = path.join(REPO, 'scripts');
 const COMMON = path.join(SCRIPTS, 'hook-common.sh');
 const HOOKS = ['ask-remote-hook.sh', 'plan-remote-hook.sh', 'permission-notify-hook.sh', 'stop-notify-hook.sh', 'remote-decision-hook.sh',
-  'stop-failure-hook.sh'];
+  'stop-failure-hook.sh', 'merged-offer-hook.sh'];
 
 /** One payload per hook that, with a reachable dashboard, makes it send a request — the visible sign it got past the preamble. */
 const PAYLOADS: Record<string, Record<string, unknown>> = {
@@ -31,8 +31,12 @@ const PAYLOADS: Record<string, Record<string, unknown>> = {
   'permission-notify-hook.sh': { session_id: 's1', permission_mode: 'auto', hook_event_name: 'PermissionRequest', tool_name: 'Bash' },
   'stop-notify-hook.sh': { session_id: 's1', permission_mode: 'auto', stop_hook_active: false },
   'remote-decision-hook.sh': { session_id: 's1', permission_mode: 'auto', hook_event_name: 'UserPromptSubmit' },
-  'stop-failure-hook.sh': { session_id: 's1', hook_event_name: 'StopFailure', error: 'rate_limit' }
+  'stop-failure-hook.sh': { session_id: 's1', hook_event_name: 'StopFailure', error: 'rate_limit' },
+  'merged-offer-hook.sh': { session_id: 's1', hook_event_name: 'UserPromptSubmit', cwd: REPO }
 };
+
+/** What a hook needs on top of `hookEnv` to get as far as its first request: merged-offer asks nothing of a session with no place to type, as here. */
+const EXTRA_ENV: Record<string, Record<string, string>> = { 'merged-offer-hook.sh': { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' } };
 
 async function ok(name: string, fn: () => void | Promise<void>): Promise<boolean> {
   try { await fn(); console.log('  ✓ ' + name); return true; }
@@ -156,7 +160,7 @@ export async function run(): Promise<number> {
         fs.symlinkSync(path.relative(relDir, path.join(SCRIPTS, hook)), rel);
         for (const file of [path.join(SCRIPTS, hook), abs, rel]) {
           dash.paths.length = 0;
-          const r = await runHook(file, PAYLOADS[hook], env);
+          const r = await runHook(file, PAYLOADS[hook], { ...env, ...EXTRA_ENV[hook] });
           assert.strictEqual(r.code, 0, `${file} exit code`);
           assert.ok(dash.paths.length > 0, `${file} never reached the dashboard`);
         }
@@ -167,7 +171,7 @@ export async function run(): Promise<number> {
         const copy = path.join(lone, hook);
         fs.copyFileSync(path.join(SCRIPTS, hook), copy);
         dash.paths.length = 0;
-        const r = await runHook(copy, PAYLOADS[hook], env);
+        const r = await runHook(copy, PAYLOADS[hook], { ...env, ...EXTRA_ENV[hook] });
         assert.deepStrictEqual([r.code, r.stdout, dash.paths], [0, '', []]);
       })) p++; else f++;
     }
