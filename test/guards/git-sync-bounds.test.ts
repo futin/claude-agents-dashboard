@@ -27,8 +27,8 @@ const NO_TIMEOUT: Record<string, { file: string; why: string }> = {
   "cmd, args, { stdio: 'inherit' }": { file: 'bounded-run.mjs', why: 'the `--run` copy: the supervisor and the engine both hold the limit for its group' },
 };
 
-/** The one place that asks `gh` inside a loop over branches: for a branch whose group gave no answer (R62). */
-const FALLBACK = 'prs.get(name) ?? prList(repo, name)';
+/** The two places that ask `gh` inside a loop over branches, each for a branch whose group gave no answer: its own PRs (R62), and the ones based on it (R83). */
+const FALLBACKS = ['prs.get(name) ?? prList(repo, name)', 'basedOn.has(name) ? basedOn.get(name) : openBasePr(repo, name)'];
 
 const stripComments = (src: string): string => src.replace(/(^|[^:\\])\/\/.*$/gm, '$1');
 
@@ -64,9 +64,10 @@ function loopBodies(code: string): string[] {
   return bodies;
 }
 
-/** Each call in a loop of `src` that asks `gh` about one branch, the fallback left out. */
+/** Each call in a loop of `src` that asks `gh` about one branch, the fallbacks left out. */
 export function ghInLoops(src: string): string[] {
-  const calls = loopBodies(stripComments(src).replaceAll(FALLBACK, '')).flatMap(body => body.match(/\b(?:prList|prLookup|runGhPrList|runGhQuery)\([^)]*\)|\bspawnSync\('gh'[^)]*\)/g) ?? []);
+  const code = FALLBACKS.reduce((rest, fallback) => rest.replaceAll(fallback, ''), stripComments(src));
+  const calls = loopBodies(code).flatMap(body => body.match(/\b(?:prList|prLookup|openBasePr|runGhPrList|runGhQuery)\([^)]*\)|\bspawnSync\('gh'[^)]*\)/g) ?? []);
   return [...new Set(calls)];
 }
 
@@ -97,15 +98,16 @@ export function run(): number {
       assert.deepStrictEqual(blobReads(engine), [], 'read them through `blobContents`, one `cat-file --batch` per batch');
       assert.strictEqual(blobReads("gitRaw(r, ['cat-file', 'blob', id])\ngit(r, ['cat-file', '-p', id])\n// ['cat-file', 'blob', id]").length, 2);
     }),
-    test('no loop asks gh about one branch at a time, but for the one fallback', () => {
-      assert.strictEqual(engine.split(FALLBACK).length - 1, 1, 'the fallback of R62 moved, or there is a second one');
+    test('no loop asks gh about one branch at a time, but for the two fallbacks', () => {
+      for (const fallback of FALLBACKS) assert.strictEqual(engine.split(fallback).length - 1, 1, `the fallback moved, or there is a second one: ${fallback}`);
       assert.deepStrictEqual(ghInLoops(engine), [], 'ask for all the branches at once, through `prLists`');
     }),
     test('the gh rule sees every kind of loop, and not a call outside one', () => {
       const bad = ['for (const n of names) {\n  const pr = prList(r, n)\n}', 'for (const n of names) prLookup(r, n, tip)\n', 'names.map((n) => prList(r, n))',
-        "while (names.length) {\n  spawnSync('gh', ['pr', names.pop()])\n}", `for (const n of names) {\n  ${FALLBACK}\n  if (x) { prList(repo, name) }\n}`];
+        'names.map((n) => openBasePr(r, n))', "while (names.length) {\n  spawnSync('gh', ['pr', names.pop()])\n}",
+        `for (const n of names) {\n  ${FALLBACKS[0]}\n  if (x) { prList(repo, name) }\n}`];
       for (const src of bad) assert.strictEqual(ghInLoops(src).length, 1, src);
-      const fine = [`for (const name of names) {\n  ${FALLBACK}\n}`, 'for (const n of names) {\n  f(n)\n}\nprList(r, n)', 'for (const g of groups) {\n  runGhPrGroup(r, g)\n}'];
+      const fine = [...FALLBACKS.map(fallback => `for (const name of names) {\n  ${fallback}\n}`), 'for (const n of names) {\n  f(n)\n}\nprList(r, n)', 'for (const g of groups) {\n  runGhPrGroup(r, g)\n}'];
       for (const src of fine) assert.deepStrictEqual(ghInLoops(src), [], src);
     }),
   ];

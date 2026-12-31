@@ -1980,24 +1980,29 @@ function openBasePr(repo, branch) {
   return status === 'ok' ? answer.number : undefined
 }
 
+// `openBasePr` for up to PR_GROUP branches in one call. Each name is a variable passed raw, as in `runGhPrGroup`.
+function runGhBaseGroup(repo, slug, branches) {
+  const [owner, name] = slug.split('/')
+  const variables = branches.map((_, n) => `, $d${n}: String!`).join('')
+  const fields = branches.map((_, n) => `d${n}: pullRequests(baseRefName: $d${n}, states: OPEN, first: 1) { nodes { number } }`)
+  const query = `query($owner: String!, $name: String!${variables}) { repository(owner: $owner, name: $name) { ${fields.join(' ')} } }`
+  const values = branches.flatMap((branch, n) => ['-f', `d${n}=${branch}`])
+  const args = ['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, ...values, '-f', `query=${query}`]
+  return runGhQuery(repo, args, ({ data, errors }) => {
+    if (errors) return null
+    const lists = branches.map((_, n) => data.repository[`d${n}`].nodes)
+    return lists.every((nodes) => Array.isArray(nodes) && nodes.every(Boolean)) ? lists.map((nodes) => nodes[0]?.number ?? null) : null
+  })
+}
+
 // `openBasePr` for many branches, asked in groups. A branch whose group gave no answer is missing from the map, and the caller asks for it alone.
 function openBasePrs(repo, branches) {
   const answers = new Map()
   const slug = githubSlugOf(repo)
   if (slug === null) return answers
-  const [owner, name] = slug.split('/')
   for (let i = 0; i < branches.length && ghAnswers(repo); i += PR_GROUP) {
     const group = branches.slice(i, i + PR_GROUP)
-    const variables = group.map((_, n) => `, $d${n}: String!`).join('')
-    const fields = group.map((_, n) => `d${n}: pullRequests(baseRefName: $d${n}, states: OPEN, first: 1) { nodes { number } }`)
-    const query = `query($owner: String!, $name: String!${variables}) { repository(owner: $owner, name: $name) { ${fields.join(' ')} } }`
-    const values = group.flatMap((branch, n) => ['-f', `d${n}=${branch}`])
-    const args = ['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, ...values, '-f', `query=${query}`]
-    const { status, answer } = runGhQuery(repo, args, ({ data, errors }) => {
-      if (errors) return null
-      const lists = group.map((_, n) => data.repository[`d${n}`].nodes)
-      return lists.every((nodes) => Array.isArray(nodes) && nodes.every(Boolean)) ? lists.map((nodes) => nodes[0]?.number ?? null) : null
-    })
+    const { status, answer } = runGhBaseGroup(repo, slug, group)
     noteGhStatus(repo, status)
     if (status === 'ok') group.forEach((branch, n) => answers.set(branch, answer[n]))
   }

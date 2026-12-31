@@ -847,7 +847,7 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   proof or issue state says anything about it. Such a branch is `protected`, both copies; an `active` one stays `active`, so that it can still be pushed. The
   same holds when the list cannot be read, `gh` absent included: without `gh`, merged branches still go when they are only local, and no branch with a copy on
   `origin` is deleted. The lookup is its own, against the slug of `origin`, because that is where the branch is deleted, and the branch's own lookups follow
-  `gh`'s pick. `survey` asks in groups of 50, `apply` once per deletion, right before the push.
+  `gh`'s pick. `survey` asks in groups of 50, and per branch for a group with no answer, as in R62; `apply` asks once per deletion, right before the push.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
