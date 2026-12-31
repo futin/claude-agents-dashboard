@@ -102,7 +102,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 2. **Sync the trunk.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" sync`. It fetches `origin` with `--prune`, checks out the trunk and
    rebases it onto the fetched `origin/<trunk>`; `pulled` counts the commits that arrived and `switchedFrom` names the branch it left. A conflict is aborted in
    full and stops with `rebase-conflict`, `detail.files` listing the paths. A trunk it cannot check out stops with `checkout-failed`,
-   and a rebase git refuses to start with `rebase-refused`.
+   and a rebase git refuses to start with `rebase-refused`. A trunk that already holds `origin/<trunk>` is not rebased. A rebase that would lose or undo what a
+   merge commit on the trunk holds is taken back and stops with `merge-not-kept`.
    When files are still uncommitted, it only fetches, and the payload has `held` with their `count` and the first `files`: the trunk is neither checked out nor
    rebased. Say in one line that the trunk is not synced and why, run phases 3 and 4, skip phases 5 and 6, and run phases 7 and 8: merged work is
    cleaned up as always, since `apply` never touches the main tree.
@@ -228,6 +229,7 @@ For two others, relay their envelope directly and never run `report`.
 | `rebase-conflict` | sync | The rebase was aborted and the tree is clean; resolve `detail.files` by hand. |
 | `rebase-refused` | sync | Git refused to start the rebase, or in a partial clone it ran into the network timeout and was undone, so nothing is in progress and the trunk has not moved. `detail.stderr` names the cause: usually a local edit hidden from `git status` by `--skip-worktree` or `--assume-unchanged` (keep a copy of the file, clear the flag, then commit or restore it), or `origin` has no `detail.trunk` branch. When it says `timed out`, fix the network for `origin` and run again. |
 | `abort-failed` | sync | The rebase conflicted and could not be aborted, so the repo is still in it: fix what `detail.stderr` names, then run `git rebase --abort`. |
+| `merge-not-kept` | sync | A merge commit on the trunk holds changes of its own that the rebase would lose or undo, so the trunk was put back at `detail.before`. The user runs `git merge origin/<detail.trunk>` on the trunk by hand and starts again: the trunk then holds everything from origin and is left alone. With `detail.stderr` the trunk could not be put back: clear what it names and run `git reset --keep <detail.before>` first. |
 | `no-survey` | plan | Survey did not complete this run; start again. |
 | `bad-answers` | plan | The answers named something the survey did not offer, or have the wrong shape; rebuild them from the table above and re-run `plan`. |
 | `no-plan` | apply | Plan did not complete this run; start again. |

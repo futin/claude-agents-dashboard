@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createPollGate } from '../../client/src/lib/gitClock.js';
-import { boundedFetch, createPollSeq, pollFetch } from '../../client/src/lib/pollSeq.js';
+import { boundedFetch, createPollSeq, POLL_TIMEOUT_MS, pollFetch } from '../../client/src/lib/pollSeq.js';
 import { _resetServerClock, serverNow } from '../../client/src/lib/serverClock.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -110,6 +110,25 @@ export async function run(): Promise<number> {
       globalThis.fetch = async () => answer;
       try { assert.strictEqual(await get('/x'), answer); }
       finally { globalThis.fetch = realFetch; }
+    })) p++; else f++;
+
+    if (await test(`${name} without a timeout is bounded by POLL_TIMEOUT_MS, and fetch gets that signal`, async () => {
+      const realFetch = globalThis.fetch;
+      const realTimeout = AbortSignal.timeout;
+      const asked: { ms: number; signal: AbortSignal }[] = [];
+      const received: unknown[] = [];
+      AbortSignal.timeout = ms => {
+        const signal = realTimeout.call(AbortSignal, ms);
+        asked.push({ ms, signal });
+        return signal;
+      };
+      globalThis.fetch = async (_url, init) => { received.push(init?.signal); return { ok: true } as Response; };
+      try { await get('/x'); }
+      finally { globalThis.fetch = realFetch; AbortSignal.timeout = realTimeout; }
+      assert.deepStrictEqual(asked.map(a => a.ms), [30_000]);
+      assert.strictEqual(received.length, 1);
+      assert.strictEqual(received[0], asked[0].signal);
+      assert.strictEqual(POLL_TIMEOUT_MS, 30_000);
     })) p++; else f++;
   }
 

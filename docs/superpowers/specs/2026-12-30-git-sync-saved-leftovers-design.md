@@ -20,7 +20,7 @@ stopped; no folder git does not know as a worktree is ever deleted. **Anti-goal:
 - **Branches only on `origin`:** same flag, a separate flag, or leave them. **Picked: same flag** (the user's call).
 - **Stacked PRs:** follow one level, or keep #1042's "not followed". **Picked: one level** (the user's call, which narrows R74).
 
-## 1. A worktree with uncommitted edits, on a branch whose issue is done (R76)
+## 1. A worktree with uncommitted edits, on a branch whose issue is done (R77)
 
 With `--source github`, a branch whose issue is done but whose worktree is not clean is **saved, then removed**, when all of these hold:
 
@@ -58,7 +58,7 @@ written stays. Neither the local branch nor its copy on `origin` is deleted unle
 **Report:** each saved worktree gets a line with the ref and `git worktree add <path> <sha>`, also when its removal was then skipped, and `deleted.log` gets a line in its usual five fields, with
 `saved` where `local` or `remote` stands and the sha of the saved commit.
 
-## 2. A done branch that is only on `origin` (R77)
+## 2. A done branch that is only on `origin` (R78)
 
 `--source github` also takes a remote-only branch into `issueDoneSet`: lines 1–4 of §5, judged on the remote tip, bucket neither `merged` nor `protected`.
 Line 5 ("it exists locally") goes. It is deleted with the same lease and live re-checks as any `issue-done` remote deletion, and is skipped when a local
@@ -67,7 +67,7 @@ branch of that name has appeared since the survey. A downgraded repo keeps it, a
 The accepted risk: another machine's branch for a closed issue goes without a question, if nothing was committed to it after the closing. No ref holds its
 commits afterwards, so the recovery line works only until git drops them, the cost R66 already accepts.
 
-## 3. A PR into a branch that later reached the trunk (M7, R78)
+## 3. A PR into a branch that later reached the trunk (M7, R79)
 
 A tip no proof holds is **merged** by M7 when both hold:
 
@@ -78,7 +78,7 @@ This narrows R15 as well as R74. One level only. GitHub names the candidates, by
 a head it lacks. `apply` proves it again. No answer proves nothing.
 An open PR on the branch still wins. Accepted limit, as for M6: a revert made on `B` before it merged is not seen.
 
-## 4. Say what holds a worktree (R79)
+## 4. Say what holds a worktree (R80)
 
 Three places name the processes that hold a worktree: a record's reason that says it is in use (`a process runs in its worktree`,
 `issue #N closed, but its worktree is in use`), the report line of an `apply` removal skipped as `worktree-in-use`, and `## Not asked`, which gets a line
@@ -87,7 +87,7 @@ for every worktree a process runs in, detached ones and ones on an `active` bran
 it listens on when there is one. On Linux the facts come from `/proc`, on macOS from `ps` and `lsof`. A fact that cannot be read is left out; the worktree
 counts as in use as before. `git-sync` never stops a process.
 
-## 5. List folders that are not worktrees (R80)
+## 5. List folders that are not worktrees (R81)
 
 The report gets `## Not worktrees`: each directory directly under `<root>/.worktrees/` or `<root>/.claude/worktrees/` that is no registered worktree and holds
 none. Listed only. The list is read when the report is written, after `apply`. The section is absent when there is none.
@@ -96,7 +96,7 @@ none. Listed only. The list is read when the report is written, after `apply`. T
 
 `SKILL.md` (the `--source github` text: what it now removes and where saved work goes, and that the nightly run of this flag does the same; the
 `--no-questions` promise that a worktree with uncommitted files always stays, and the unattended preset's "with their clean worktrees", which both become
-false with this flag, and the `deleted.log` format, which gains `saved`), `design.md` (§2, §4, §5, §7, §8, §10, §11, §12, §13, R76–R80), and the git-sync tests. Every rule line above gets a test that fails only that line and keeps the worktree or branch.
+false with this flag, and the `deleted.log` format, which gains `saved`), `design.md` (§2, §4, §5, §7, §8, §10, §11, §12, §13, R77–R81), and the git-sync tests. Every rule line above gets a test that fails only that line and keeps the worktree or branch.
 
 ## Left to the builder
 

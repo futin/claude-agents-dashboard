@@ -1,4 +1,4 @@
-// Tests for naming the processes that hold a worktree (design.md R79): the name, pid, age and port in every place that says a worktree is in use, and never
+// Tests for naming the processes that hold a worktree (design.md R80): the name, pid, age and port in every place that says a worktree is in use, and never
 // an argument. Every process here is started by the test that looks at it, and stopped by that test through its own handle.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

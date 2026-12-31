@@ -1,4 +1,4 @@
-// Tests for M7 (design.md §5, R78): a PR merged into a branch whose own PR later reached the trunk. One level only, and every missing line keeps the branch.
+// Tests for M7 (design.md §5, R79): a PR merged into a branch whose own PR later reached the trunk. One level only, and every missing line keeps the branch.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

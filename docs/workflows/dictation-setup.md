@@ -64,7 +64,7 @@ pnpm tunnel
 context, so a plain-http tailnet URL or LAN IP can never record, full stop. This step used
 to be a nicety (no port number in the bookmark, no cert warning); dictation is the first
 feature that makes it load-bearing. Full setup:
-[remote-access](tailscale-setup.md#publishing-to-the-tailnet-pnpm-tailnet).
+[tailscale-setup](tailscale-setup.md#publishing-to-the-tailnet-pnpm-tailnet).
 
 ## Choosing a different model
 
@@ -97,5 +97,5 @@ server restart.
     - server/lib/transcribe.ts
     - server/api.ts
   kind: workflow
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
 -->

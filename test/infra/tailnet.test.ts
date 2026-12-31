@@ -172,8 +172,8 @@ export async function run(): Promise<number> {
     const { status, stdout } = tailnet([]);
     assert.strictEqual(status, 0, stdout);
     // 443 is the listener and WEB_PORT is the target: unlike the http mode the
-    // two numbers are deliberately different, because --https takes only 443,
-    // 8443 and 10000 and so can never mirror an arbitrary dev port.
+    // two numbers are deliberately different, because 443 is the one HTTPS port
+    // that needs no number in the URL.
     assert.strictEqual(
       // Everything after the CLI, whose own path may be quoted and hold a space.
       stdout.trim().replace(/^("[^"]*"|\S+) /, ''),
@@ -346,6 +346,11 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(calls(), [`serve --bg --https=443 http://127.0.0.1:${port}`, 'version']);
     assert.ok(!stdout.includes('serving '), stdout);
     for (const remedy of [...REMEDIES, CERTIFICATE_REMEDY]) assert.ok(stderr.includes(remedy), `failure message lost its ${remedy} remedy`);
+    // 443 held by another project: HTTPS on another port keeps dictation working, so it comes before plain http. Only Funnel is limited to three ports.
+    const byHand = stderr.search(new RegExp(`tailscale serve --bg --https=<[^>]+> http://127\\.0\\.0\\.1:${port}\\b`));
+    assert.ok(byHand >= 0, `no HTTPS on another port in the message: ${stderr}`);
+    assert.ok(stderr.indexOf('--http`', byHand) > byHand, 'plain http is offered after it');
+    assert.doesNotMatch(stderr, /slots|8443|10000/);
   }));
 
   r(await testAsync('up: a refused http serve names the same remedies but not the certificate one', async () => {

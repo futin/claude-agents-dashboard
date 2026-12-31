@@ -226,6 +226,19 @@ test('T8.6 no answers is an empty plan', (t) => {
   assert.equal(unsurveyed.json.stop, 'no-survey')
 })
 
+test('T8.6b a survey that ran and failed is no survey: plan stops with no-survey', (t) => {
+  const w = world(t)
+  w.failGit('worktree list --porcelain')
+  assert.equal(w.cli(w.a, ['survey']).status, 1)
+  fs.rmSync(path.join(w.root, 'stubs', 'git'))
+  const saved = JSON.parse(fs.readFileSync(path.join(w.a, '.git', 'git-sync', 'survey.json'), 'utf8'))
+  assert.deepEqual([saved.ok, saved.stop], [false, 'engine-failure'])
+
+  const result = w.cli(w.a, ['plan'])
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.equal(result.json.stop, 'no-survey')
+})
+
 test('T8.7 removing a dirty worktree on a merged branch forces it and then deletes the branch', (t) => {
   const w = world(t)
   w.rules([]) // not about the trunk's ruleset: an unreadable one reads as PR-only and moves every proof to origin/main
@@ -246,6 +259,24 @@ test('T8.7 removing a dirty worktree on a merged branch forces it and then delet
     { kind: 'delete-local', target: 'm2', expectTip: tip, basis: 'merged', proof: 'M1' },
   ])
   assert.deepEqual(buildPlan(s, { worktrees: { [realWt(w, 'm2')]: 'keep' } }), [])
+})
+
+test('T8.7b a merged branch in two dirty worktrees goes only when both are removed', (t) => {
+  const w = world(t)
+  w.rules([]) // not about the trunk's ruleset: an unreadable one reads as PR-only and moves every proof to origin/main
+  mergedInWorktree(w, 'twice')
+  w.git(w.a, 'worktree', 'add', '-f', path.join(w.root, 'wt twice 2'), 'twice')
+  const [first, second] = [realWt(w, 'twice'), realWt(w, 'twice 2')]
+  // Both dirty, so the branch is out of the merged set and survey asks about each tree.
+  for (const wt of [first, second]) fs.writeFileSync(path.join(wt, 'twice.txt'), 'changed\n')
+  const s = surveyOf(w)
+  const planned = (worktrees) => buildPlan(s, { worktrees }).map((a) => [a.kind, a.target])
+
+  assert.deepEqual(planned({ [first]: 'remove', [second]: 'keep' }), [['remove-worktree', first]])
+  assert.deepEqual(planned({ [first]: 'remove' }), [['remove-worktree', first]])
+  const both = planned({ [first]: 'remove', [second]: 'remove' })
+  assert.deepEqual(both.slice(0, 2).sort(), [['remove-worktree', first], ['remove-worktree', second]].sort())
+  assert.deepEqual(both.slice(2), [['delete-remote', 'twice'], ['delete-local', 'twice']])
 })
 
 test('T8.8 answer validation is strict: only what a question offered, in the shape the SKILL layer writes', (t) => {
@@ -298,6 +329,33 @@ test('T8.8 answer validation is strict: only what a question offered, in the sha
   const result = w.cli(w.a, ['plan', '--answers', file])
   assert.equal(result.status, 2)
   assert.equal(result.json.stop, 'bad-answers')
+})
+
+test('T8.8b an unknown choice for an offered worktree or stash is bad-answers', (t) => {
+  const w = world(t)
+  w.rules([]) // a gh that answers: a branch whose PR status is unknown is protected (R48)
+  branch(w, 'wip')
+  w.git(w.a, 'worktree', 'add', path.join(w.root, 'wt wip'), 'wip')
+  fs.writeFileSync(path.join(w.a, '.gitignore'), 'node_modules/\nstashed\n')
+  w.git(w.a, 'stash', 'push')
+  const s = surveyOf(w)
+  const wt = realWt(w, 'wip')
+  const { sha } = s.stashes[0]
+
+  // Control: both are offered, so only the choice can be wrong below.
+  assert.deepEqual(
+    buildPlan(s, { worktrees: { [wt]: 'remove' }, stashes: { [sha]: 'drop' } }).map((a) => [a.kind, a.target]),
+    [['stash-drop', sha], ['remove-worktree', wt]],
+  )
+  for (const answers of [
+    { worktrees: { [wt]: 'Remove' } },
+    { worktrees: { [wt]: 'drop' } }, // a stash's choice
+    { stashes: { [sha]: 'Drop' } },
+    { stashes: { [sha]: 'remove' } }, // a worktree's choice
+    { stashes: { [sha]: null } },
+  ]) {
+    assert.throws(() => buildPlan(s, answers), badAnswers, JSON.stringify(answers))
+  }
 })
 
 test('T8.9 rounds skip locked, in-progress and prunable worktrees; a detached or unmerged clean one is asked', () => {

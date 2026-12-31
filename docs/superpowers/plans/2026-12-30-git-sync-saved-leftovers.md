@@ -25,7 +25,7 @@ instead of following the plan. Sizes are soft.
   code against a real checkout: tests run on the suite's temporary repos (`test/world.mjs`). Stop no process the test did not start.
 - Paths below are relative to `plugin/skills/git-sync/` unless they start with `docs/`. The engine is `tools/git-sync.mjs`.
 - ESM, no dependency, no semicolons, two-space indent, comments say why and wrap at 160 columns. Engine comments and `references/` cite `design.md` rulings
-  (`R76`), never `docs/superpowers/`.
+  (`R77`), never `docs/superpowers/`.
 - Source guards in `test/guards/` pin the engine: git is started only in `git()`; `remove-worktree` is written only in `worktreeRemoval`; every `spawnSync` has a
   timeout; `gh` is never asked once per branch (use `prLists` for a set); a call that passes paths after `'--'` uses `--literal-pathspecs`; no short ref names
   from git. Run `for f in test/guards/git-sync-*.test.ts test/guards/git-ref-names.test.ts test/guards/spawn-error.test.ts; do npx tsx "$f"; done` from the
@@ -45,7 +45,7 @@ instead of following the plan. Sizes are soft.
 
 ---
 
-### Task 1: M7 — a PR into a branch that later reached the trunk (R78)
+### Task 1: M7 — a PR into a branch that later reached the trunk (R79)
 
 **Files:** Modify `tools/git-sync.mjs` (the PR queries, `prAnswer`, `commitPrs`, the verdicts, `branchRecords`, `mergedOnOrigin`); Create `test/stacked.test.mjs`.
 
@@ -89,7 +89,7 @@ a change so that M1–M3 do not hold (as `inRunBranch` in `test/landed.test.mjs`
 - [ ] **Step 4: Run** that file plus `test/pr.test.mjs test/landed.test.mjs test/proofs.test.mjs test/m5.test.mjs` and the guards — PASS.
 - [ ] **Step 5: Commit** `feat(git-sync): follow one level of stacked PRs (M7)`.
 
-### Task 2: List folders that are not worktrees (R80)
+### Task 2: List folders that are not worktrees (R81)
 
 **Files:** Modify `tools/git-sync.mjs` (`report`); Test `test/report.test.mjs`.
 
@@ -101,13 +101,13 @@ path, read when the report is written. A file or a symlink is not listed. No sec
 
 | id | sentence | assertions |
 | --- | --- | --- |
-| R80.1 | only directories that are no worktree and hold none are listed, and all stay | `.worktrees/old/file.txt`, `.worktrees/feat/live` (a registered worktree), `.claude/worktrees/gone`, `.worktrees/note.txt`, `.worktrees/link` → elsewhere: the section is exactly the two lines for `.claude/worktrees/gone` and `.worktrees/old`, in that order; every path still exists |
-| R80.2 | no such directory, no section | no `.worktrees` at all, and one holding only a registered worktree: report has no `## Not worktrees` |
+| R81.1 | only directories that are no worktree and hold none are listed, and all stay | `.worktrees/old/file.txt`, `.worktrees/feat/live` (a registered worktree), `.claude/worktrees/gone`, `.worktrees/note.txt`, `.worktrees/link` → elsewhere: the section is exactly the two lines for `.claude/worktrees/gone` and `.worktrees/old`, in that order; every path still exists |
+| R81.2 | no such directory, no section | no `.worktrees` at all, and one holding only a registered worktree: report has no `## Not worktrees` |
 
 - [ ] **Step 2: Run** `node --test plugin/skills/git-sync/test/report.test.mjs` — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat(git-sync): list folders in the worktree directories that are no worktree`.
 
-### Task 3: Name the processes that hold a worktree (R79)
+### Task 3: Name the processes that hold a worktree (R80)
 
 **Files:** Modify `tools/git-sync.mjs` (`processCwds`, `worktreeInUse`, `listWorktrees`, `worktreeAt`, `issueCheck`, `withUse`, `unaskedLines`,
 `removeWorktree`); Test `test/landed.test.mjs` (update its R75 assertions), new `test/processes.test.mjs`.
@@ -147,7 +147,7 @@ path, read when the report is written. A file or a symlink is not listed. No sec
 - [ ] **Step 4: Run** that file plus `test/landed.test.mjs test/apply.test.mjs test/report.test.mjs` and the guards — PASS.
 - [ ] **Step 5: Commit** `feat(git-sync): name the processes that hold a worktree`.
 
-### Task 4: A done branch that is only on `origin` (R77)
+### Task 4: A done branch that is only on `origin` (R78)
 
 **Files:** Modify `tools/git-sync.mjs` (`issueCheck`, `buildPlan`, `readPlan`, `deleteRemote`, `REASON_TEXT`); Test `test/issue.test.mjs`.
 
@@ -172,7 +172,7 @@ path, read when the report is written. A file or a symlink is not listed. No sec
   test/apply.test.mjs` — PASS.
 - [ ] **Step 5: Commit** `feat(git-sync): delete a done branch that is only on origin`.
 
-### Task 5: Judge and save a dirty worktree (R76, the mechanism)
+### Task 5: Judge and save a dirty worktree (R77, the mechanism)
 
 **Files:** Modify `tools/git-sync.mjs` (beside `stageScan`, reusing `objectQuarantine`, `scanPaths`, `judgeBeforeAdd`, `addAll`, `scanStaged`); Create
 `test/saved.test.mjs`.
@@ -217,7 +217,7 @@ path, read when the report is written. A file or a symlink is not listed. No sec
 - [ ] **Step 4: Run** it plus `test/stage-scan.test.mjs` and the guards — PASS.
 - [ ] **Step 5: Commit** `feat(git-sync): judge and save a dirty worktree`.
 
-### Task 6: Save then remove, in survey, plan, apply and report (R76)
+### Task 6: Save then remove, in survey, plan, apply and report (R77)
 
 **Files:** Modify `tools/git-sync.mjs` (`survey`/`issueCheck`, `offered`, `buildPlan`/`worktreeRemoval`, `readPlan`, `issueNow`, `removeWorktree`,
 `deleteRemote`, `worktreeLines`, `withUse`, `REASON_TEXT`); Test `test/world.mjs` (a `git` wrapper that runs a planted shell line before or after a matching
@@ -276,8 +276,8 @@ call), `test/saved.test.mjs`, `test/issue.test.mjs` (IS7, IS17, IS20 and any oth
   with this flag does the same. Correct `--no-questions` ("A worktree with uncommitted files always stays" now has this one exception) and the unattended
   paragraph of phase 4. Say that the model never pushes or deletes a `refs/git-sync/` ref. The four hard rules stay word for word (`test/skill.test.mjs`).
 - [ ] `references/design.md`: §2 goals, §5 (M7 row, "Issue done", the saved removal, processes), §7, §8 (the scan's further user), §10 (invariants: what a
-  saved removal must hold before `--force`), §4 (what `survey` writes and removes), §11 (new reason codes), §12 (new report lines and `## Not worktrees`), §13, and rulings R76–R80 after R75, each one
-  sentence of what and why, noting that R76/R77 narrow R66 and R78 narrows R74 and R15.
+  saved removal must hold before `--force`), §4 (what `survey` writes and removes), §11 (new reason codes), §12 (new report lines and `## Not worktrees`), §13, and rulings R77–R81 after R75, each one
+  sentence of what and why, noting that R77/R78 narrow R66 and R79 narrows R74 and R15.
 - [ ] Run `node --test plugin/skills/git-sync/test/skill.test.mjs` and `npx tsx test/guards/plugin-manifest.test.ts` — PASS. Commit
   `docs(git-sync): the cleanup of closed-issue leftovers`.
 

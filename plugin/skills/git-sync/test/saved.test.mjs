@@ -1,4 +1,4 @@
-// Tests for judging and saving a dirty worktree (design.md R76): `inspectWorktree` says whether everything a worktree holds can go into a commit, and
+// Tests for judging and saving a dirty worktree (design.md R77): `inspectWorktree` says whether everything a worktree holds can go into a commit, and
 // `saveWorktree` puts it there. What a save does not hold is gone once the worktree is removed, so most cases here are refusals.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -446,7 +446,7 @@ test('SW9d a save whose tree was never stored, or whose ref cannot be written, t
   assert.throws(() => saveWorktree(s.r, BRANCH, stored), /update-ref/)
 })
 
-// From here on the whole way through the CLI (R76): issue 901 was closed 3 days ago, and its branch still has a worktree with edits.
+// From here on the whole way through the CLI (R77): issue 901 was closed 3 days ago, and its branch still has a worktree with edits.
 const DAY = { GIT_SYNC_WORKTREE_REST_SECS: '86400' }
 const SURVEY = ['survey', '--source', 'github', '--no-questions']
 const CLOSED = 'issue #901 closed, but its worktree'
