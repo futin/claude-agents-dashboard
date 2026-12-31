@@ -1,4 +1,4 @@
-# Installing the hooks, all seven at once
+# Installing the hooks, all eight at once
 
 `pnpm hooks:install` wires this repo's hooks into your own `~/.claude`. It replaces the
 symlink-plus-settings-entry recipe that each of the five hook docs still carries, and it is
@@ -22,14 +22,14 @@ pnpm passes the flags through to `scripts/install-hooks.sh`, and a `--` before t
 
 ## What it does
 
-**Seven symlinks** into `~/.claude/hooks/` — links, never copies, so `git pull` updates the
-hooks in place: each `scripts/<name>-hook.sh` is installed as `<name>.sh` (all seven are named in the table below).
+**Eight symlinks** into `~/.claude/hooks/` — links, never copies, so `git pull` updates the
+hooks in place: each `scripts/<name>-hook.sh` is installed as `<name>.sh` (all eight are named in the table below).
 
 `scripts/hook-common.sh` is not linked: every hook but `kill-guard-hook.sh` sources it from beside its own real path (one `readlink` of the installed link),
-so it needs no link of its own and `--uninstall` has nothing more to remove. A checkout that predates it makes those six exit 0, like a missing hook. `kill-guard-hook.sh`
+so it needs no link of its own and `--uninstall` has nothing more to remove. A checkout that predates it makes those seven exit 0, like a missing hook. `kill-guard-hook.sh`
 does not use it and stays self-contained.
 
-**Nine entries** in `~/.claude/settings.json` (why the 630s timeouts are load-bearing: [remote-answer](../subsystems/remote-answer.md#invariants)):
+**Ten entries** in `~/.claude/settings.json` (why the 630s timeouts are load-bearing: [remote-answer](../subsystems/remote-answer.md#invariants)):
 
 | Event | Matcher | Hook | Timeout |
 |---|---|---|---|
@@ -42,8 +42,9 @@ does not use it and stays self-contained.
 | `StopFailure` | — | `stop-failure.sh` | 10 |
 | `UserPromptSubmit` | — | `remote-decision.sh` | 5 |
 | `SessionStart` | `compact\|resume\|clear` | `remote-decision.sh` | 5 |
+| `UserPromptSubmit` | — | `merged-offer.sh` | 5 |
 
-Nine entries, seven scripts: `permission-notify.sh` is registered twice on purpose —
+Ten entries, eight scripts: `permission-notify.sh` is registered twice on purpose —
 `PermissionRequest` is the live signal, `Notification` the legacy fallback
 ([permission-notify](../subsystems/permission-notify.md)) — and so is `remote-decision.sh`, which prints its banner once per session on
 `UserPromptSubmit` and re-prints it on `SessionStart` after compaction, resume or `/clear`
@@ -56,7 +57,7 @@ one capped POST. A CLI older than 2.1.308 has no `StopFailure` event and ignores
 
 ### The odd one out: `kill-guard.sh`
 
-Every other hook here exists to get something to your phone. This one exists to keep the
+Most other hooks here exist to get something to your phone. This one exists to keep the
 dashboard alive. It refuses a Bash call that runs `pkill` or `killall` — unless it is a
 `pkill` whose every pattern is anchored to an absolute path inside the session's own
 directory, the one shape that cannot match a process outside this working tree. The
@@ -77,6 +78,30 @@ The same session killed its own API by pid one line later, so a written rule was
 flag file, so that switching it off stays something a human did on purpose rather than
 something a session can arrange for itself and forget to undo. Without `jq` it exits
 silently and allows the call, like every other hook here.
+
+## The merged-PR cleanup offer: `merged-offer.sh`
+
+Once the pull request a session created is merged, the session offers to remove its worktree and branch. The offer comes with your next message. The session
+does what you asked, then asks **Remove them** or **Keep them**. Only a yes runs `git-sync.mjs finish <branch>`, which proves the merge again before it
+deletes anything ([its rules](../../plugin/skills/git-sync/references/design.md#17-finish-one-merged-branch-outside-a-run)). The session is never archived.
+
+- **Which PR.** Only GitHub PRs, and only the newest one the session created. The hook asks the dashboard for its state, so the dashboard has to be running.
+- **When it stays quiet.** There is no local branch of that name, the branch has a commit newer than the merge, one of its worktrees is dirty, or the main
+  checkout is on it. It can still offer on a later message.
+- **Once per PR per session.** The marker is `<Claude root>/hooks/.merged-offer/<session id>` (the root is `~/.claude`, or `$CLAUDE_CONFIG_DIR`). It is
+  removed 90 days after its last use.
+- **Never where nobody can answer:** headless runs (`claude -p`, which covers sessions started from the dashboard), routine runs, orchestrator runs and a
+  running `autopilot` run.
+- **A session started inside the worktree** cannot remove the folder it runs in. It is told that the folder stays until the session is closed, and is asked
+  nothing; a later `/git-sync` takes the branch. A session that entered the worktree with `EnterWorktree` is asked, and leaves it before the cleanup.
+- **The desktop app's move tool does not help** (probed 2026-12-31). It moves the session's process, but the helper process that started it keeps its folder.
+  For a worktree the app made itself, the app refuses the move.
+- **Which `git-sync.mjs`.** The one in the checkout the hook is linked from, not the installed plugin's: the installed copy is a snapshot and may not have
+  `finish` yet.
+
+**To switch it off,** delete the `merged-offer.sh` entry from the `UserPromptSubmit` hooks in `settings.json`. The next `pnpm hooks:install` adds it back.
+It has no setting or variable of its own, and the **remote answers** switch does not affect it. `--uninstall` removes all of this checkout's hooks, not this
+one alone.
 
 ## Why an installer and not a checked-in `.claude/settings.json`
 
@@ -142,7 +167,8 @@ Stop event*; that belongs behind a command someone chose to run, not behind `git
 
 ## Autopilot runs
 
-Three of the seven hooks, `ask-remote.sh`, `plan-remote.sh` and `stop-notify.sh`, step aside while an `autopilot` run is in progress: each reads
+Four of the eight hooks, `ask-remote.sh`, `plan-remote.sh`, `stop-notify.sh` and `merged-offer.sh`, step aside while an
+`autopilot` run is in progress: each reads
 `~/.claude/autopilot/<session_id>.json` (written by the `autopilot` CLI in claude-global) and does nothing when its `status` is `running` (`stop-notify.sh`
 still reports the turn that actually ends the run). Hooks on one event run in parallel and the CLI applies a deny or block only after every one has returned, so
 without this each autopilot gate deny and guard block would idle for the answer window and push to the phone for a run that must not ask. Every other status, a
@@ -157,7 +183,8 @@ running, because the CLI's Stop guard blocks in that state too. `stop-failure.sh
 
 ## Routine runs
 
-Six of the seven hooks, `ask-remote.sh`, `plan-remote.sh`, `permission-notify.sh`, `stop-notify.sh`, `stop-failure.sh` and `remote-decision.sh`, exit at once, before any health probe
+Seven of the eight hooks, `ask-remote.sh`, `plan-remote.sh`, `permission-notify.sh`, `stop-notify.sh`, `stop-failure.sh`, `remote-decision.sh` and
+`merged-offer.sh`, exit at once, before any health probe
 or POST, when `CLAUDE_DASHBOARD_ROUTINE` is set in the environment. `plugin/lib/run-routine.mjs` stamps `CLAUDE_DASHBOARD_ROUTINE=<job>` on every step it
 launches, and the claude steps also run with `AskUserQuestion` disallowed. An unattended step must never be held for `answerSecs`, never push "finished" (the
 routine's own failure push is the only one), and never be told by `remote-decision.sh` to "ask in prose" and end its turn doing nothing. The guard sits right after
@@ -208,6 +235,7 @@ you discover it as silence.
     - scripts/permission-notify-hook.sh
     - scripts/remote-decision-hook.sh
     - scripts/kill-guard-hook.sh
+    - scripts/merged-offer-hook.sh
     - package.json
   kind: workflow
   verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b

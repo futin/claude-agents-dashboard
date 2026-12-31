@@ -44,7 +44,7 @@ back with feedback" is a real instruction, not merely a refusal.
 
 ## Install (manual, user-consented)
 
-`pnpm hooks:install` does both registrations below, plus the other six hooks
+`pnpm hooks:install` does both registrations below, plus the other seven hooks
 ([hooks-setup](../workflows/hooks-setup.md)). It is still user-consented: a command you run,
 not something a clone wires for you. By hand:
 

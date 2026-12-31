@@ -102,7 +102,7 @@ module's header comment says what it does and the rules it keeps, and most clien
 - [ci](workflows/ci.md) — the PR gate: `ci / checks`, `ci / pr-title`, `ci / skills` from release-kit's reusable workflow, and the `main-pr-only` ruleset
 - [docker](workflows/docker.md) — running in containers, dev + prod
 - [tailscale-setup](workflows/tailscale-setup.md) — publishing the dashboard to the tailnet with `tailscale serve`, phone use included
-- [hooks-setup](workflows/hooks-setup.md) — `pnpm hooks:install`: all seven hooks (nine `settings.json` entries — permission-notify and remote-decision register twice), one command
+- [hooks-setup](workflows/hooks-setup.md) — `pnpm hooks:install`: all eight hooks (ten `settings.json` entries — permission-notify and remote-decision register twice), one command
 - [remote-answer-setup](workflows/remote-answer-setup.md) — per-machine hook install
 - [push-notify-setup](workflows/push-notify-setup.md) — ntfy topic, phone subscription, Stop hook
 - [push-desk-setup](workflows/push-desk-setup.md) — ringing this Mac instead of the phone: the desk channel

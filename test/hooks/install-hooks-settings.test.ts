@@ -8,7 +8,7 @@
  *
  *   - a file that is not exactly one JSON object is refused up front, byte-identical afterwards, no backup, no links — in every mode;
  *   - a valid object jq cannot merge our rows into is refused per row (install and `--uninstall`), never written, links untouched;
- *   - a valid file installs, and with our nine entries taken back out it is the user's file again, key order included — install, re-install and
+ *   - a valid file installs, and with our ten entries taken back out it is the user's file again, key order included — install, re-install and
  *     `--uninstall` alike, foreign hooks sharing a matcher group with ours kept in that group;
  *   - a symlinked `settings.json` (a dotfiles setup) is written through, the link kept, and a link that resolves to no file is refused up front;
  *   - `--dry-run` writes nothing, `--force` is what replaces a real file on a link path, and the default `~/.claude` keeps the literal `$HOME` commands;
@@ -26,8 +26,9 @@ import { failMissingTools, missingTools } from '../hook-tools.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-/** The six installed link names — `LINKS` in the script. */
-const LINK_NAMES = ['ask-remote.sh', 'plan-remote.sh', 'permission-notify.sh', 'stop-notify.sh', 'remote-decision.sh', 'kill-guard.sh', 'stop-failure.sh'];
+/** The installed link names — `LINKS` in the script. */
+const LINK_NAMES = ['ask-remote.sh', 'plan-remote.sh', 'permission-notify.sh', 'stop-notify.sh', 'remote-decision.sh', 'kill-guard.sh', 'stop-failure.sh',
+  'merged-offer.sh'];
 
 interface Scratch {
   repo: string;
@@ -98,6 +99,7 @@ const ENTRY_ROWS: [string, string, string][] = [
   ['Stop', '', 'stop-notify.sh'],
   ['StopFailure', '', 'stop-failure.sh'],
   ['UserPromptSubmit', '', 'remote-decision.sh'],
+  ['UserPromptSubmit', '', 'merged-offer.sh'],
   ['SessionStart', 'compact|resume|clear', 'remote-decision.sh'],
 ];
 const expectedRows = (s: Scratch): string[] => ENTRY_ROWS.map(([ev, m, name]) => `${ev}|${m}|${ourCmd(s, name)}`).sort();
@@ -271,7 +273,7 @@ export function run(): number {
     assertRefused(s, body, ['--uninstall']);
   }))) p++; else f++;
 
-  if (test('a valid file keeps every user key and gains all nine entries, with a backup', fresh(s => {
+  if (test('a valid file keeps every user key and gains all ten entries, with a backup', fresh(s => {
     fs.writeFileSync(s.settings, JSON.stringify({ model: 'opus', permissions: { allow: ['Bash(ls)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'mine' }] }] } }));
     const r = install(s);
     assert.strictEqual(r.status, 0, r.out);
@@ -280,7 +282,7 @@ export function run(): number {
     assert.deepStrictEqual(after.permissions, { allow: ['Bash(ls)'] });
     const cmds = commands(after);
     assert.ok(cmds.includes('mine'), 'a hook the user registered is kept');
-    assert.strictEqual(cmds.length, 10, `nine entries plus the user's own, got:\n${cmds.join('\n')}`);
+    assert.strictEqual(cmds.length, 11, `ten entries plus the user's own, got:\n${cmds.join('\n')}`);
     assert.strictEqual(backups(s).length, 1);
     assert.strictEqual(links(s).length, LINK_NAMES.length);
     const again = install(s);
@@ -293,11 +295,11 @@ export function run(): number {
       setup();
       const r = install(s);
       assert.strictEqual(r.status, 0, r.out);
-      assert.strictEqual(commands(JSON.parse(fs.readFileSync(s.settings, 'utf8'))).length, 9);
+      assert.strictEqual(commands(JSON.parse(fs.readFileSync(s.settings, 'utf8'))).length, 10);
     }
   }))) p++; else f++;
 
-  if (test('install into a user’s file adds each of the nine entries once, and taking them back out leaves their file, key order included', fresh(s => {
+  if (test('install into a user’s file adds each of the ten entries once, and taking them back out leaves their file, key order included', fresh(s => {
     write(s, FOREIGN);
     const r = install(s);
     assert.strictEqual(r.status, 0, r.out);
@@ -440,7 +442,7 @@ export function run(): number {
     assertOnlyHooks(s, []);
   }))) p++; else f++;
 
-  if (test('--uninstall keeps a real file on a link path together with its entry, and removes the other six hooks', fresh(s => {
+  if (test('--uninstall keeps a real file on a link path together with its entry, and removes the other seven hooks', fresh(s => {
     installed(s);
     const real = path.join(s.claude, 'hooks', 'stop-notify.sh');
     fs.rmSync(real);
@@ -655,7 +657,7 @@ export function run(): number {
     const r = installAtHome(s, home);
     assert.strictEqual(r.status, 0, r.out);
     const cmds = commands(JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8')));
-    assert.strictEqual(cmds.length, 9);
+    assert.strictEqual(cmds.length, 10);
     assert.deepStrictEqual([...new Set(cmds)].sort(), LINK_NAMES.map(n => `bash "$HOME/.claude/hooks/${n}"`).sort());
     const again = installAtHome(s, home);
     assert.strictEqual(again.status, 0, again.out);
