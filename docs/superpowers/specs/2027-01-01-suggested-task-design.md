@@ -164,7 +164,7 @@ Board A, in `.chat-pinned` above the composer panels, built from the `.qpanel` f
 |---|---|
 | badge; hint | `suggested task`; `runs as its own session` |
 | folder line | `in <project>`, then ` · <folder>` in a linked worktree; with a worktree of its own, `in a new worktree of <project>` |
-| `baseNote`, source asked | ``asked to start from `<branch>`, which the dashboard can’t choose`` |
+| `baseNote`, source asked | `asked to start from <branch>, which the dashboard can’t choose` |
 | `baseNote`, session in a worktree | `starts from the default branch, not from this session’s branch` |
 | hide tooltip | `Hides it in this dashboard only. The desktop app keeps its card.` |
 | blocked: fork | `This task needs the whole conversation. Start it in the desktop app.` |
