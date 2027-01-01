@@ -167,6 +167,15 @@ async function cases(): Promise<number> {
     }
   });
 
+  await t('two one-line reminders on one line each mark their own task with their own session', async () => {
+    const other = 'local_44444444-4444-4444-8444-444444444444';
+    const flat = (text: string): string => text.replaceAll('\n', ' ');
+    for (const title of ['Second', `Fix ("a") as session local_x`]) {
+      const got = await read(transcript(propose(A) + propose(B, title) + userRec(flat(reminderText(A)) + flat(reminderText(B, title, other)))));
+      assert.deepStrictEqual(got.map(x => [x.taskId, x.startedLocalId]), [[A, LOCAL], [B, other]]);
+    }
+  });
+
   await t('proposal_id with a result naming local_ is started, with or without a name', async () => {
     for (const named of [true, false]) {
       assert.deepStrictEqual(state(await one(propose(A) + startById(A, startedText(LOCAL, named)))), { status: 'started', local: LOCAL, at: ms(6) });
@@ -275,10 +284,11 @@ async function cases(): Promise<number> {
 
   await t('elsewhere: fork, place, and local is neither', async () => {
     assert.strictEqual((await one(propose(A, 'x', { context: 'fork' }))).elsewhere, 'fork');
-    for (const input of [{ cwd: '/x' }, { host: 'h' }, { preset: 'p' }, { environment: 'e' }, { repository: 'o/r' }, { target: 'cloud' }]) {
+    for (const input of [{ cwd: '/x' }, { host: 'h' }, { preset: 'p' }, { environment: 'e' }, { repository: 'o/r' }, { target: 'cloud' }, { target: 'ssh' },
+      { target: 'a target to come' }]) {
       assert.strictEqual((await one(propose(A, 'x', input))).elsewhere, 'place', JSON.stringify(input));
     }
-    assert.strictEqual((await one(propose(A, 'x', { target: 'local' }))).elsewhere, null);
+    for (const target of ['local', '', null]) assert.strictEqual((await one(propose(A, 'x', { target }))).elsewhere, null, String(target));
   });
 
   const typed = async (body: string): Promise<number | null> => (await readSessionProposals(transcript(body))).lastTypedMs;

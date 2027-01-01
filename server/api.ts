@@ -21,7 +21,7 @@ import { cancelSignIn, signInState, startSignIn } from './lib/account-login.js';
 import { machineAccounts, rowAccounts } from './lib/account-of.js';
 import { removable, removeAccount } from './lib/account-remove.js';
 import { patchAccount, setDefaultAccount } from './lib/account-store.js';
-import { desktopAccountUuids, desktopStoreIds, desktopStoreReady, transcriptIdOf } from './lib/archived.js';
+import { desktopAccountUuids, desktopStoreIds, desktopStoreReady, transcriptLookup } from './lib/archived.js';
 import { lastSessionPermissionMode } from './lib/transcript.js';
 import { SAFE_SESSION_ID_RE as ID_RE } from './lib/session-id.js';
 import { buildSessionRowAsync } from './lib/session-row.js';
@@ -78,7 +78,7 @@ import { launchAccount } from './lib/launch-account.js';
 import { askResumeFolder, copyTarget, resumeTarget, warmResumeTarget } from './lib/resume-target.js';
 import { ANY_PR_RE, readSessionPrAsync } from './lib/pr-detect.js';
 import { readSessionProposals, type FoldedProposal } from './lib/proposals.js';
-import { TASK_ID_RE, isListed, readTaskEntries, taskState, writeTaskEntry } from './lib/started-tasks.js';
+import { TASK_ID_RE, isListed, readAppStore, readTaskEntries, taskState, writeTaskEntry, type AppStore } from './lib/started-tasks.js';
 import { askTaskFolder, taskFolders } from './lib/task-folder.js';
 import {
   TASK_DID_NOT_START, TASK_STORE_UNREADABLE, baseNote, blockedReason, folderRefusal, opensWorktree, shownBrief, taskOwnBlock, taskPrompt, taskSessionName,
@@ -359,8 +359,9 @@ export async function serveSessionChat(id: string, params: URLSearchParams, res:
     if (linked.length > 0) {
       // The store's first pass takes seconds, so only a page that has an id to look up waits for it.
       await desktopStoreReady();
+      const transcriptOf = transcriptLookup();
       const known = linked.flatMap(localId => {
-        const to = transcriptIdOf(localId);
+        const to = transcriptOf(localId);
         return to === null ? [] : [[localId, to] as const];
       });
       if (known.length > 0) body.links = Object.fromEntries(known);
@@ -1537,11 +1538,14 @@ export async function serveSessionProposals(config: Config, id: string, res: Ser
     const fold = await readSessionProposals(ref.file);
     if (fold.proposals.length === 0) return sendJson(res, 200, { id, proposals: [] } satisfies SessionProposals);
 
+    // A task started from here stays open in the transcript for good, and is not worth reading the app's records for.
+    const before = readTaskEntries();
+    const [canSpawn, app] = await Promise.all([probeSpawn(config), readAppStore(fold.proposals.filter(p => taskState(p, before, null).is === 'open'))]);
     // The store's first pass takes seconds, so only a list that has an app id to look up waits for it.
-    const [canSpawn] = await Promise.all([probeSpawn(config), fold.proposals.some(p => p.startedLocalId) ? desktopStoreReady() : undefined]);
+    if (fold.proposals.some(p => p.startedLocalId || app.starts.has(p.taskId))) await desktopStoreReady();
     const entries = readTaskEntries();
     const shown = fold.proposals.reverse().sort((a, b) => b.proposedAtMs - a.proposedAtMs).flatMap(p => {
-      const state = taskState(p, entries);
+      const state = taskState(p, entries, app);
       return isListed(state, fold.lastTypedMs) ? [{ p, state }] : [];
     });
     const folderOf = await taskFolders(shown.flatMap(({ p }) => p.cwd ?? []));
@@ -1566,28 +1570,30 @@ export async function serveSessionProposals(config: Config, id: string, res: Ser
   }
 }
 
-/** One proposal as its transcript has it at this moment, or null when the session never made it. */
-async function readProposal(file: string, taskId: string): Promise<FoldedProposal | null> {
-  return (await readSessionProposals(file)).proposals.find(p => p.taskId === taskId) ?? null;
+/** One proposal as its transcript has it at this moment, or null when the session never made it, and what the desktop app's store says of it. */
+async function readProposal(file: string, taskId: string): Promise<{ task: FoldedProposal | null; app: AppStore }> {
+  const task = (await readSessionProposals(file)).proposals.find(p => p.taskId === taskId) ?? null;
+  return { task, app: await readAppStore(task ? [task] : []) };
 }
+type AskedProposal = Awaited<ReturnType<typeof readProposal>>;
 
 type ProposalRefusal = { status: number; body: { error: string } | ProposalConflict };
 
 /** Why a proposal can be neither started nor hidden any more, or null. Synchronous: a start asks it in the same step as its launch. */
-function settledRefusal(p: FoldedProposal | null): ProposalRefusal | null {
-  if (!p) return { status: 404, body: { error: 'unknown task' } };
+function settledRefusal({ task, app }: AskedProposal): ProposalRefusal | null {
+  if (!task) return { status: 404, body: { error: 'unknown task' } };
   const entries = readTaskEntries();
   if (!entries) return { status: 500, body: { error: TASK_STORE_UNREADABLE } };
-  const state = taskState(p, entries);
+  const state = taskState(task, entries, app);
   if (state.is === 'started') return { status: 409, body: { error: 'already started', startedIn: state.startedIn, sessionId: state.sessionId } };
   return state.is === 'over' ? { status: 409, body: { error: 'no longer open' } } : null;
 }
 
 /** {@link settledRefusal}, and what blocks this one proposal from starting here. */
-function startRefusal(p: FoldedProposal | null): ProposalRefusal | null {
-  const settled = settledRefusal(p);
-  if (settled || !p) return settled;
-  const own = taskOwnBlock(p);
+function startRefusal(asked: AskedProposal): ProposalRefusal | null {
+  const settled = settledRefusal(asked);
+  if (settled || !asked.task) return settled;
+  const own = taskOwnBlock(asked.task);
   return own === null ? null : { status: 400, body: { error: own } };
 }
 
@@ -1602,8 +1608,9 @@ const worktreeSuffix = (): string => randomInt(36 ** 4).toString(36).padStart(4,
  * one launch that may run in a linked worktree, which the project list leaves out.
  *
  * The gates are {@link serveSpawn}'s, in its order, and for its reasons every await comes before the rail. What matters more here is that a task starts once:
- * the transcript is read again after the last slow question, the drive's, so a start made in the app meanwhile is seen, and from there to `launch()` nothing
- * awaits. The entry is written before the launch, so a crash in between leaves a task that reads as started for a minute, never one that runs unrecorded.
+ * the transcript and the app's records are read again after the last slow question, the drive's, so a start made in the app meanwhile is seen, and from there
+ * to `launch()` nothing awaits. The entry is written before the launch, so a crash in between leaves a task that reads as started for a minute, never one
+ * that runs unrecorded.
  */
 export async function serveProposalStart(config: Config, id: string, taskId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!getState(config).remoteAnswer) return sendJson(res, 404, { error: 'remote answers disabled' });
@@ -1621,11 +1628,11 @@ export async function serveProposalStart(config: Config, id: string, taskId: str
     const asked = await readProposal(ref.file, taskId);
     const early = startRefusal(asked);
     if (early) return sendJson(res, early.status, early.body);
-    const folder = await askTaskFolder(asked!.cwd!);
-    const task = await readProposal(ref.file, taskId);
+    const folder = await askTaskFolder(asked.task!.cwd!);
+    const now = await readProposal(ref.file, taskId);
 
     // No await from here to `launch()`.
-    const late = startRefusal(task);
+    const late = startRefusal(now);
     if (late) return sendJson(res, late.status, late.body);
     const noFolder = folderRefusal(folder.answer);
     if (noFolder) return sendJson(res, noFolder.status, { error: noFolder.error });
@@ -1633,7 +1640,7 @@ export async function serveProposalStart(config: Config, id: string, taskId: str
     const on = launchAccount({});
     if ('refuse' in on) return sendJson(res, on.refuse.status, { error: on.refuse.error });
 
-    const { title, prompt, background, useWorktree } = task!;
+    const { title, prompt, background, useWorktree } = now.task!;
     const project: ProjectRef = { dirName: encodeProjectDir(folder.root), name: nodePath.basename(folder.root), path: folder.root, lastActiveMs: Date.now() };
     const input = {
       prompt: taskPrompt(prompt, background), name: taskSessionName(title), permissionMode: clampPermission('auto', config.spawnMaxPermission),

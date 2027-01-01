@@ -11,8 +11,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { knownAccounts, setDefaultAccount } from '../../server/lib/account-store.js';
-import { appSessionsRoot, resetArchivedCache } from '../../server/lib/archived.js';
+import { appSessionsRoot, desktopSweeps, resetArchivedCache } from '../../server/lib/archived.js';
 import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
+import { encodeProjectDir } from '../../server/lib/management.js';
 import { resetProposalsCache } from '../../server/lib/proposals.js';
 import {
   FAIL_TTL_MS, MAX_LAUNCHING, SUGGEST_MARKER_PROMPT, adoptLaunched, launch, listLaunching, resetLaunches, resetSpawnProbe, setSpawner
@@ -21,6 +22,7 @@ import { STARTED_TASKS_FILE } from '../../server/lib/started-tasks.js';
 import { resetTaskFolders } from '../../server/lib/task-folder.js';
 import type { TaskProposal } from '../../shared/types.js';
 import { testAsync, withServer, type Harness, type Reply } from '../api-harness.js';
+import { failListings, failReads } from '../fs-bytes.js';
 import { hangDrive } from '../hung-drive.js';
 
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -140,10 +142,32 @@ const startedNote = (taskId: string, local = LOCAL): string =>
 
 const append = (file: string, ...records: unknown[]): void => fs.appendFileSync(file, records.map(r => JSON.stringify(r) + '\n').join(''));
 
-function appRecord(h: Harness, local: string, cliSessionId: string): void {
-  const dir = path.join(appSessionsRoot(h.home), 'account-1', 'org-1');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${local}.json`), JSON.stringify({ sessionId: local, cliSessionId, isArchived: false }));
+/** The app's record of the session `local`; `more` adds fields, or is the whole text of a broken one. */
+function appRecord(h: Harness, local: string, cliSessionId?: string, more: Record<string, unknown> | string = {}): string {
+  const file = path.join(appSessionsRoot(h.home), 'account-1', 'org-1', `${local}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, typeof more === 'string' ? more : JSON.stringify({ sessionId: local, cliSessionId, isArchived: false, ...more }));
+  return file;
+}
+
+/** What the app writes the moment a proposal is started there, long before the reminder reaches the transcript. */
+const startedFrom = (taskId: string, createdAt = ago(0)): Record<string, unknown> =>
+  ({ createdAt, spawnedFrom: { sessionId: 'local_00000000-0000-4000-8000-000000000000', taskId, title: 'Build invoice export', sideSession: true } });
+
+/** The app's records that `fn` opens, by any way of opening a file. */
+async function recordsOpened(fn: () => Promise<unknown>): Promise<string[]> {
+  const opened: string[] = [];
+  const watch = failReads(p => { if (path.basename(p).startsWith('local_')) opened.push(path.basename(p, '.json')); return false; });
+  try { await fn(); } finally { watch.restore(); }
+  return opened.sort();
+}
+
+/** A transcript in the project folder of a session that ran in `cwd`. */
+function plantIn(h: Harness, cwd: string, id: string): string {
+  const file = path.join(h.home, '.claude', 'projects', encodeProjectDir(cwd), `${id}.jsonl`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ type: 'user', cwd, timestamp: iso(ago(0)), message: { role: 'user', content: 'Add the export.' } }) + '\n');
+  return file;
 }
 
 const putStore = (b: Bed, tasks: Record<string, unknown>): void => fs.writeFileSync(b.store, JSON.stringify({ tasks }));
@@ -373,6 +397,106 @@ export async function run(): Promise<number> {
     assert.equal(b.calls.length, 0);
   }));
 
+  /* ---- started in the app, known from the app's own record */
+
+  const line = async (b: Bed): Promise<unknown[]> => (await b.list()).map(t => [t.taskId, t.state, t.startedIn, t.sessionId]);
+  const inApp = { error: 'already started', startedIn: 'app', sessionId: OTHER_ID };
+
+  await it('a record of the app names the task and no reminder has come: started in the app, and 409 for a start and a hide', () => bed(async b => {
+    b.h.plant(ID, proposed(A, b.repo));
+    appRecord(b.h, LOCAL, undefined, startedFrom(A));
+    assert.deepStrictEqual(await line(b), [[A, 'started', 'app', null]], 'before the session has a transcript');
+    appRecord(b.h, LOCAL, OTHER_ID, startedFrom(A));
+    assert.deepStrictEqual(await line(b), [[A, 'started', 'app', OTHER_ID]]);
+    restart();
+    for (const r of [await b.start(), await b.hide()]) assert.deepStrictEqual([r.status, r.json], [409, inApp]);
+    assert.equal(b.calls.length, 0);
+    assert.ok(!fs.existsSync(b.store));
+  }));
+
+  await it('a record that appears between the list and the start, or while the folder is being asked, is 409', async () => {
+    await bed(async b => {
+      b.h.plant(ID, proposed(A, b.repo));
+      assert.equal((await b.list())[0]!.state, 'open');
+      appRecord(b.h, LOCAL, OTHER_ID, startedFrom(A));
+      assert.deepStrictEqual((await b.start()).json, inApp);
+      assert.equal(b.calls.length, 0);
+    });
+    await bed(async b => {
+      b.h.plant(ID, proposed(A, b.repo));
+      const drive = hangDrive(b.repo);
+      try {
+        const reply = b.start();
+        await new Promise(r => setTimeout(r, 300));
+        appRecord(b.h, LOCAL, OTHER_ID, startedFrom(A));
+        await drive.answer();
+        assert.deepStrictEqual((await reply).json, inApp);
+      } finally { drive.restore(); }
+      assert.equal(b.calls.length, 0);
+    });
+  });
+
+  await it('the record’s time is when it was started, until a reminder gives its own', () => bed(async b => {
+    const file = b.h.plant(ID, [...proposed(A, b.repo, {}, ago(10 * MIN)), typed('meanwhile', ago(8 * MIN))]);
+    appRecord(b.h, LOCAL, OTHER_ID, startedFrom(A, ago(5 * MIN)));
+    assert.deepStrictEqual(await line(b), [[A, 'started', 'app', OTHER_ID]], 'typed before the start');
+    append(file, typed('and this', ago(2 * MIN)));
+    assert.deepStrictEqual(await line(b), [], 'typed after it');
+    append(file, typed(`${startedNote(A)}\nthanks`, ago(MIN)));
+    assert.deepStrictEqual(await line(b), [[A, 'started', 'app', OTHER_ID]], 'the reminder’s time');
+  }));
+
+  await it('a record of another task, or one that cannot be used, changes nothing', () => bed(async b => {
+    b.h.plant(ID, proposed(A, b.repo));
+    appRecord(b.h, 'local_1', OTHER_ID, startedFrom(B));
+    appRecord(b.h, 'local_2', OTHER_ID, `{"isArchived":false,"spawnedFrom":{"taskId":"${A}"`);
+    appRecord(b.h, 'local_3', OTHER_ID, { spawnedFrom: A });
+    fs.mkdirSync(path.join(appSessionsRoot(b.h.home), 'account-1', 'org-1', 'local_4.json'));
+    assert.deepStrictEqual(await line(b), [[A, 'open', null, null]]);
+    assert.equal((await b.start()).status, 200);
+  }));
+
+  await it('opens the records touched since the oldest open proposal, once, and none when no proposal is open', () => bed(async b => {
+    const file = b.h.plant(ID, [
+      ...proposed(C, b.repo, {}, ago(8 * DAY)), ...proposed(A, b.repo, {}, ago(2 * DAY)), ...proposed(B, b.repo, {}, ago(MIN))
+    ]);
+    const old = appRecord(b.h, 'local_1', OTHER_ID, startedFrom(A)), since = appRecord(b.h, 'local_2', OTHER_ID);
+    fs.utimesSync(old, new Date(ago(3 * DAY)), new Date(ago(3 * DAY)));
+    fs.utimesSync(since, new Date(ago(DAY)), new Date(ago(DAY)));
+    let seen: TaskProposal[] = [];
+    const list = () => recordsOpened(async () => { seen = await b.list(); });
+    assert.deepStrictEqual(await list(), ['local_2']);
+    assert.deepStrictEqual(seen.map(t => t.state), ['open', 'open']);
+    assert.deepStrictEqual(await list(), []);
+    append(file, ...withdrawn(A, b.repo), ...withdrawn(B, b.repo));
+    resetArchivedCache();
+    assert.deepStrictEqual(await list(), []);
+    assert.deepStrictEqual(seen, []);
+  }));
+
+  await it('a start from here that left nothing, and then one in the app: started in the app', () => bed(async b => {
+    b.h.plant(ID, proposed(A, b.repo));
+    putStore(b, { [A]: { state: 'started', sessionId: ID.replaceAll('1', '9'), atMs: ago(61 * SEC) } });
+    appRecord(b.h, LOCAL, OTHER_ID, startedFrom(A));
+    assert.deepStrictEqual(await line(b), [[A, 'started', 'app', OTHER_ID]]);
+    assert.deepStrictEqual((await b.start()).json, inApp);
+  }));
+
+  await it('ids no record knows cost one look at the app’s store for all of them, and none for a proposal over seven days old', () => bed(async b => {
+    const noted = (taskId: string, n: number, atMs: number): unknown[] =>
+      [...proposed(taskId, b.repo, {}, atMs), typed(startedNote(taskId, `local_0000000${n}-0000-4000-8000-000000000000`), atMs + SEC)];
+    b.h.plant(ID, [A, B, C].flatMap((id, n) => noted(id, n, ago(MIN))));
+    b.h.plant(OTHER_ID, [...noted(A, 1, ago(8 * DAY)), ...noted(B, 2, ago(20 * DAY))]);
+    assert.equal((await b.list()).length, 3);
+    assert.equal(desktopSweeps(), 1);
+    resetArchivedCache();
+    assert.deepStrictEqual(await b.list(OTHER_ID), []);
+    for (const act of [b.start, b.hide]) assert.deepStrictEqual(answer(await act(A, { id: OTHER_ID })), [409, 'already started']);
+    assert.equal(desktopSweeps(), 0);
+    assert.deepStrictEqual(answer(await b.start()), [409, 'already started']);
+    assert.equal(desktopSweeps(), 1);
+  }));
+
   await it('the gates: each refuses alone', () => bed(async b => {
     b.h.plant(ID, [...proposed(A, b.repo), ...proposed(B, b.repo), ...withdrawn(B, b.repo), ...proposed(C, b.repo, {}, ago(7 * DAY + SEC))]);
     b.h.plant(OTHER_ID);
@@ -522,6 +646,33 @@ export async function run(): Promise<number> {
     assert.equal((await b.start()).status, 409);
     fs.rmSync(path.join(b.h.home, '.claude', 'projects', '-fake-proj', `${OTHER_ID}.jsonl`));
     assert.equal((await b.start()).status, 200);
+  }));
+
+  await it('a projects folder that could not be read is no proof that the session left nothing', () => bed(async b => {
+    b.h.plant(ID, proposed(A, b.repo));
+    const ran = path.dirname(plantIn(b.h, '/work/ledger-web', OTHER_ID));
+    putStore(b, { [A]: { state: 'started', sessionId: OTHER_ID, atMs: ago(2 * MIN) } });
+    const broken = failListings(p => p === ran);
+    try {
+      assert.deepStrictEqual(await open(b), [['started', 'dashboard', OTHER_ID, null]]);
+      assert.equal((await b.start()).status, 409);
+      assert.ok(broken.failures() > 0);
+    } finally { broken.restore(); }
+    assert.equal(b.calls.length, 0);
+    fs.rmSync(ran, { recursive: true });
+    assert.deepStrictEqual(await open(b), [['open', null, null, LATE]], 'a folder that is gone is an answer');
+  }));
+
+  await it('a session in a worktree of its own still reads as started after a restart: its transcript is in that worktree’s folder', () => bed(async b => {
+    b.h.plant(ID, proposed(A, worktree(b), { use_worktree: true }));
+    const id = String((await b.start()).json!.sessionId);
+    const name = b.calls[0]!.args.at(-1)!;
+    plantIn(b.h, path.join(b.repo, '.claude', 'worktrees', name), id);
+    putStore(b, { [A]: { ...readStore(b)[A], atMs: ago(2 * MIN) } });
+    restart();
+    assert.deepStrictEqual(await open(b), [['started', 'dashboard', id, null]]);
+    assert.equal((await b.start()).status, 409);
+    assert.equal(b.calls.length, 1);
   }));
 
   await it('a session that ran and then ended badly stays started', () => bed(async b => {

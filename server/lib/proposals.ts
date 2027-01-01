@@ -34,10 +34,10 @@ const PLACE_FIELDS = ['cwd', 'host', 'preset', 'environment', 'repository'] as c
 const TASK_ID_RE = /task_id: (task_[0-9a-f]{8})(?![0-9a-f])/;
 const SESSION_ID_RE = /session_id: (local_[0-9a-f-]+)/;
 /**
- * Anchored on the opening tag, so a reminder that only talks about one does not count. The title is matched greedily to the end of its line: it may itself hold
- * `") as session`, and the real one is the last.
+ * Anchored on the opening tag, so a reminder that only talks about one does not count. The title is matched greedily, to the end of its line or of its
+ * reminder: it may itself hold `") as session`, and the real one is the last, but the next reminder can stand on the same line.
  */
-const REMINDER_RE = /<system-reminder>\s*The user started your proposal (task_[0-9a-f]{8}) \(".*"\) as session (local_[0-9a-f-]+)\./g;
+const REMINDER_RE = /<system-reminder>\s*The user started your proposal (task_[0-9a-f]{8}) \("(?:(?!<\/system-reminder>).)*"\) as session (local_[0-9a-f-]+)\./g;
 
 export interface FoldedProposal {
   taskId: string;
@@ -124,7 +124,7 @@ function addProposal(entry: Entry, call: Extract<Pending, { kind: 'propose' }>, 
   const taskId = idAfter(result, title, TASK_ID_RE);
   // A record written twice must not reopen a task that has since been settled.
   if (!taskId || entry.proposals.has(taskId)) return;
-  const place = PLACE_FIELDS.some((k) => (input[k] ?? '') !== '') || input.target === 'cloud';
+  const place = PLACE_FIELDS.some((k) => (input[k] ?? '') !== '') || (input.target || 'local') !== 'local';
   entry.proposals.set(taskId, {
     taskId,
     title,

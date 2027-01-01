@@ -515,6 +515,17 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await testAsync('links no record knows cost a page one look at the store, not one each', async () => {
+    await withServer(ENV, async h => {
+      resetArchivedCache();
+      h.plant(ID, [userRecord('u-000', `[one](#${KNOWN}) [two](#${UNKNOWN}) [three](#local_${OTHER})`, h.home)]);
+      const tail = await h.req(`/api/sessions/${ID}/chat`);
+      assert.equal(tail.status, 200);
+      assert.ok(!('links' in tail.json!));
+      assert.equal(desktopSweeps(), 1);
+    });
+  }));
+
   check(await testAsync('a link in a tool body is mapped too', async () => {
     await withServer(ENV, async h => {
       resetArchivedCache();

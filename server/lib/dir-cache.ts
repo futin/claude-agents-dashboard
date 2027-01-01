@@ -14,6 +14,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { readFault } from './read-fault.js';
+
 /** A listing read less than this long after the directory's mtime is re-read on the next call — see the header. */
 export const RACY_MS = 2000;
 
@@ -44,12 +46,13 @@ function dropTree(dir: string): void {
 }
 
 /**
- * The answer for a dir that cannot be stat-ed or read. Only a dir that was held is dropped: the usage walk asks for `subagents/` in every session folder, and
- * most have none (996 of them against 1,180 held listings, 2026-12-24), so going through the map for each would cost about 120 ms a walk.
+ * The answer for a dir that cannot be stat-ed or read: null when that failed with `error`, `[]` when there is no such directory. Only a dir that was held is
+ * dropped: the usage walk asks for `subagents/` in every session folder, and most have none (996 of them against 1,180 held listings, 2026-12-24), so going
+ * through the map for each would cost about 120 ms a walk.
  */
-function unreadable(dir: string): readonly DirEntry[] {
+function unreadable(dir: string, error?: unknown): readonly DirEntry[] | null {
   if (held.has(dir)) dropTree(dir);
-  return [];
+  return error !== undefined && readFault(error) === 'failed' ? null : [];
 }
 
 /** Drop the held listings of `dir`'s former child dirs that its new listing no longer names, and all below them, so the map cannot outgrow the tree. */
@@ -66,11 +69,16 @@ function pruneChildren(dir: string, before: readonly DirEntry[] | undefined, aft
  * {@link RACY_MS} after the mtime; otherwise read again and held. A directory that cannot be stat-ed or read answers `[]` and holds nothing.
  */
 export function cachedEntries(dir: string, nowMs: number = Date.now()): readonly DirEntry[] {
+  return entriesIfRead(dir, nowMs) ?? [];
+}
+
+/** {@link cachedEntries} for a caller that must not take a failed read for an empty directory: null then. One that is not there is empty. */
+export function entriesIfRead(dir: string, nowMs: number = Date.now()): readonly DirEntry[] | null {
   let stat: fs.Stats;
   try {
     stat = fs.statSync(dir);
-  } catch {
-    return unreadable(dir);
+  } catch (e) {
+    return unreadable(dir, e);
   }
   if (!stat.isDirectory()) {
     return unreadable(dir);
@@ -82,8 +90,8 @@ export function cachedEntries(dir: string, nowMs: number = Date.now()): readonly
   try {
     readdirs++;
     dirents = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return unreadable(dir);
+  } catch (e) {
+    return unreadable(dir, e);
   }
   const entries = dirents.map(d => ({ name: d.name, isDir: d.isDirectory() }));
   pruneChildren(dir, prev?.entries, entries);

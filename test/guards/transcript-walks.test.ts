@@ -1,7 +1,7 @@
 /**
  * Pins which `server/` files may walk the whole transcript tree: a `listTranscripts(` call, a `listUsageTranscripts(` call (which walks it and every
- * session's subagents dir besides), either of them under its `…InSlices` name, or a `findTranscript(` or `lastMessageMs(` with no refs argument (which
- * falls back to its own walk of every project dir).
+ * session's subagents dir besides), either of them under its `…InSlices` name, a `namesNoTranscript(` call, or a `findTranscript(` or `lastMessageMs(` with
+ * no refs argument (which falls back to its own walk of every project dir).
  *
  * Every request path, the `/api/sessions` poll included, reads the shared listing in `server/lib/transcript-listing.ts`, which walks afresh once it is
  * past its max age (1 s for the poll). A new direct call elsewhere quietly brings back a per-request walk — a pin toggle cost four of them before #472.
@@ -49,11 +49,12 @@ function argCount(src: string, open: number): number {
 }
 
 /**
- * Whether `src` (comments already stripped) walks the whole tree: any `listTranscripts(` or `listUsageTranscripts(` (sliced or not), or a `findTranscript(` or
- * `lastMessageMs(` given fewer than 3 arguments: `refs` is the optional third of both, and the second hands it on to the first.
+ * Whether `src` (comments already stripped) walks the whole tree: any `listTranscripts(` or `listUsageTranscripts(` (sliced or not), any
+ * `namesNoTranscript(`, or a `findTranscript(` or `lastMessageMs(` given fewer than 3 arguments: `refs` is the optional third of both, and the second hands
+ * it on to the first.
  */
 function walks(src: string): boolean {
-  if (/(?<![\w$.])(?:listTranscripts|listUsageTranscripts)(?:InSlices)?\s*\(/.test(src)) return true;
+  if (/(?<![\w$.])(?:(?:listTranscripts|listUsageTranscripts)(?:InSlices)?|namesNoTranscript)\s*\(/.test(src)) return true;
   for (const m of src.matchAll(/(?<![\w$.])(?:findTranscript|lastMessageMs)\s*\(/g)) {
     if (argCount(src, m.index + m[0].length - 1) < 3) return true;
   }
@@ -98,6 +99,7 @@ export function run(): number {
     ['a trailing comma is not a third argument of lastMessageMs', `lastMessageMs(root, id,);`, ['a.ts']],
     ['a trailing comma after refs does not count', `findTranscript(\n  root,\n  id,\n  refs,\n);`, []],
     ['an empty array as refs does not count', `findTranscript(root, id, []);`, []],
+    ['a namesNoTranscript call counts', `if (namesNoTranscript(root, id)) gone();`, ['a.ts']],
     ['one bare findTranscript among refs-passing ones counts', `findTranscript(r, id, refs); findTranscript(r, id);`, ['a.ts']],
   ];
   for (const [name, src, want] of cases) {
