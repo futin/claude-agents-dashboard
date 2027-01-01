@@ -58,6 +58,12 @@ records and `api-request-blob` replays are skipped. The sources:
 | the same, `is no longer pending` (started, or sent to this session with "Do it here") | closed, unless another record says it was started |
 | the same, `had already left the queue` | closed |
 
+**The app's own record comes first for a start.** The reminder rides in the user's next message, so it can come long after the click: over 10 minutes later for
+25 of 54 tasks, 7.4 minutes at the median (2027-01-01). The record the app keeps of the started session, `local_<uuid>.json`, holds `spawnedFrom.taskId` from
+the beginning. A record that names an open task means it was started in the app, in the list and before a start. Only records touched since the oldest open
+proposal are read, off the event loop, and each again only when it changed. A record that cannot be read says nothing. The start time is the reminder's when
+there is one, else the record's `createdAt`.
+
 A start wins over a close, whichever comes first. The reminder counts in a user record's own text, which is a plain string in most of
 them and a `text` block in the rest, never in a `tool_result`.
 
@@ -69,11 +75,11 @@ on the panel until the user hides it or it is seven days old, which is when the 
 
 ## API
 
-- `GET /api/sessions/:id/proposals` → open proposals and started ones from the last seven days, newest first. Each has: `taskId`, `title`, `brief` (the whole text a
-  start would send, cut to 16,000 characters for display),
-  `proposedAt`, `project` (the repository's name), `folder` (the checkout's path inside it, or null for the main checkout), `newWorktree`, `baseNote` (see
-  *Base branch*, or null), `state` (`open` | `started`), `startedIn` (`dashboard` | `app`), `sessionId` (the transcript id, when known), `startError` (why the
-  last start from here failed, or null), and `blocked` (a reason the dashboard cannot start it, or null). Closed, hidden and expired ones are left out.
+- `GET /api/sessions/:id/proposals` → open proposals and started ones from the last seven days, newest first. Each has: `taskId`, `title`, `brief` (the whole
+  text a start would send, cut to 16,000 characters for display), `proposedAt`, `project` (the repository's name), `folder` (the checkout's path inside it, or
+  null for the main checkout), `newWorktree`, `baseNote` (see *Base branch*, or null), `state` (`open` | `started`), `startedIn` (`dashboard` | `app`),
+  `sessionId` (the transcript id, when known), `startError` (why the last start from here failed, or null), and `blocked` (a reason the dashboard cannot start
+  it, or null). Closed, hidden and expired ones are left out.
 - `POST /api/sessions/:id/proposals/:taskId/start` → 200 `{ sessionId }`.
 - `POST /api/sessions/:id/proposals/:taskId/hide` → 204.
 
@@ -99,15 +105,15 @@ what a session on this machine proposed, and only where that session ran. This i
 and `docs/subsystems/spawn.md` must say so.
 
 - **Gates:** the same as `POST /api/spawn`: remote answers on, the write guard, the spawn probe, the launch rail, the account check.
-- **Folder:** the cwd stamped on the proposal's own record, as `pr-detect.ts` uses, lifted to the root of the checkout that holds it, because a `cd` can leave the
-  shell in a subfolder. First `askFolder` says whether the folder stands. Then the nearest folder upwards that holds a `.git` entry is the root, read from disk and
-  not by running `git`; with none, the cwd itself. The answer is kept per cwd, so a poll does not ask again. A folder that is gone or silent still lists, named
-  by its path's shape as `repoNameFor` does. `folder` is the root's path inside the main checkout, or its last segment when it lies elsewhere.
-- **Prompt:** the brief (the tool's `prompt`), then a blank line, `Background (from the session that proposed this one):` and the background. The brief goes first because a slash
-  command counts only at the start. This text may exceed `PROMPT_CAP` (4,000), so it gets its own cap of 16,000; above that the proposal is `blocked`, never
-  cut. The longest of the 60 was 4,789.
-- **Name:** the title, with each run of characters `NAME_RE` refuses replaced, with the spaces around it, by one space, anything before the first letter or digit dropped, and the rest cut
-  to `NAME_CAP` and trimmed: ``Fix #12: the `ledger` import`` becomes `Fix 12 the ledger import`. Nothing left means no `-n`.
+- **Folder:** the cwd stamped on the proposal's own record, as `pr-detect.ts` uses, lifted to the root of the checkout that holds it, because a `cd` can leave
+  the shell in a subfolder. First `askFolder` says whether the folder stands. Then the nearest folder upwards that holds a `.git` entry is the root, read from
+  disk and not by running `git`; with none, the cwd itself. The answer is kept per cwd, so a poll does not ask again. A folder that is gone or silent still
+  lists, named by its path's shape as `repoNameFor` does. `folder` is the root's path inside the main checkout, or its last segment when it lies elsewhere.
+- **Prompt:** the brief (the tool's `prompt`), then a blank line, `Background (from the session that proposed this one):` and the background. The brief goes
+  first because a slash command counts only at the start. This text may exceed `PROMPT_CAP` (4,000), so it gets its own cap of 16,000; above that the proposal
+  is `blocked`, never cut. The longest of the 60 was 4,789.
+- **Name:** the title, with each run of characters `NAME_RE` refuses replaced, with the spaces around it, by one space, anything before the first letter or
+  digit dropped, and the rest cut to `NAME_CAP` and trimmed: ``Fix #12: the `ledger` import`` becomes `Fix 12 the ledger import`. Nothing left means no `-n`.
 - **The rest is fixed on the server**, to what an untouched launch form sends: no model and no effort flag, permission `auto` clamped by `spawnMaxPermission`,
   remote control on, not one-shot, no plugin trim, the account `launchAccount` picks when none is named. Settings a browser keeps for itself do not reach it.
 - **Own worktree:** `use_worktree: true`, or the field left out by a session that was itself in a worktree, which is the app's own default. It adds `--worktree
@@ -125,18 +131,18 @@ and `docs/subsystems/spawn.md` must say so.
   effort or permission mode.
 
 **Once only.** The server keeps, per task id, the session it started or that it was hidden, in a small JSON file beside its other state, so a restart and a
-second device agree. The entry is written before the launch. The check, the write and `launch()` are one synchronous step after the last await, as the launch rail's count is. A
-second start answers 409 with the session already started.
+second device agree. The entry is written before the launch. The check, the write and `launch()` are one synchronous step after the last await, as the launch
+rail's count is. A second start answers 409 with the session already started.
 
 - **A failed launch** shows up later, through the launch store. The entry then turns into a failed one that keeps the reason, so every device sees it and a
-  restart does not lose it. The task is open again with that `startError` until the next start or hide. This happens when the launch entry reads `failed`, or when it is over a minute old, the launch store no longer knows it and no transcript has its id, which also covers a server
-  restart. That last case has no reason of its own, so it reads `The session did not start.`
-- **The file:** missing reads as empty. Unreadable or malformed answers every start and hide with a 500 and marks the proposals `blocked`, because guessing could start a
-  task twice. A write that fails refuses that start before anything is launched. Entries over eight days old go at the next write.
+  restart does not lose it. The task is open again with that `startError` until the next start or hide. This happens when the launch entry reads `failed`, or
+  when it is over a minute old, the launch store no longer knows it and no transcript has its id (a folder that could not be read is no such answer), which also
+  covers a server restart. That last case has no reason of its own, so it reads `The session did not start.`
+- **The file:** missing reads as empty. Unreadable or malformed answers every start and hide with a 500 and marks the proposals `blocked`, because guessing
+  could start a task twice. A write that fails refuses that start before anything is launched. Entries over eight days old go at the next write.
 
- A
-start also re-reads the transcript first, so one made in the app a moment ago is refused the same way. A start pressed in both places within the same few
-seconds can still run twice; the app offers no lock.
+ A start also re-reads the transcript and the app's records first, so one made in the app a moment ago is refused the same way. A start pressed in both places
+ within the same few seconds can still run twice; the app offers no lock.
 
 ## The panel
 
@@ -185,13 +191,14 @@ the mapping for links in its messages. A link with no match renders as plain tex
 
 File names, the store's format, the hook's shape, and how the chat payload carries the link map.
 
-**Probed 2027-01-01:** `--worktree` started from inside a linked worktree, which about half of the 60 proposals need. It works and does not nest (see *Own worktree*),
-so the fallback of launching from the main checkout is not needed.
+**Probed 2027-01-01:** with `--session-id` the transcript keeps that id under `--worktree`. And `--worktree` started from inside a linked worktree, which about
+half of the 60 proposals need. It works and does not nest (see *Own worktree*), so the fallback of launching from the main checkout is not needed.
 
 ## Testing
 
-- **Fold:** each row of the table above, an error result, a sidechain copy, an `api-request-blob` replay, unknown wording, a file that grows between two reads,
-  a reminder quoted in a tool result, a typed message in the record that carries the reminder and in the next one.
+- **Fold:** each row of the table above, an error result, a sidechain copy, an `api-request-blob` replay, unknown wording, an app record that names the task
+  before any reminder does, a file that grows between two reads, a reminder quoted in a tool result, a typed message in the record that carries the reminder and
+  in the next one.
 - **Start:** every gate refuses; a body naming a folder or prompt is ignored; a second start is 409; a launch that fails at once, one that
   fails later and one lost to a restart each leave it startable; a missing, malformed and unwritable store; every answer in the table; the exact argv with
   and without a worktree; brief before background; 16,000 characters of the whole text pass and 16,001 are blocked.
