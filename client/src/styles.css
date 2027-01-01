@@ -2925,6 +2925,8 @@ button.chip[aria-pressed="true"]{color:var(--ink);background:var(--strip-hi)}
   position:absolute;left:-2px;transform:translateY(-50%);white-space:nowrap;
   font-size:10px;color:var(--ink3);background:var(--strip);padding:0 4px;
 }
+/* the curve starts at this label's own height, so the plate stands on the line rather than over its first hour */
+.ylab.start{transform:translateY(calc(-100% - 2px))}
 .ylab.debt{color:var(--red)}
 .crossdot{
   position:absolute;width:9px;height:9px;border-radius:999px;

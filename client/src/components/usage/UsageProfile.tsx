@@ -170,7 +170,7 @@ function HeadroomChart({ walk, exhaustAt, startHead, cells, scale, tipHandlers, 
             );
           })}
         </svg>
-        <span className="ylab" style={{ top: `${pctY(yHead(startHead, scale))}%` }}>
+        <span className="ylab start" style={{ top: `${pctY(yHead(startHead, scale))}%` }}>
           {Math.round(startHead)} pts
         </span>
         <span className="ylab" style={{ top: `${pctY(zero)}%` }}>empty</span>
