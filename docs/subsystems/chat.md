@@ -47,21 +47,37 @@ the start, so it is read too. That field is undocumented: without it a start in 
 | blocked | the reason in place of **start session**; **hide** still works |
 | started | one line, `started` or `started in the app`, **open chat** when the session is known; gone once the user has typed here since, or after seven days |
 | several | one open task (the newest, until the user opens another), the rest one line each with **start** |
+| refused, or failed later | the reason, in the open panel or under the task's line; the task opens for it unless the user has another one open |
 
 A new proposal does not unfold a panel the user folded, nor take the place of one being read. On a phone it starts folded while a question, plan or reply
 window shows. **hide** hides it in this dashboard only; the app keeps its card.
 
+Opening, folding and starting replace the control that was pressed, so the panel moves the keyboard focus to what took its place, and only when the focus was
+on that task. One `role="status"` region, there as long as the panel is, reads out a start, its refusal and the started line, but nothing that was already so
+when the chat opened.
+
 ## Links to another session
 
 A `#local_<uuid>` link in a message is the desktop app's id for a session. The chat payload's `links` maps each such id on the page to a transcript id, read
-from the [app's session store](session-surfaces.md#the-desktop-registry-and-why-it-is-not-a-shortcut). A matched link opens that session's chat; with unsent
-text or a running dictation in this one it opens in a new tab. An id nothing knows renders as plain text, not as a dead link.
+from the [app's session store](session-surfaces.md#the-desktop-registry-and-why-it-is-not-a-shortcut), when that transcript is on disk. A matched link opens
+that session's chat; with unsent text or a running dictation in this one it opens in a new tab. An id nothing knows, or one with no transcript, renders as
+plain text, not as a dead link.
+
+**A chat is never closed for one that is not there yet.** A session started a moment ago has no transcript, so a link (**open chat** and a continued copy too)
+keeps this drawer, asks for the other session's row at once and then on every refresh, and switches when it arrives (`useSessionOpening`). The link reads
+`opening…` meanwhile, and after two minutes the wait ends with `That session has no conversation to open yet.` Closing the drawer, opening New session or
+another chat, or text typed meanwhile ends the wait without a switch. An id from the page's own address (`?session=`) has no drawer to keep: it is waited for
+as long, over the board (`chatRowAction`).
 
 ## The next-step box with no reply window
 
 A desktop session's next-step box has working buttons only while a reply window is held. Once the row is `local`, its turn is over and no question, plan or
 reply window is held, the drawer pins the box read-only, its choices off, as `waiting in the app`. It does not say that a window closed: with the user at the
 desk none ever opened, and the transcript does not say which it was.
+
+Two things hold it back. Until the first `/message` poll has answered, nobody knows whether a window is open. And a follow-up sent from this drawer ends its
+window before the transcript shows the reply, so a box written before that window opened (`askedAt`) counts as answered; a later turn's box is newer and
+shows. A reply from another tab or device is not known here, so there the box can show until the next chat poll brings that reply.
 
 ## Mechanism
 

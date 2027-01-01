@@ -20,6 +20,7 @@ import { useDictation } from '../hooks/useDictation';
 import { useGone } from '../hooks/useGone';
 import { useOverlayExit } from '../hooks/useOverlayExit';
 import { useSessionChat } from '../hooks/useSessionChat';
+import type { SessionOpening } from '../hooks/useSessionOpening';
 import { useSessionSpend } from '../hooks/useSessionSpend';
 import { usePendingQuestion } from '../hooks/usePendingQuestion';
 import { usePendingPlan } from '../hooks/usePendingPlan';
@@ -40,7 +41,7 @@ import { heldBodyUuid } from '../lib/heldBody';
 import { replyDraftHeld } from '../lib/pendingReply';
 import { appendTranscript } from '../lib/dictation';
 import { MESSAGE_TEXT_CAP } from '../lib/textCaps';
-import { latestNextStep, latestSuggestion } from '../lib/composer';
+import { answeredBox, latestNextStep, latestSuggestion } from '../lib/composer';
 import { formatInterval } from '../lib/settings';
 import { folderPill, surfacePill } from '../lib/surface';
 import { ctxWarn } from '../lib/contextWarn';
@@ -149,7 +150,7 @@ function SessionIdCopy({ id }: { id: string }) {
  * turn can always be scrolled out from under a composer, which is otherwise
  * tall enough to swallow it whole.
  */
-export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAvailable, suggestionSource, onOpenSession }: {
+export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAvailable, suggestionSource, onOpenSession, opening = null }: {
   session: Session; onClose: () => void;
   /** From the health poll SessionsView owns — gates the resume composer. */
   spawnAvailable?: boolean;
@@ -157,8 +158,13 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   desktopAvailable?: boolean;
   /** Same poll (`HealthResponse.suggestionSource`) — which text source feeds Tab; absent on an older server ⇒ echo. */
   suggestionSource?: SuggestionSource;
-  /** Shows another session's chat in this one's place: a copy continued on another account. Only Sessions can. */
-  onOpenSession?: (id: string) => void;
+  /**
+   * Shows another session's chat in this one's place, at once or when its conversation is there: a linked session, or a copy continued on another account.
+   * `mayLeave` is asked again at that later moment. Only Sessions can.
+   */
+  onOpenSession?: (id: string, mayLeave: () => boolean) => void;
+  /** The session `onOpenSession` still waits for, or gave up on. */
+  opening?: SessionOpening | null;
 }) {
   const atBottom = useRef(true);
   // The cap re-tails only a reader following the tail (`trimDue`, lib/chatPaging.ts).
@@ -200,7 +206,9 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const suggestion = useMemo(() => latestSuggestion(messages, suggestionSource ?? 'echo'), [messages, suggestionSource]);
   const nextStep = useMemo(() => latestNextStep(messages), [messages]);
   // A desktop session's box outlives its reply window. The window is asked for by `holds`, not by `composerShown`: a minimised one is still open.
-  const unanswerable = session.surface === 'local' && turnOver(session) && !holds.question && !holds.plan && !holds.message ? nextStep : null;
+  // Not before the poll has said that none is open, and not over a box a follow-up from here has answered: the window goes before the chat shows the reply.
+  const unanswerable = session.surface === 'local' && turnOver(session) && message.answered && !holds.question && !holds.plan && !holds.message
+    && !answeredBox(messages, message.repliedTo) ? nextStep : null;
   // A pinned panel draws the waiting box (MessagePanel while held, ResumePanel once the turn is over, ExpiredNextStep on a desktop session), so the
   // timeline's copy folds under it.
   const heldWrap = useMemo(
@@ -276,12 +284,13 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   // text typed meanwhile counts.
   // A start can also be answered after this chat was closed: by then another one may be open, with its own text, and this drawer knows nothing of it.
   const gone = useGone();
+  const mayLeave = (): boolean => !gone() && !holdsText();
   const openCopy = onOpenSession && ((id: string): boolean => {
-    if (gone() || holdsText()) return false;
-    onOpenSession(id);
+    if (!mayLeave()) return false;
+    onOpenSession(id, mayLeave);
     return true;
   });
-  const sessionLinks = { idOf: (localId: string) => links[localId] ?? null, open: (id: string) => openCopy?.(id) ?? false };
+  const sessionLinks = { idOf: (localId: string) => links[localId] ?? null, open: (id: string) => openCopy?.(id) ?? false, opening };
 
   useLayoutEffect(() => {
     const el = bodyRef.current;

@@ -43,6 +43,7 @@ interface Api {
   spend: SessionSpend | null;
   question: unknown;
   plan: unknown;
+  /** The open window; a function answers the whole request. */
   message: unknown;
   pr: unknown;
   proposals: TaskProposal[];
@@ -88,7 +89,7 @@ export async function run(): Promise<number> {
     if (path.endsWith('/question')) return { id: SID, pending: api.question };
     if (path.endsWith('/plan')) return { id: SID, pending: api.plan };
     if (path.endsWith('/message-answer')) return api.messageAnswer();
-    if (path.endsWith('/message')) return { id: SID, pending: api.message };
+    if (path.endsWith('/message')) return typeof api.message === 'function' ? api.message() : { id: SID, pending: api.message };
     if (path.endsWith('/proposals')) return { id: SID, proposals: api.proposals };
     if (path.endsWith('/pr')) return { id: SID, pr: api.pr };
     return json({}, 404);
@@ -1117,6 +1118,59 @@ export async function run(): Promise<number> {
         assert.ok(waiting(m.container) === null, messages.map(x => x.uuid).join());
         await done(m);
       }
+    }));
+
+    tally(await test('the waiting box waits for the first answer about the reply window', async () => {
+      api.chat = boxPage;
+      let answer: (v: unknown) => void = () => {};
+      api.message = () => new Promise(r => { answer = r; });
+      const { m } = await mount(session({ status: 'idle' }));
+      assert.ok(waiting(m.container) === null, 'not asked out yet');
+      await act(async () => { answer(json({ id: SID, pending: null, error: true }, 500)); });
+      assert.ok(waiting(m.container) === null, 'a failed read says nothing about a window');
+      api.message = null;
+      await dom.tick();
+      assert.ok(waiting(m.container), 'asked, and none is open');
+      await done(m);
+    }));
+
+    tally(await test('a follow-up sent from here answers the box it stood over, and no later turn\'s', async () => {
+      const at = (time: string) => `2027-01-01T${time}.000Z`;
+      const box = (uuid: string, ts: string) => msg(uuid, 'assistant', '', [boxWrap], { ts });
+      let fresh: ChatMessage[] = [];
+      api.chat = url => page(url.includes('after=') ? fresh.splice(0) : [box('a1', at('09:59:00'))]);
+      api.message = held;
+      const { m } = await mount(session({ status: 'idle' }));
+      await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.msg textarea'), 'start it');
+      let answer: (v: unknown) => void = () => {};
+      api.messageAnswer = () => new Promise(r => { answer = r; });
+      await click($(m.container, '.qpanel.msg .qp-send'));
+      api.message = null;
+      await dom.tick();
+      assert.ok(waiting(m.container) === null, 'the window is gone, the send not answered yet');
+      await act(async () => { answer({ ok: true }); });
+      await dom.tick();
+      assert.ok(waiting(m.container) === null, 'sent, and the chat does not show it yet');
+      fresh = [msg('u2', 'user', 'start it', [], { ts: at('10:01:00') })];
+      await dom.tick();
+      assert.ok(waiting(m.container) === null, 'the follow-up is in the chat');
+      fresh = [box('a2', at('10:02:00'))];
+      await dom.tick();
+      assert.ok(waiting(m.container), 'a later turn ends on a box of its own');
+      await done(m);
+    }));
+
+    tally(await test('a follow-up the server refused leaves the waiting box to come back', async () => {
+      api.chat = url => page(url.includes('after=') ? [] : [msg('a1', 'assistant', '', [boxWrap], { ts: '2027-01-01T09:59:00.000Z' })]);
+      api.message = held;
+      api.messageAnswer = () => json({}, 500);
+      const { m } = await mount(session({ status: 'idle' }));
+      await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.msg textarea'), 'start it');
+      await click($(m.container, '.qpanel.msg .qp-send'));
+      api.message = null;
+      await dom.tick();
+      assert.ok(waiting(m.container));
+      await done(m);
     }));
 
     tally(await test('a reply window that closes leaves the waiting box behind, beside a suggested task', async () => {

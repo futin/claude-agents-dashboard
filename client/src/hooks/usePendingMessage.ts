@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { usePendingReply } from './usePendingReply';
 import type { MessageAnswerRequest, PendingMessage } from '../../../shared/types';
@@ -14,6 +14,13 @@ export type MessagePhase = 'idle' | 'submitting' | 'sent' | 'gone';
 
 export interface PendingMessageState {
   pending: PendingMessage | null;
+  /** The server has said whether a window is open. Until then a null `pending` means only that nothing is known. */
+  answered: boolean;
+  /**
+   * When the window opened (`askedAt`) that a follow-up from here went to, from the moment it is sent; null when none went out or the last was not taken.
+   * It outlives `pending`, so what the session wrote before that moment is known to be answered while the transcript does not show the reply yet.
+   */
+  repliedTo: string | null;
   phase: MessagePhase;
   /** Set when the server refused the token — the panel prompts for one. */
   needsToken: boolean;
@@ -40,12 +47,23 @@ export function usePendingMessage(id: string): PendingMessageState {
   });
   const { send: post, dismiss: drop } = reply;
 
-  const send = useCallback((text: string, onAccepted?: () => void) => post(
-    (m): MessageAnswerRequest => ({ messageId: m.messageId, text }), { text, onAccepted }
-  ), [post]);
+  const [repliedTo, setRepliedTo] = useState<string | null>(null);
+  useEffect(() => setRepliedTo(null), [id]);
+
+  const send = useCallback(async (text: string, onAccepted?: () => void) => {
+    // Set where the body is built, which happens only for a send that really starts. Not once it is accepted: a poll can see the window gone before that.
+    let window: string | null = null;
+    let taken = false;
+    await post((m): MessageAnswerRequest => {
+      window = m.askedAt;
+      setRepliedTo(window);
+      return { messageId: m.messageId, text };
+    }, { text, onAccepted: () => { taken = true; onAccepted?.(); } });
+    if (window !== null && !taken) setRepliedTo(cur => (cur === window ? null : cur));
+  }, [post]);
 
   const dismiss = useCallback(() => drop((m): MessageAnswerRequest => ({ messageId: m.messageId, dismiss: true })), [drop]);
 
-  const { pending, phase, needsToken, readOnly, refused, setToken } = reply;
-  return { pending, phase, needsToken, readOnly, refused, send, dismiss, setToken };
+  const { pending, answered, phase, needsToken, readOnly, refused, setToken } = reply;
+  return { pending, answered, repliedTo, phase, needsToken, readOnly, refused, send, dismiss, setToken };
 }

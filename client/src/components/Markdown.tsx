@@ -1,27 +1,48 @@
 import { createContext, useContext, useMemo, type MouseEvent, type ReactNode } from 'react';
 
+import type { SessionOpening } from '../hooks/useSessionOpening';
 import { listTree, parseMarkdown, type Block, type Inline, type ListNode } from '../lib/markdown';
 
 /** What a `#local_<uuid>` link can do where sessions can be opened. With none provided it is any other `#` link. */
 export const SessionLinks = createContext<{
   /** The transcript id behind the desktop app's id, or null when no record names it. */
   idOf(localId: string): string | null;
-  /** Shows that session's chat; false when it must not replace what is on screen. */
+  /** Shows that session's chat, at once or when it is there; false when it must not replace what is on screen. */
   open(id: string): boolean;
+  /** The one `open` waits for, or has given up on. */
+  opening: SessionOpening | null;
 } | null>(null);
+
+const OPENING = 'opening…';
+const NOTHING_TO_OPEN = 'That session has no conversation to open yet.';
 
 const SESSION_HREF_RE = /^#(local_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
 /** Anchor to a session's chat: the drawer around it shows the chat itself, and where it may not, the browser opens the dashboard's own address for it. */
-export function SessionLink({ id, children }: { id: string; children: ReactNode }) {
+export function SessionLink({ id, about, children }: {
+  id: string;
+  /** What the session is about, for a screen reader, where several links read the same. */
+  about?: string;
+  children: ReactNode;
+}) {
   const sessions = useContext(SessionLinks);
+  const state = sessions?.opening?.id === id ? sessions.opening.state : null;
+  const label = state === 'waiting' ? OPENING : children;
   const onClick = (e: MouseEvent) => {
     // A modified or middle click asks the browser for a tab or a window of its own.
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     // Refused: the browser follows the address in a new tab, and this chat keeps what it holds.
     if (sessions?.open(id)) e.preventDefault();
   };
-  return <a className="md-link" href={`?session=${id}`} target="_blank" rel="noreferrer noopener" onClick={onClick}>{children}</a>;
+  return (
+    <>
+      <a
+        className="md-link" href={`?session=${id}`} target="_blank" rel="noreferrer noopener" onClick={onClick}
+        aria-label={about && `${String(label)} — ${about}`}
+      >{label}</a>
+      {state === 'none' && <> <span className="qp-hint gone" role="status">{NOTHING_TO_OPEN}</span></>}
+    </>
+  );
 }
 
 /** A link; one to another session goes to that session's chat, or stays plain text when nothing knows the session. */

@@ -59,7 +59,7 @@ export function run(): number {
     assert.strictEqual(chatRowAction({ chatId: 'b', data: { sessions: [] }, fetchedId: null, fresh: true, status: 404 }), 'clear');
   })) p++; else f++;
 
-  if (test('404 for a session the server named a moment ago: keep, listed as a launch or not', () => {
+  if (test('404 for the session the page address named a moment ago: keep, listed as a launch or not', () => {
     assert.strictEqual(chatRowAction({ chatId: 'b', data: payload(['a']), fetchedId: null, fresh: true, status: 404, named: true }), 'keep');
   })) p++; else f++;
 

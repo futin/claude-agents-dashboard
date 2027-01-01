@@ -86,7 +86,7 @@ export async function run(): Promise<number> {
     /** `Markdown` under a link map that knows only {@link LOCAL}; `opens` is what `open` answers. */
     const linked = async (text: string, opens = true) => {
       const opened: string[] = [];
-      const value = { idOf: (id: string) => (id === LOCAL ? TARGET : null), open: (id: string) => { opened.push(id); return opens; } };
+      const value = { idOf: (id: string) => (id === LOCAL ? TARGET : null), open: (id: string) => { opened.push(id); return opens; }, opening: null };
       const m = await render(h(SessionLinks.Provider, { value }, h(Markdown, { text })));
       return { m, opened };
     };

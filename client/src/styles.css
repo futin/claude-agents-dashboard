@@ -3699,3 +3699,14 @@ button.chip[aria-pressed="true"]{color:var(--ink);background:var(--strip-hi)}
 .qp-hint.one{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .qpanel.task.min .md-link{flex:none;font-size:13px}
 .qpanel.min .qp-send.sm{flex:none;height:30px;padding:0 12px;font-size:12px;border-radius:10px}
+/* A reason too long for the one line stands under it. */
+.qpanel.task.min{flex-wrap:wrap;row-gap:6px}
+.qpanel.task.min>.qp-hint.gone,.qpanel.task.min>.qp-refused{flex:1 0 100%}
+/* A thumb's height on a phone, as the line's `start` has. Reached around the text, because the link's underline is its bottom border. */
+.qpanel.task.min .md-link{position:relative}
+.qpanel.task.min .md-link::after{content:'';position:absolute;left:-8px;right:-8px;top:50%;height:44px;transform:translateY(-50%)}
+@media (min-width:768px){
+  .qpanel.task.min .md-link::after{content:none}
+}
+/* Read out, never seen. */
+.qp-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

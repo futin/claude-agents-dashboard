@@ -138,7 +138,7 @@ export async function run(): Promise<number> {
       list = [task({ state: 'started', startedIn: 'dashboard', sessionId: NEW })];
       const opened: string[] = [];
       let may = true;
-      const links = { idOf: () => null, open: (id: string) => { opened.push(id); return may; } };
+      const links = { idOf: () => null, open: (id: string) => { opened.push(id); return may; }, opening: null };
       const m = await render(h(SessionLinks.Provider, { value: links }, h(Harness, {})));
       const follow = async () => {
         const event = new MouseEvent('click', { bubbles: true, cancelable: true });
@@ -149,6 +149,111 @@ export async function run(): Promise<number> {
       may = false;
       assert.strictEqual(await follow(), false);
       assert.deepStrictEqual(opened, [NEW, NEW]);
+      await done(m);
+    }));
+
+    tally(await test('open chat says it is opening, then that there is nothing to open; only on its own line, and each link has its own name', async () => {
+      list = [
+        task({ state: 'started', startedIn: 'dashboard', sessionId: NEW }),
+        task({ taskId: 'task_0000000b', title: 'Split the importer into modules', state: 'started', startedIn: 'app', sessionId: SID })
+      ];
+      const at = (opening: { id: string; state: 'waiting' | 'none' } | null) =>
+        h(SessionLinks.Provider, { value: { idOf: () => null, open: () => true, opening } }, h(Harness, {}));
+      const m = await render(at(null));
+      const names = () => [...m.container.querySelectorAll('a.md-link')].map(a => a.getAttribute('aria-label'));
+      const IMPORTER = 'open chat — Split the importer into modules';
+      assert.deepStrictEqual(names(), [IMPORTER, 'open chat — Build invoice export from its plan']);
+      await m.rerender(at({ id: NEW, state: 'waiting' }));
+      assert.deepStrictEqual(texts(m.container, 'a.md-link'), ['open chat', 'opening…']);
+      assert.deepStrictEqual(names(), [IMPORTER, 'opening… — Build invoice export from its plan']);
+      assert.ok(m.container.querySelector('.qp-hint.gone') === null);
+      await m.rerender(at({ id: NEW, state: 'none' }));
+      assert.deepStrictEqual(texts(m.container, 'a.md-link'), ['open chat', 'open chat']);
+      assert.deepStrictEqual(texts(m.container, '.qp-hint.gone'), ['That session has no conversation to open yet.']);
+      assert.strictEqual($(m.container, '.qp-hint.gone').getAttribute('role'), 'status');
+      assert.ok($(m.container, '.qp-hint.gone').closest('.qpanel') === m.container.querySelectorAll('.qpanel')[1], 'on the other line');
+      await done(m);
+    }));
+
+    /** What the panel last announced. */
+    const said = (root: ParentNode) => $(root, '[role="status"].qp-live').textContent;
+
+    tally(await test('a start, its refusal and the started line are announced; what was there when the chat opened is not', async () => {
+      const T = 'Build invoice export from its plan';
+      const m = await mount([
+        task({ startError: 'The session did not start.' }), task({ taskId: 'task_0000000b', state: 'started', startedIn: 'app' })
+      ]);
+      assert.strictEqual(said(m.container), '');
+      let release: (v: unknown) => void = () => {};
+      onStart = () => new Promise(r => { release = r; });
+      await click(button(m.container, 'start session'));
+      assert.strictEqual(said(m.container), `starting… — ${T}`);
+      await act(async () => { release(json({ error: 'too many launches in flight' }, 429)); });
+      await settle();
+      assert.strictEqual(said(m.container), `too many launches in flight — ${T}`);
+      await click(button(m.container, 'start session'));
+      list = [task({ state: 'started', startedIn: 'dashboard', sessionId: NEW }), list[1]];
+      await act(async () => { release({ sessionId: NEW }); });
+      await settle();
+      assert.strictEqual(said(m.container), `started — ${T}`);
+      await done(m);
+    }));
+
+    tally(await test('a row that is starting is named so, not as one to start', async () => {
+      onStart = () => new Promise(() => {});
+      const m = await mount(three());
+      const start = () => $(m.container, '.qpanel.task.min .qp-send');
+      assert.strictEqual(start().getAttribute('aria-label'), 'Start session — Fix the two timing-dependent tests');
+      await click(start());
+      assert.strictEqual(start().textContent, 'starting…');
+      assert.strictEqual(start().getAttribute('aria-label'), 'starting… — Fix the two timing-dependent tests');
+      await done(m);
+    }));
+
+    /** Press `el` as the keyboard does: it holds the focus first. */
+    const press = async (el: HTMLElement) => {
+      await act(async () => { el.focus(); });
+      await click(el);
+    };
+    const inFocus = (el: Element | null) => el !== null && document.activeElement === el;
+
+    tally(await test('keyboard focus stays in the panel: opened, it is on the minimise button; folded, on the line; started, on open chat', async () => {
+      const m = await mount(three());
+      await press($(m.container, '.qpanel.task.min .qp-minrow'));
+      assert.deepStrictEqual(openTitle(m.container), ['Fix the two timing-dependent tests']);
+      assert.ok(inFocus($(m.container, '.qp-head .qp-min')), 'opened');
+      await press($(m.container, '.qp-head .qp-min'));
+      assert.ok(inFocus(m.container.querySelectorAll('.qpanel.task.min .qp-minrow')[0]), 'folded');
+      await press($(m.container, '.qpanel.task.min .qp-minrow'));
+      let release: (v: unknown) => void = () => {};
+      onStart = () => new Promise(r => { release = r; });
+      await press(button(m.container, 'start session'));
+      assert.ok(inFocus($(m.container, '.qpanel.task:not(.min)')), 'on the panel while its buttons are off');
+      list = three().map(t => (t.taskId === 'task_0000000c' ? { ...t, state: 'started', startedIn: 'dashboard', sessionId: NEW } : t));
+      await act(async () => { release({ sessionId: NEW }); });
+      await settle();
+      assert.ok(inFocus($(m.container, 'a.md-link')), 'started');
+      await done(m);
+    }));
+
+    tally(await test('keyboard focus is left alone when it was not in the panel, and once the reader moved on', async () => {
+      const m = await mount(three());
+      await click($(m.container, '.qpanel.task.min .qp-minrow'));
+      assert.ok(inFocus(document.body), 'a pointer that took no focus gets none');
+      const elsewhere = document.body.appendChild(document.createElement('button'));
+      let release: (v: unknown) => void = () => {};
+      onStart = () => new Promise(r => { release = r; });
+      await press(button(m.container, 'start session'));
+      await act(async () => { elsewhere.focus(); });
+      await act(async () => { release(json({ error: 'too many launches in flight' }, 429)); });
+      await settle();
+      assert.ok(inFocus(elsewhere), 'the refusal took the focus back');
+      // Leaving for nothing in particular counts as leaving: a later poll must not pull the focus back in.
+      await press($(m.container, '.qp-head .qp-min'));
+      await act(async () => { (document.activeElement as HTMLElement).blur(); });
+      await dom.tick();
+      assert.ok(inFocus(document.body), 'a poll took the focus back');
+      elsewhere.remove();
       await done(m);
     }));
 
@@ -241,6 +346,22 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(posts(), [`/api/sessions/${SID}/proposals/task_0000000c/start`]);
       assert.deepStrictEqual(openTitle(m.container), ['Fix the two timing-dependent tests']);
       assert.deepStrictEqual(texts(m.container, '.qp-refused'), ['too many launches in flight']);
+      await done(m);
+    }));
+
+    tally(await test('a refused start leaves the task the reader opened in place, and says why on its own line', async () => {
+      const m = await mount(three());
+      let release: (v: unknown) => void = () => {};
+      onStart = () => new Promise(r => { release = r; });
+      await click($(m.container, '.qpanel.task.min .qp-send'));
+      await click(m.container.querySelectorAll('.qpanel.task.min .qp-minrow')[1]);
+      assert.deepStrictEqual(openTitle(m.container), ['Split the importer into modules']);
+      await act(async () => { release(json({ error: 'too many launches in flight' }, 429)); });
+      await settle();
+      assert.deepStrictEqual(openTitle(m.container), ['Split the importer into modules']);
+      const line = m.container.querySelectorAll('.qpanel.task')[0];
+      assert.strictEqual($(line, '.qp-hint.one').textContent, 'Fix the two timing-dependent tests');
+      assert.strictEqual($(line, '.qp-refused').textContent, 'too many launches in flight');
       await done(m);
     }));
 

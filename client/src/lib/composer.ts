@@ -52,6 +52,16 @@ export function latestNextStep(messages: ChatMessage[]): WrapUpNextStep | null {
 }
 
 /**
+ * Whether the newest next-step box was written before the reply window that opened at `repliedTo`, and so is answered by the follow-up that window took,
+ * which the transcript may not show yet. A later turn's box is newer than the window. Both times are the server's own.
+ */
+export function answeredBox(messages: ChatMessage[], repliedTo: string | null): boolean {
+  if (repliedTo === null) return false;
+  const box = messages.filter(m => m.tools.some(t => t.nextStep)).at(-1);
+  return Date.parse(box?.ts ?? '') <= Date.parse(repliedTo);
+}
+
+/**
  * The suggestion the panel actually shows, or null: what Tab and the chip may offer. A choice list replaces both the placeholder and the chip, so behind
  * one only a recommended first choice still says what Tab inserts; with none recommended (the box's first button is an app action) the suggestion is a text
  * source's, and nothing on screen names it.
