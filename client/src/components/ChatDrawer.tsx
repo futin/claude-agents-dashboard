@@ -30,6 +30,7 @@ import { useTaskProposals } from '../hooks/useTaskProposals';
 import { useSpawn } from '../hooks/useSpawn';
 import { usePersistedState } from '../hooks/usePersistedState';
 import { useSettings } from '../hooks/useSettings';
+import { useShowComposer } from '../hooks/useShowComposer';
 import { CHAT_FILTERS, filterMessages, isChatFilter, type ChatFilter } from '../lib/chatFilter';
 import { fmtTok, fmtWindow } from '../lib/format';
 import { projectName } from '../lib/projectName';
@@ -264,12 +265,13 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const [asides, setAsides] = useState<readonly string[]>([]);
   const onAside = (text: string) => setAsides(cur => [...cur, text]);
   useEffect(() => { onDraft.aside(asides.length > 0); }, [asides, onDraft]);
+  const showComposer = useShowComposer(() => pinnedRef.current?.querySelector<HTMLTextAreaElement>('.qpanel.msg .qp-feedback, .qpanel.resume .qp-feedback'));
   const onDoHere = (title: string) => {
     // As a next-step tap does: a text nobody typed is replaced, a typed one is set aside.
     const typed = followUp.trim() !== '' && !nextStep?.choices.some(c => c.reply === followUp) && !tasks.proposals.some(p => doItHereText(p.title) === followUp);
     if (typed) onAside(followUp);
     setFollowUp(doItHereText(title));
-    pinnedRef.current?.querySelector<HTMLTextAreaElement>('.qpanel.msg .qp-feedback, .qpanel.resume .qp-feedback')?.focus();
+    showComposer();
   };
   // A window that ended on a terminal session, a hand-over to the desktop app or a session at work leaves no box for the follow-up, so a note shows it (#945).
   const strandedFollowUp = followUp.trim() !== '' && !canResume && !replyDraftHeld(message.pending, message.phase, followUp);

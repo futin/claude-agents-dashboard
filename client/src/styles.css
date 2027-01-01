@@ -3710,3 +3710,8 @@ button.chip[aria-pressed="true"]{color:var(--ink);background:var(--strip-hi)}
 }
 /* Read out, never seen. */
 .qp-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* A task line's title opens it, so on a phone it is a thumb's height, as the line's `start`; on a desktop it is as tall as the line. */
+.qpanel.task.min>.qp-minrow{align-self:stretch;min-height:44px}
+@media (min-width:768px){
+  .qpanel.task.min>.qp-minrow{min-height:0}
+}

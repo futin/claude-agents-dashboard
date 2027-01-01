@@ -427,6 +427,63 @@ export async function run(): Promise<number> {
       await done(m);
     }));
 
+    tally(await test('a tap that fills the composer focuses it, then brings its send row into view once what stands above it is mounted', async () => {
+      // jsdom lays nothing out, so what is pinned here is the order: the focus in the tap itself (a phone opens its keyboard for no other), the scroll after
+      // the re-render that mounts the unsent note and pushes the composer down.
+      const proto = dom.window.HTMLElement.prototype;
+      const saved = { focus: proto.focus, scroll: Object.getOwnPropertyDescriptor(proto, 'scrollIntoView') };
+      let seen: string[] = [];
+      let root: HTMLElement | null = null;
+      const notes = () => (root?.querySelector('.qp-unsent')?.textContent ?? '').split('\n\n').filter(Boolean).length;
+      proto.focus = function (this: HTMLElement, opts?: FocusOptions) {
+        if (this.matches('.qp-feedback')) seen.push(`focus, notes ${notes()}`);
+        (saved.focus as (this: HTMLElement, opts?: FocusOptions) => void).call(this, opts);
+      };
+      proto.scrollIntoView = function (this: HTMLElement, arg?: boolean | ScrollIntoViewOptions) {
+        if (this.closest('.qpanel')) seen.push(`scroll ${this.className} ${JSON.stringify(arg)}, notes ${notes()}`);
+      };
+      const shown = (before: number, after: number) => [`focus, notes ${before}`, `scroll qp-actions {"block":"nearest"}, notes ${after}`];
+      try {
+        const nextStep = { ask: 'Next?', recommended: false, choices: [{ label: 'Go', reply: 'go' }, { label: 'Wait', reply: 'wait' }] };
+        const ended = msg('a1', 'assistant', '', [{ name: 'mcp__ccd_turn__wrap_up', detail: '', body: 'next?', nextStep }]);
+        api.chat = url => page(url.includes('after=') ? [] : [ended]);
+        api.proposals = [proposal()];
+        api.message = held;
+        const { m } = await mount(session());
+        root = m.container;
+        const chat = api.chat;
+        const box = () => $<HTMLTextAreaElement>(m.container, '.qpanel.msg textarea');
+        const choice = (i: number) => m.container.querySelectorAll<HTMLButtonElement>('.qpanel.msg .qp-opt')[i];
+        await typeInto(box(), 'half a thought');
+        seen = [];
+        await click(taskButton(m.container, 'do it here')!);
+        assert.deepStrictEqual(seen, shown(0, 1), 'do it here');
+        seen = [];
+        await click(taskButton(m.container, 'do it here')!);
+        assert.deepStrictEqual(seen, shown(1, 1), 'do it here again, with the text unchanged');
+        await typeInto(box(), 'another thought');
+        seen = [];
+        await click(choice(0));
+        assert.deepStrictEqual(seen, shown(1, 2), 'a choice over typed text');
+        seen = [];
+        await click(choice(1));
+        assert.deepStrictEqual(seen, shown(2, 2), 'a choice over a choice');
+        await done(m);
+        api.chat = chat;
+        const resume = await mount(session({ surface: 'dashboard', status: 'idle' }), { spawnAvailable: true });
+        root = resume.m.container;
+await typeInto($<HTMLTextAreaElement>(resume.m.container, '.qpanel.resume textarea'), 'half a thought');
+        seen = [];
+        await click($(resume.m.container, '.qpanel.resume .qp-opt'));
+        assert.deepStrictEqual(seen, shown(0, 1), 'a choice in the resume box');
+        await done(resume.m);
+      } finally {
+        proto.focus = saved.focus;
+        if (saved.scroll) Object.defineProperty(proto, 'scrollIntoView', saved.scroll);
+        else delete (proto as { scrollIntoView?: unknown }).scrollIntoView;
+      }
+    }));
+
     tally(await test('do it here is off while the reply window is sending', async () => {
       api.proposals = [proposal()];
       api.message = held;
