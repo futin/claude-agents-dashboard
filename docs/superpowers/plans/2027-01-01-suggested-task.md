@@ -69,8 +69,8 @@ records as `isMeta` and `unwrapRemoteMessage` recognises, as `chat.ts` does.
   - two proposals in one transcript, one started: only that one changes
   - a file read, grown and read again gives the same answer as one read; a file that shrank is read from the start; a half-written last line is not lost
   - `elsewhere`: `fork`; each of `cwd`, `host`, `preset`, `environment`, `repository` and `target: "cloud"` is `place`; `target: "local"` is null
-  - `lastTypedMs`: a typed message sets it; a tool result, a meta record and a record holding only reminders do not; a record with a reminder and typed text
-  does
+  - `lastTypedMs`: a typed message sets it; a tool result, an injected meta record and a record holding only
+    reminders do not; a record with a reminder and typed text does, and so does a follow-up sent from the drawer
 - [ ] Implement, run the suite, the guards and typecheck, and see them pass.
 - [ ] Commit: `feat(chat): read proposed tasks out of a transcript`.
 
