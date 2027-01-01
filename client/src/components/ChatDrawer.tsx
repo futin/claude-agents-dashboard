@@ -7,6 +7,7 @@ import QuestionPanel from './QuestionPanel';
 import PlanPanel from './PlanPanel';
 import MessagePanel from './MessagePanel';
 import { ContinueOn } from './ContinueOn';
+import { ExpiredNextStep } from './ExpiredNextStep';
 import ResumePanel from './ResumePanel';
 import TaskPanel from './TaskPanel';
 import TakeRow from './TakeRow';
@@ -33,7 +34,7 @@ import { fmtTok, fmtWindow } from '../lib/format';
 import { projectName } from '../lib/projectName';
 import { spendCard } from '../lib/sessionSpend';
 import {
-  goneFolderText, goneNote, handOverNote, handOverState, resumeEligible, stillRunningNote, STILL_RUNNING_DETAIL, STILL_RUNNING_HINT,
+  goneFolderText, goneNote, handOverNote, handOverState, resumeEligible, stillRunningNote, STILL_RUNNING_DETAIL, STILL_RUNNING_HINT, turnOver
 } from '../lib/resume';
 import { heldBodyUuid } from '../lib/heldBody';
 import { replyDraftHeld } from '../lib/pendingReply';
@@ -198,10 +199,13 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   // Off the unfiltered page: the text filter must not hide the turn the suggestion belongs to.
   const suggestion = useMemo(() => latestSuggestion(messages, suggestionSource ?? 'echo'), [messages, suggestionSource]);
   const nextStep = useMemo(() => latestNextStep(messages), [messages]);
-  // A composer draws the waiting box (MessagePanel while held, ResumePanel once the turn is over), so the timeline's copy folds under it.
+  // A desktop session's box outlives its reply window. The window is asked for by `holds`, not by `composerShown`: a minimised one is still open.
+  const unanswerable = session.surface === 'local' && turnOver(session) && !holds.question && !holds.plan && !holds.message ? nextStep : null;
+  // A pinned panel draws the waiting box (MessagePanel while held, ResumePanel once the turn is over, ExpiredNextStep on a desktop session), so the
+  // timeline's copy folds under it.
   const heldWrap = useMemo(
-    () => heldBodyUuid(messages, 'mcp__ccd_turn__wrap_up', !!nextStep && (!!message.pending || canResume)),
-    [messages, nextStep, message.pending, canResume]
+    () => heldBodyUuid(messages, 'mcp__ccd_turn__wrap_up', !!nextStep && (!!message.pending || canResume || !!unanswerable)),
+    [messages, nextStep, message.pending, canResume, unanswerable]
   );
   const surfaceInfo = surfacePill(session);
   const folderInfo = folderPill(session);
@@ -523,6 +527,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                       continueOn={offer} dictation={dictation} onComposer={onComposer.resume} onDraft={onDraft.resume}
                     />
                   )}
+
+                  {unanswerable && <ExpiredNextStep nextStep={unanswerable} />}
 
                   {offer?.copy && (
                     <div className="qpanel resume">

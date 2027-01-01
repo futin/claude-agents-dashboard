@@ -1063,6 +1063,78 @@ export async function run(): Promise<number> {
       await done(open.m);
     }));
 
+    const boxWrap = {
+      name: 'mcp__ccd_turn__wrap_up', detail: '', body: 'next?',
+      nextStep: { ask: 'Start the build?', recommended: false, choices: [{ label: 'Start the build', reply: 'start it' }, { label: 'Wait', reply: 'Wait' }] }
+    };
+    const boxPage = (url: string) => page(url.includes('after=') ? [] : [msg('a1', 'assistant', '', [boxWrap])]);
+    const waiting = (root: ParentNode) => [...root.querySelectorAll('.chat-pinned .qpanel')]
+      .find(e => e.querySelector('.qp-badge')?.textContent === 'waiting in the app') ?? null;
+    const timelineCopy = (root: ParentNode) => $<HTMLDetailsElement>(root, 'details.cmsg-plan');
+
+    tally(await test('a next-step box with no reply window: a read-only panel once the turn is over, and the timeline copy folds under it', async () => {
+      api.chat = boxPage;
+      for (const status of ['idle', 'incomplete'] as const) {
+        const { m } = await mount(session({ status }));
+        const panel = waiting(m.container)!;
+        assert.ok(panel, status);
+        assert.strictEqual($(panel, '.qp-hint').textContent, 'no reply window is open, so answer this one in the desktop app');
+        assert.strictEqual($(panel, '.qp-qtext').textContent, 'Start the build?');
+        assert.deepStrictEqual(texts(panel, '.qp-opt .qp-label'), ['Start the build', 'Wait']);
+        assert.deepStrictEqual([...panel.querySelectorAll('button')].map(b => b.disabled), [true, true], 'nothing on it can be pressed');
+        assert.strictEqual(timelineCopy(m.container).open, false);
+        await m.unmount();
+      }
+      await done({ unmount: async () => {} });
+    }));
+
+    tally(await test('the waiting box is absent while a window is open or something else waits, while the session works and off a local session', async () => {
+      const absent = async (why: string, part: Partial<Api>, over: Partial<Session> = {}) => {
+        Object.assign(api, { chat: boxPage, ...part });
+        const { m } = await mount(session({ status: 'idle', ...over }));
+        assert.ok(waiting(m.container) === null, why);
+        await done(m);
+      };
+      const question = { questionId: 'q1', askedAt: '2027-01-01T10:00:00.000Z', questions: [{ header: '', question: 'Which?', multiSelect: false, options: [] }] };
+      await absent('reply window open', { message: held });
+      await absent('question waits', { question });
+      await absent('plan waits', { plan: { planId: 'p1', askedAt: '2027-01-01T10:00:00.000Z', plan: '# A plan' } });
+      await absent('working', {}, { status: 'working' });
+      await absent('asking', {}, { status: 'question' });
+      await absent('dashboard session', {}, { surface: 'dashboard' });
+      await absent('cloud session', {}, { surface: 'cloud' });
+    }));
+
+    tally(await test('the waiting box is absent when the last turn has none, and once a user message follows it', async () => {
+      const pages: ChatMessage[][] = [
+        [msg('a1', 'assistant', 'done')],
+        [msg('a1', 'assistant', '', [boxWrap]), msg('u2', 'user', 'start it')],
+        [msg('a1', 'assistant', '', [boxWrap]), msg('u2', 'user', 'no'), msg('a2', 'assistant', 'ok')]
+      ];
+      for (const messages of pages) {
+        api.chat = url => page(url.includes('after=') ? [] : messages);
+        const { m } = await mount(session({ status: 'idle' }));
+        assert.ok(waiting(m.container) === null, messages.map(x => x.uuid).join());
+        await done(m);
+      }
+    }));
+
+    tally(await test('a reply window that closes leaves the waiting box behind, beside a suggested task', async () => {
+      api.chat = boxPage;
+      api.message = held;
+      api.proposals = [proposal()];
+      const { m } = await mount(session({ status: 'idle' }));
+      assert.ok(waiting(m.container) === null, 'while the window is open');
+      await click($(m.container, '.qpanel.msg .qp-min'));
+      assert.ok(waiting(m.container) === null, 'a minimised window is still open');
+      api.message = null;
+      await dom.tick();
+      assert.ok(waiting(m.container), 'after it closed');
+      assert.ok(m.container.querySelector('.chat-pinned .qpanel.task'), 'and the task stays');
+      assert.strictEqual(timelineCopy(m.container).open, false);
+      await done(m);
+    }));
+
     tally(await test('hand-over: offered on an idle dashboard session; a tap posts the desktop resume, says it opened and drops the resume composer', async () => {
       api.spawn = () => ({ surface: 'desktop' });
       const { m } = await mount(session({ surface: 'dashboard', status: 'idle' }), { spawnAvailable: true, desktopAvailable: true });
