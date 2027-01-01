@@ -547,7 +547,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                         <span className="qp-badge">session ended</span>
                         <span className="qp-hint">a copy takes the conversation with it, this session stays as it is</span>
                       </div>
-                      <ContinueOn s={session} offer={offer} onOpenChat={openCopy} />
+                      {/* `false` always: this chat stays until the copy's row is there, and for good when the wait ends first, so it says where the copy is. */}
+                      <ContinueOn s={session} offer={offer} onOpenChat={id => { openCopy?.(id); return false; }} />
                     </div>
                   )}
 

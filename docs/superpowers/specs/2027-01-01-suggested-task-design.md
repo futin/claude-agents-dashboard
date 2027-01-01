@@ -135,9 +135,9 @@ second device agree. The entry is written before the launch. The check, the writ
 rail's count is. A second start answers 409 with the session already started.
 
 - **A failed launch** shows up later, through the launch store. The entry then turns into a failed one that keeps the reason, so every device sees it and a
-  restart does not lose it. The task is open again with that `startError` until the next start or hide. This happens when the launch entry reads `failed`, or
-  when it is over a minute old, the launch store no longer knows it and no transcript has its id (a folder that could not be read is no such answer), which also
-  covers a server restart. That last case has no reason of its own, so it reads `The session did not start.`
+  restart does not lose it. The task is open again with that `startError` until the next start or hide. This happens when the launch entry reads `failed` and no
+  transcript has its id (a session that ran and ended badly stays started), or when it is over a minute old, the launch store no longer knows it and no
+  transcript has its id (a folder that could not be read is no such answer), which also covers a server restart. That last case has no reason of its own, so it reads `The session did not start.`
 - **The file:** missing reads as empty. Unreadable or malformed answers every start and hide with a 500 and marks the proposals `blocked`, because guessing
   could start a task twice. A write that fails refuses that start before anything is launched. Entries over eight days old go at the next write.
 

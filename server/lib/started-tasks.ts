@@ -74,12 +74,15 @@ export function writeTaskEntry(taskId: string, entry: TaskEntry, now: number = D
  *
  * A launch the store no longer knows and that left no transcript never ran; a restart right after the start looks the same. That verdict is worked out each
  * time and never written down: a slow session's transcript can still come, and the task must then read as started again.
+ *
+ * A session with a transcript did run, however it ended, so its task stays started even where the launch store calls it failed: the store does so for any
+ * child that ends badly before a sessions poll has seen it, which a closed page never sends.
  */
 function settled(taskId: string, entry: TaskEntry, now: number): TaskEntry {
   if (entry.state !== 'started') return entry;
   const { sessionId, atMs } = entry;
   const launch = listLaunching(now).find(l => l.sessionId === sessionId);
-  if (launch?.state === 'failed') {
+  if (launch?.state === 'failed' && hasNoTranscript(projectsRoot(), sessionId)) {
     const failed: TaskEntry = { state: 'failed', sessionId, atMs, error: launch.error || TASK_DID_NOT_START };
     try { writeTaskEntry(taskId, failed, now); } catch (e) { console.error('[dashboard] a failed start could not be written down:', (e as Error).message); }
     return failed;

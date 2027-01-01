@@ -66,7 +66,8 @@ plain text, not as a dead link.
 **A chat is never closed for one that is not there yet.** A session started a moment ago has no transcript, so a link (**open chat** and a continued copy too)
 keeps this drawer, asks for the other session's row at once and then on every refresh, and switches when it arrives (`useSessionOpening`). The link reads
 `opening…` meanwhile, and after two minutes the wait ends with `That session has no conversation to open yet.` Closing the drawer, opening New session or
-another chat, or text typed meanwhile ends the wait without a switch. An id from the page's own address (`?session=`) has no drawer to keep: it is waited for
+another chat, or text typed meanwhile ends the wait without a switch. A continued copy has no link to report that on, so the drawer says
+`The copy is running. Find it under Sessions.` from the start. An id from the page's own address (`?session=`) has no drawer to keep: it is waited for
 as long, over the board (`chatRowAction`).
 
 ## The next-step box with no reply window

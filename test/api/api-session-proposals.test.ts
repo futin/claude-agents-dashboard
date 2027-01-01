@@ -685,6 +685,18 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(await open(b), [['started', 'dashboard', id, null]]);
   }));
 
+  await it('the same with no sessions poll in between, so that the launch reads as failed: its transcript says it ran', () => bed(async b => {
+    b.h.plant(ID, proposed(A, b.repo));
+    const id = String((await b.start()).json!.sessionId);
+    b.h.plant(id);
+    b.calls[0]!.child.end(1, 'killed');
+    assert.equal(listLaunching().find(l => l.sessionId === id)?.state, 'failed', 'the launch store saw it fail');
+    assert.deepStrictEqual(await open(b), [['started', 'dashboard', id, null]]);
+    assert.equal(readStore(b)[A]!.state, 'started');
+    assert.deepStrictEqual(answer(await b.start()), [409, 'already started']);
+    assert.equal(b.calls.length, 1);
+  }));
+
   /* ---- the store */
 
   await it('a malformed store blocks the list and answers 500 on start and hide, with nothing launched and the file left alone', () => bed(async b => {

@@ -91,9 +91,10 @@ second device agree. A start reads the transcript and the app's records again fi
 made in the app is seen from the app's record of the new session (`spawnedFrom.taskId`), a field Anthropic does not document; without it the start shows only
 once the app's [reminder](chat.md#suggested-tasks) arrives.
 
-- **A failed launch** reopens the task with a `startError`, until the next start or hide. A launch the store saw fail is written down with its reason. One that
-  is over a minute old, unknown to the launch store and without a transcript (a restart, say) is worked out on each read, not written, since a slow transcript
-  can still come.
+- **A failed launch** reopens the task with a `startError`, until the next start or hide. A launch the store saw fail is written down with its reason, unless a
+  transcript has its id: that session ran, so its task stays started and its chat shows how it ended. One that is over a
+  minute old, unknown to the launch store and without a transcript (a restart, say) is worked out on each read, not written, since a slow transcript can
+  still come.
 - **A missing file is empty. An unreadable or malformed one** fails every start and hide with a 500 and shows every open task as blocked, because guessing could
   start a task twice. Repair or remove the file; removing it forgets what was started and hidden. A write that fails launches nothing. Entries over eight days
   old go at the next write.
