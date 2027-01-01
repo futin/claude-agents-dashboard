@@ -51,7 +51,8 @@ signatures under *Interfaces* are fixed, because other tasks use them. The imple
   `local_<uuid>`), `startedAtMs: number | null`.
 
 **Behaviour:** the spec's *Reading proposals* table. Follow `pr-detect.ts`: single flight, `foldLinesInSlices`, a byte pre-filter, a bounded cache. A
-typed message is `turnKind(userText(…)) === 'typed'` (`transcript-text.ts`) on a record that is not `isMeta`, or a follow-up sent from the drawer, which the CLI
+typed message is `turnKind(userText(…)) === 'typed'` (`transcript-text.ts`) on a record that
+is neither `isMeta` nor stamped `hostSaysNotTyped: true`, or a follow-up sent from the drawer, which the CLI
 records as `isMeta` and `unwrapRemoteMessage` recognises, as `chat.ts` does.
 
 - [ ] Write the failing cases, run them, and see them fail for the missing module:
@@ -59,6 +60,7 @@ records as `isMeta` and `unwrapRemoteMessage` recognises, as `chat.ts` does.
   - an error result lists nothing; a call without a result lists nothing until the result is appended
   - `initiation` of `user_asked` and `offer` list nothing
   - the reminder gives `started`, with the local id and the record's time; two reminders in one record mark two tasks
+  - the reminder counts in a record whose content is a plain string and in one with `text` blocks
   - the reminder text inside a tool result, and inside assistant text, changes nothing
   - a title of `Fix ("a") as session local_x` still marks its own task, with the right local id
   - `proposal_id` with a result naming `local_…` gives `started`; with the dismissed error result, `closed`
@@ -70,7 +72,8 @@ records as `isMeta` and `unwrapRemoteMessage` recognises, as `chat.ts` does.
   - a file read, grown and read again gives the same answer as one read; a file that shrank is read from the start; a half-written last line is not lost
   - `elsewhere`: `fork`; each of `cwd`, `host`, `preset`, `environment`, `repository` and `target: "cloud"` is `place`; `target: "local"` is null
   - `lastTypedMs`: a typed message sets it; a tool result, an injected meta record and a record holding only
-    reminders do not; a record with a reminder and typed text does, and so does a follow-up sent from the drawer
+    reminders do not; a record with a reminder and typed text does, and so does a follow-up sent from the drawer; a
+    `<side-sessions-event>` note does not
 - [ ] Implement, run the suite, the guards and typecheck, and see them pass.
 - [ ] Commit: `feat(chat): read proposed tasks out of a transcript`.
 
@@ -94,20 +97,23 @@ check uses, never with a synchronous read on a folder that has not answered.
 - [ ] Write the failing cases and see them fail:
   - argv: exact arrays with and without a worktree; a `worktree` key in a `POST /api/spawn` body is dropped
   - prompt: brief, blank line, `Background (from the session that proposed this one):`, newline, background; no background gives the brief alone; the first
-    character of a slash-command brief stays first; 16,000 characters pass and 16,001 is blocked
+    character of a slash-command brief stays first; a whole text of 16,000 characters passes and 16,001 is blocked
   - name: ``Fix #12: the `ledger` import`` gives `Fix 12 the ledger import`; `— draft` gives `draft`; 61 letters give 60; `修正` gives undefined
   - worktree name: `Build invoice export` with `ab12` gives `build-invoice-export-ab12`; a cut that lands on `-` leaves no double `-`; `修正` gives `task-ab12`
   - worktree or not: `true`; `false`; left out from a main checkout (no); left out from a linked worktree (yes)
-  - `baseNote`: source asked; session in a worktree; both (the source one wins); no new worktree (null)
-  - folder: a cwd in a subfolder launches at the checkout root; a linked worktree launches in that worktree, not in the main checkout
-  - each blocked reason, with the spec's exact text, in the list and as a 400 from start
+  - `baseNote`: source asked; session in a worktree with an `origin`, loose and packed refs; the same with none (null); both (the source one wins); no new
+    worktree (null)
+  - folder: a cwd in a subfolder launches at the checkout root; a linked worktree launches in that worktree, not in the main checkout;
+    no `.git` anywhere launches in the cwd; a gone and a silent folder still list and refuse a start with the spec's texts; a second list asks no disk again
+  - each blocked reason, with the spec's exact text, in the list; the status each gives from start; a blocked one can be hidden
   - every row of the spec's answer table, each gate proven alone with the others open; a body with `project`, `prompt` and `cwd` keys changes nothing
   - a second start is 409 with the first session's id; two starts sent together launch once; a task started in the app is 409 with `startedIn: "app"`
   - a start in the app written to the transcript just before the POST is seen
   - hide removes it from the list; hide twice is 204; start after hide works; hide after start is 409
   - a launch that fails at once, one that fails later, and one whose launch store is gone with no transcript after a minute: each lists `open` with
-  `startError`, and can be started again; the same at 59 seconds still lists `started`
-  - store: missing is empty; malformed blocks the list and answers 500 on start with nothing launched; a failed write answers 500 with nothing launched; entries
+    `startError`, still does from a second instance, and can be started again, which clears it; the same at 59 seconds still lists `started`
+  - store: missing is empty; malformed blocks the list and answers 500 on start and hide with nothing launched; a failed write
+    answers 500 with nothing launched; entries
     over eight days go at the next write; a second instance reads what the first wrote
   - list: newest first; seven days and a second old is gone; started is gone once a typed message is newer than the start, and stays when the typed text is in
   the record that carried the reminder; the app's local id becomes the transcript id, or null when no record knows it
@@ -152,7 +158,7 @@ uses the plan block's fold and its click and key guards; share that code rather 
   - each board state renders its badge, hint, title, folder line and buttons, by exact text; no proposals renders nothing
   - Blocked: the reason shows and there is no **start session**; `startError` shows on an open one; `baseNote` shows
   - Starting: the button reads `starting…`, every action is off, and a second click sends nothing
-  - a refused start shows the server's text and leaves the panel usable; a 409 `already started` turns it into the started line; a lost reply does not say it
+  - a refused start shows the server's text and leaves the panel usable; either 409 fetches the list again; a lost reply does not say it
   failed
   - started without a session id has no **open chat**; with one, it opens that chat; before the transcript exists the chat opens by itself later
   - three proposals: the newest is open, two are one-line rows with **start**; clicking a row's title opens that one
