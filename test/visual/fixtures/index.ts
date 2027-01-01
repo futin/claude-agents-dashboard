@@ -18,6 +18,7 @@ import { sessionSpend } from './session-spend.js';
 import { sessionMessage } from './session-message.js';
 import { sessionPlan } from './session-plan.js';
 import { sessionPr } from './session-pr.js';
+import { sessionProposals } from './session-proposals.js';
 import { sessionQuestion } from './session-question.js';
 import { SESSION_IDS, sessions } from './sessions.js';
 import { settings } from './settings.js';
@@ -40,6 +41,7 @@ export const fixtures: FixtureMap = {
   '/api/sessions/:id/chat': (url: URL) => url.searchParams.has('after') ? { ...sessionChat, messages: [] } : sessionChat,
   '/api/sessions/:id/plan': sessionPlan,
   '/api/sessions/:id/pr': sessionPr,
+  '/api/sessions/:id/proposals': sessionProposals,
   '/api/sessions/:id/message': sessionMessage,
   '/api/sessions/:id/question': sessionQuestion,
   '/api/account': account,
