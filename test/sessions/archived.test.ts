@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { archivedSessionIds, appSessionsRoot, desktopAccountUuids, desktopClassifications, desktopLiveSessionIds, desktopStoreIds, desktopSweeps, resetArchivedCache, warmDesktopStore, desktopStoreReady } from '../../server/lib/archived.js';
+import { archivedSessionIds, appSessionsRoot, desktopAccountUuids, desktopClassifications, desktopLiveSessionIds, desktopStoreIds, desktopSweeps, resetArchivedCache, transcriptIdOf, warmDesktopStore, desktopStoreReady } from '../../server/lib/archived.js';
 import * as scan from '../../server/lib/scan.js';
 import * as mgmt from '../../server/lib/management.js';
 import { listReports } from '../../server/lib/analytics.js';
@@ -557,6 +557,35 @@ export async function run(): Promise<number> {
     assert.equal(desktopClassifications(), 2);
     desktopStoreIds({ homeDir: home });
     assert.equal(desktopClassifications(), 2, 'the poll after it opens nothing');
+  });
+
+  /* ----------------------------------------------------------- transcriptIdOf */
+
+  t('transcriptIdOf: a live record, an archived one, one with no CLI run, an unknown id', () => {
+    resetArchivedCache();
+    const root = makeStore([
+      { local: 'u1', cliSessionId: 'sess-live' }, { local: 'u2', cliSessionId: 'sess-arch', isArchived: true }, { local: 'u3', cliSessionId: null }
+    ]);
+    assert.deepEqual(['local_u1', 'local_u2', 'local_u3', 'local_u9', 'u1', '', '../local_u1'].map(id => transcriptIdOf(id, { root })),
+      ['sess-live', 'sess-arch', null, null, null, null, null]);
+  });
+
+  t('transcriptIdOf: no store at all', () => {
+    resetArchivedCache();
+    assert.equal(transcriptIdOf('local_u1', { root: path.join(os.tmpdir(), 'cad-no-such-store') }), null);
+    assert.equal(transcriptIdOf('local_u1', { homeDir: fs.mkdtempSync(path.join(os.tmpdir(), 'cad-home-')) }), null);
+  });
+
+  t('transcriptIdOf reads no record the verdicts have read, and lists the store only for an id it lacks', () => {
+    resetArchivedCache();
+    const root = makeStore([{ local: 'u1', cliSessionId: 'sess-live' }, { local: 'u2', cliSessionId: 'sess-arch', isArchived: true }]);
+    desktopStoreIds({ root });
+    assert.equal(transcriptIdOf('local_u1', { root }), 'sess-live');
+    assert.equal(transcriptIdOf('local_u2', { root }), 'sess-arch');
+    assert.deepEqual([desktopClassifications(), desktopSweeps()], [2, 1]);
+    writeRecord(root, { local: 'u3', cliSessionId: 'sess-new' });
+    assert.equal(transcriptIdOf('local_u3', { root }), 'sess-new', 'a session started since the last look');
+    assert.deepEqual([desktopClassifications(), desktopSweeps()], [3, 2]);
   });
 
   console.log(`  ${ok}/${n} passed`);

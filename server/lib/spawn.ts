@@ -190,6 +190,11 @@ export interface SpawnInput {
    * body — a client-sent path is dropped by {@link parseSpawnRequest} (docs/subsystems/spawn-options.md §Plugin trim).
    */
   settingsFile?: string;
+  /**
+   * Run in a git worktree of its own: argv ends `--worktree <name>`, and the CLI makes `.claude/worktrees/<name>`. Set by the start of a proposed task only,
+   * never from the request body — {@link parseSpawnRequest} drops one.
+   */
+  worktree?: string;
   /** The login the child runs on (`launchAccount`), never from the request body. Null or absent: no account is known, and the environment stays as it is. */
   folder?: LoginFolder | null;
 }
@@ -369,6 +374,7 @@ export function buildSpawnArgs(input: SpawnInput): string[] {
   else if (input.suggestMarker) args.push('--append-system-prompt', SUGGEST_MARKER_PROMPT, '--system-prompt-snapshot', 'off');
   // Exactly one `--settings`: the flags do not stack, only the last one applies (futin/backlog-manager#625, probe 1).
   if (input.settingsFile) args.push('--settings', input.settingsFile);
+  if (input.worktree) args.push('--worktree', input.worktree);
   return args;
 }
 

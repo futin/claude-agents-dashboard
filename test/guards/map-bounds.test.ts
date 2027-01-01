@@ -51,6 +51,7 @@ const BOUNDED_BY: Record<string, Record<string, string>> = {
     entries: 'a launch is deleted when it exits, is adopted without a child, or expires',
     stopped: 'each read deletes the marks past the active window',
   },
+  'server/lib/task-folder.ts': { asking: 'deleted when the look settles' },
   'server/lib/tasks.ts': { warming: 'deleted when the warm settles' },
   'server/lib/token-refresh.ts': { states: PER_FOLDER },
   'server/lib/usage-ledger.ts': {

@@ -27,6 +27,7 @@ const WORDS: Record<string, string> = {
   'client/src/lib/gitLevels.ts': "said for a `missing` repo with a path, which the server stat'd",
   'server/lib/hub-widgets.ts': "said for a `missing` repo with a path, which the server stat'd",
   'server/lib/resume-target.ts': "checks the session's working folder itself, through `isFolder`",
+  'server/lib/task-launch.ts': "said for a start whose folder `askTaskFolder` has just stat'd",
   'client/src/lib/surface.ts': "said for `folderGone`, which the server stat'd",
   'client/src/components/ChatDrawer.tsx': "said for `folderGone`, which the server stat'd",
 };

@@ -345,6 +345,25 @@ export function desktopStoreIds(options: ArchivedOptions = {}): {
   return { archived: archivedIn(roots, live), live, accounts: accountsIn(roots) };
 }
 
+/**
+ * The transcript id of the session the app calls `localId` (`local_<uuid>`, its record's file name), or null when no record names one. Archived sessions
+ * count: their transcript is still there to open. Answered from the verdict cache; only an id it lacks costs a sweep, which finds a session started since the
+ * last one. That sweep classifies a cold store inline, so a request awaits {@link desktopStoreReady} first.
+ */
+export function transcriptIdOf(localId: string, options: ArchivedOptions = {}): string | null {
+  const roots = storeRoots(options);
+  const find = (): string | null => {
+    for (const [file, v] of cache) {
+      if (path.basename(file) === `${localId}.json` && rootOf(roots, file)) return v.liveId ?? v.archivedId;
+    }
+    return null;
+  };
+  const held = find();
+  if (held !== null) return held;
+  sweep(roots);
+  return find();
+}
+
 /** The warm now running, held so a second call and {@link desktopStoreReady} share it; cleared when it settles. */
 let inFlight: Promise<void> | null = null;
 

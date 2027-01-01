@@ -37,9 +37,9 @@ const GATE = 'refuseWrite(config, req, res)';
  */
 const EARLY_RETURN = /if \(refuseWrite\(config, req, res\)\) return\b/g;
 
-/** answer, plan, message and spawn handlers, plus `serveTranscribe` — dictation rides the switch but acts on no session, so it is not a fifth path. */
+/** answer, plan, message and spawn handlers (a proposed task's start and hide count as spawn), plus `serveTranscribe` — dictation rides the switch but acts on no session, so it is not a fifth path. */
 export const SESSION_WRITE_PATHS = [
-  'serveMessageWait', 'servePlanWait', 'serveQuestionWait', 'serveSessionAnswer', 'serveSessionMessageAnswer',
+  'serveMessageWait', 'servePlanWait', 'serveProposalHide', 'serveProposalStart', 'serveQuestionWait', 'serveSessionAnswer', 'serveSessionMessageAnswer',
   'serveSessionPlanAnswer', 'serveSessionStop', 'serveSpawn', 'serveSpawnStop', 'serveTranscribe',
 ];
 
