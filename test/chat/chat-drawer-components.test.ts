@@ -340,6 +340,47 @@ export async function run(): Promise<number> {
       await done(m);
     }));
 
+    const LOCAL = 'local_22222222-2222-4222-8222-222222222222';
+    const TARGET = '44444444-4444-4444-8444-444444444444';
+    const linkPage = (url: string) => page(url.includes('after=') ? [] : [msg('a1', 'assistant', `see [the other](#${LOCAL})`)],
+      url.includes('after=') ? {} : { links: { [LOCAL]: TARGET } });
+    /** A plain click on the session link; true when the drawer kept the browser from following it. Read off the event: the dialog stops its bubbling. */
+    const follow = async (root: ParentNode): Promise<boolean> => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      await act(async () => { $(root, '.cmsg a.md-link').dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    const withOpen = async (s: Session) => {
+      const opened: string[] = [];
+      const m = await render(h(ChatDrawer, { session: s, onClose: () => {}, spawnAvailable: true, onOpenSession: (id: string) => { opened.push(id); } }));
+      return { m, opened };
+    };
+
+    tally(await test('a link to another session opens its chat in this drawer', async () => {
+      api.chat = linkPage;
+      const { m, opened } = await withOpen(session({ surface: 'dashboard', status: 'idle' }));
+      assert.strictEqual($(m.container, '.cmsg a.md-link').getAttribute('href'), `?session=${TARGET}`);
+      assert.strictEqual(await follow(m.container), true);
+      assert.deepStrictEqual(opened, [TARGET]);
+      await done(m);
+    }));
+
+    tally(await test('a link does not replace a drawer that holds unsent text: the browser follows it', async () => {
+      api.chat = linkPage;
+      const { m, opened } = await withOpen(session({ surface: 'dashboard', status: 'idle' }));
+      await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.resume textarea'), 'half a thought');
+      assert.strictEqual(await follow(m.container), false);
+      assert.deepStrictEqual(opened, []);
+      await done(m);
+    }));
+
+    tally(await test('a drawer that cannot switch sessions leaves the link to the browser', async () => {
+      api.chat = linkPage;
+      const { m } = await mount(session());
+      assert.strictEqual(await follow(m.container), false);
+      await done(m);
+    }));
+
     tally(await test('exits: Back closes the drawer', async () => {
       const { m, closes } = await mount(session());
       await later(10);

@@ -16,6 +16,8 @@ export interface ChatState {
   loading: boolean;
   loadingOlder: boolean;
   error: boolean;
+  /** {@link SessionChat.links} of every page loaded, merged. */
+  links: Readonly<Record<string, string>>;
   /** Resolves true when a page was prepended, false when nothing was asked or the page was dropped. */
   loadOlder: () => Promise<boolean>;
 }
@@ -34,6 +36,7 @@ export function useSessionChat(id: string, opts: { followingTail?: () => boolean
   const [loading, setLoading] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState(false);
+  const [links, setLinks] = useState<Readonly<Record<string, string>>>({});
 
   /** Byte offsets plus the one-poll-at-a-time and per-tail epoch rules — see `lib/chatPaging.ts`. */
   const [paging] = useState(createChatPaging);
@@ -56,6 +59,11 @@ export function useSessionChat(id: string, opts: { followingTail?: () => boolean
     }
   }, [id, chatFullText]);
 
+  /** A re-tail replaces the messages but not the map: an id once resolved stays true. */
+  const keepLinks = useCallback((page: SessionChat) => {
+    if (page.links) setLinks(cur => ({ ...cur, ...page.links }));
+  }, []);
+
   useEffect(() => {
     let live = true;
     count.current = 0;
@@ -63,6 +71,7 @@ export function useSessionChat(id: string, opts: { followingTail?: () => boolean
     setHasMore(false);
     setLoading(true);
     setError(false);
+    setLinks({});
 
     async function tail(): Promise<void> {
       const epoch = paging.retail();
@@ -78,6 +87,7 @@ export function useSessionChat(id: string, opts: { followingTail?: () => boolean
         return;
       }
       count.current = page!.messages.length;
+      keepLinks(page!);
       setMessages(page!.messages);
       setHasMore(page!.hasMore);
       setError(false);
@@ -96,6 +106,7 @@ export function useSessionChat(id: string, opts: { followingTail?: () => boolean
         if (trimDue(count.current + page!.messages.length, followingTail.current?.() ?? false)) void tail();
         else {
           count.current += page!.messages.length;
+          keepLinks(page!);
           setMessages(cur => cur.concat(page!.messages));
         }
       }
@@ -113,7 +124,7 @@ export function useSessionChat(id: string, opts: { followingTail?: () => boolean
     // Retuning the rate — or flipping the truncation toggle, which re-keys
     // `get` — re-tails the drawer. Harmless, and it's what you want after
     // toggling: the page has to be refetched to gain the text the server cut.
-  }, [get, refreshMs, paging]);
+  }, [get, refreshMs, paging, keepLinks]);
 
   const loadOlder = useCallback(async (): Promise<boolean> => {
     const ticket = paging.beginOlder();
@@ -128,9 +139,10 @@ export function useSessionChat(id: string, opts: { followingTail?: () => boolean
     setHasMore(page!.hasMore);
     if (!page!.messages.length) return false;
     count.current += page!.messages.length;
+    keepLinks(page!);
     setMessages(cur => page!.messages.concat(cur));
     return true;
-  }, [get, paging]);
+  }, [get, paging, keepLinks]);
 
-  return { messages, hasMore, loading, loadingOlder, error, loadOlder };
+  return { messages, hasMore, loading, loadingOlder, error, links, loadOlder };
 }

@@ -1,7 +1,7 @@
 /** `Markdown` mounted: every block and inline kind lands on its `md-*` element, lists nest and keep their numbers, tables align, and raw HTML stays text. */
 import assert from 'node:assert';
 
-import { createElement as h } from 'react';
+import { act, createElement as h } from 'react';
 
 import { $, installDom, render, test, type Dom } from '../client-dom.js';
 
@@ -11,7 +11,7 @@ const none = (root: ParentNode, sel: string): void => assert.ok(root.querySelect
 export async function run(): Promise<number> {
   console.log('\n=== markdown component ===\n');
   const dom: Dom = installDom();
-  const { Markdown } = await import('../../client/src/components/Markdown.js');
+  const { Markdown, SessionLinks } = await import('../../client/src/components/Markdown.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
   const kids = (el: Element): string[] => [...el.children].map(c => c.tagName.toLowerCase() + (c.className ? '.' + c.className.replace(/ /g, '.') : ''));
@@ -77,6 +77,63 @@ export async function run(): Promise<number> {
       assert.strictEqual($(m.container, '.md-p').textContent, 'two');
       await m.rerender(h(Markdown, { text: '' }));
       assert.strictEqual($(m.container, '.md').children.length, 0);
+      await m.unmount();
+    }));
+
+    const LOCAL = 'local_22222222-2222-4222-8222-222222222222';
+    const GONE = 'local_33333333-3333-4333-8333-333333333333';
+    const TARGET = '44444444-4444-4444-8444-444444444444';
+    /** `Markdown` under a link map that knows only {@link LOCAL}; `opens` is what `open` answers. */
+    const linked = async (text: string, opens = true) => {
+      const opened: string[] = [];
+      const value = { idOf: (id: string) => (id === LOCAL ? TARGET : null), open: (id: string) => { opened.push(id); return opens; } };
+      const m = await render(h(SessionLinks.Provider, { value }, h(Markdown, { text })));
+      return { m, opened };
+    };
+    /** A click as the browser sends it; true when the page kept the browser from following the address. */
+    const press = async (a: Element, init: MouseEventInit = {}): Promise<boolean> => {
+      let prevented = false;
+      // Read at the window, after React's handler, then prevented for the DOM's sake: it cannot navigate.
+      const after = (e: Event) => { prevented = e.defaultPrevented; e.preventDefault(); };
+      window.addEventListener('click', after);
+      await act(async () => { a.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, ...init })); });
+      window.removeEventListener('click', after);
+      return prevented;
+    };
+
+    tally(await test('a known session link is an anchor to the dashboard’s own address, and a plain click opens it', async () => {
+      const { m, opened } = await linked(`[the **other** one](#${LOCAL})`);
+      const a = $<HTMLAnchorElement>(m.container, 'a.md-link');
+      assert.deepStrictEqual([a.getAttribute('href'), a.target, a.rel, a.textContent], [`?session=${TARGET}`, '_blank', 'noreferrer noopener', 'the other one']);
+      assert.strictEqual(await press(a), true);
+      assert.deepStrictEqual(opened, [TARGET]);
+      await m.unmount();
+    }));
+
+    tally(await test('a refused open leaves the click to the browser; a modified click never asks', async () => {
+      const { m, opened } = await linked(`[one](#${LOCAL})`, false);
+      const a = $(m.container, 'a.md-link');
+      assert.strictEqual(await press(a), false);
+      assert.deepStrictEqual(opened, [TARGET]);
+      for (const init of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+        assert.strictEqual(await press(a, init), false, JSON.stringify(init));
+      }
+      assert.deepStrictEqual(opened, [TARGET], 'only the plain click asked');
+      await m.unmount();
+    }));
+
+    tally(await test('an unknown session link is its label with no anchor; other # links stay as they were', async () => {
+      const { m } = await linked(`[**gone** one](#${GONE}) [top](#heading) [near](#local_1234)`);
+      const anchors = [...m.container.querySelectorAll('a')];
+      assert.deepStrictEqual(anchors.map(a => [a.getAttribute('href'), a.textContent]), [['#heading', 'top'], ['#local_1234', 'near']]);
+      assert.strictEqual($(m.container, '.md-p strong').textContent, 'gone');
+      assert.ok($(m.container, '.md-p').textContent!.startsWith('gone one '));
+      await m.unmount();
+    }));
+
+    tally(await test('with no link map around it, a session link renders as any # link', async () => {
+      const m = await render(h(Markdown, { text: `[one](#${LOCAL})` }));
+      assert.strictEqual($(m.container, 'a.md-link').getAttribute('href'), `#${LOCAL}`);
       await m.unmount();
     }));
   } finally {

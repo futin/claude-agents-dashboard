@@ -21,7 +21,7 @@ import { cancelSignIn, signInState, startSignIn } from './lib/account-login.js';
 import { machineAccounts, rowAccounts } from './lib/account-of.js';
 import { removable, removeAccount } from './lib/account-remove.js';
 import { patchAccount, setDefaultAccount } from './lib/account-store.js';
-import { desktopAccountUuids, desktopStoreIds, desktopStoreReady } from './lib/archived.js';
+import { desktopAccountUuids, desktopStoreIds, desktopStoreReady, transcriptIdOf } from './lib/archived.js';
 import { lastSessionPermissionMode } from './lib/transcript.js';
 import { SAFE_SESSION_ID_RE as ID_RE } from './lib/session-id.js';
 import { buildSessionRowAsync } from './lib/session-row.js';
@@ -305,6 +305,15 @@ export async function serveSpendBatch(params: URLSearchParams, res: ServerRespon
   res.end(JSON.stringify(body));
 }
 
+/** A markdown link to another session, named by the desktop app's own id. */
+const SESSION_LINK_RE = /\]\(#(local_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)/gi;
+
+/** The desktop app's ids the messages link to, each once. */
+function linkedSessions(messages: SessionChat['messages']): string[] {
+  const texts = messages.flatMap(m => [m.text, ...m.tools.map(t => t.body ?? '')]);
+  return [...new Set(texts.flatMap(t => [...t.matchAll(SESSION_LINK_RE)].map(found => found[1]!)))];
+}
+
 /**
  * `GET /api/sessions/:id/chat` — a page of the session's chat history.
  * No query → the newest page (tail); `?after=<cursor>` → only what was appended
@@ -316,7 +325,7 @@ export async function serveSpendBatch(params: URLSearchParams, res: ServerRespon
  * same way the scan knobs ride the sessions poll. The page is still bounded by
  * one `CHAT_WINDOW_BYTES` window either way.
  */
-export function serveSessionChat(id: string, params: URLSearchParams, res: ServerResponse): void {
+export async function serveSessionChat(id: string, params: URLSearchParams, res: ServerResponse): Promise<void> {
   const fail = (code: number): void => {
     const body: SessionChat = { id, messages: [], cursor: 0, headOffset: 0, hasMore: false, error: true };
     res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -346,6 +355,16 @@ export function serveSessionChat(id: string, params: URLSearchParams, res: Serve
       : readChatTail(ref.file, CHAT_PAGE_MESSAGES, caps);
     if (!chat) return fail(404);
     body = { id, ...chat };
+    const linked = linkedSessions(chat.messages);
+    if (linked.length > 0) {
+      // The store's first pass takes seconds, so only a page that has an id to look up waits for it.
+      await desktopStoreReady();
+      const known = linked.flatMap(localId => {
+        const to = transcriptIdOf(localId);
+        return to === null ? [] : [[localId, to] as const];
+      });
+      if (known.length > 0) body.links = Object.fromEntries(known);
+    }
   } catch (e) {
     console.error('[dashboard] session chat failed:', (e as Error).message);
     return fail(500);

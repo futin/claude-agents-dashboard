@@ -1242,6 +1242,11 @@ export interface SessionChat {
   reset?: boolean;
   /** Set only when the read failed or the id is unknown. */
   error?: boolean;
+  /**
+   * The transcript id of each session this page's messages link to (`#local_<uuid>`, keyed without the `#`). A link no record names has no entry; a page
+   * with no entry at all has no key.
+   */
+  links?: Record<string, string>;
 }
 
 /**

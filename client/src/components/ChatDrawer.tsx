@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import Chevron from './Chevron';
-import { Markdown } from './Markdown';
+import { Markdown, SessionLinks } from './Markdown';
 import { PermissionBanner } from './PermissionBanner';
 import QuestionPanel from './QuestionPanel';
 import PlanPanel from './PlanPanel';
@@ -158,7 +158,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
 }) {
   const atBottom = useRef(true);
   // The cap re-tails only a reader following the tail (`trimDue`, lib/chatPaging.ts).
-  const { messages, hasMore, loading, loadingOlder, error, loadOlder } = useSessionChat(session.id, { followingTail: () => atBottom.current });
+  const { messages, hasMore, loading, loadingOlder, error, links, loadOlder } = useSessionChat(session.id, { followingTail: () => atBottom.current });
   const spend = useSessionSpend(session.id);
   const spendView = spend && spendCard(spend);
   const question = usePendingQuestion(session.id);
@@ -265,6 +265,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
     onOpenSession(id);
     return true;
   });
+  const sessionLinks = { idOf: (localId: string) => links[localId] ?? null, open: (id: string) => openCopy?.(id) ?? false };
 
   useLayoutEffect(() => {
     const el = bodyRef.current;
@@ -431,116 +432,118 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
           </div>
 
           <div className="chat-col">
-            <div className="chat-stack">
-              <div className="chat-body" ref={bodyRef} onScroll={onScroll}>
-                {hasMore && (
-                  <button className="chat-older" onClick={onOlder} disabled={loadingOlder}>
-                    {loadingOlder ? 'loading…' : 'load older'}
-                  </button>
-                )}
-                {loading ? (
-                  <div className="chat-empty">Loading chat…</div>
-                ) : error ? (
-                  <div className="chat-empty">Couldn’t read this session’s transcript.</div>
-                ) : messages.length === 0 ? (
-                  <div className="chat-empty">No messages in this transcript yet.</div>
-                ) : shown.length === 0 ? (
-                  <div className="chat-empty">
-                    Nothing matches this filter in the {messages.length} messages loaded
-                    {hasMore ? ' — load older, or switch back to “all”.' : '.'}
-                  </div>
-                ) : (
-                  shown.map(m => (
-                    <Message
-                      key={m.uuid}
-                      m={m}
-                      folded={m.uuid === heldAsk ? 'AskUserQuestion' : m.uuid === heldPlan ? 'ExitPlanMode' : m.uuid === heldWrap ? 'mcp__ccd_turn__wrap_up' : undefined}
-                    />
-                  ))
-                )}
-              </div>
+            <SessionLinks.Provider value={sessionLinks}>
+              <div className="chat-stack">
+                <div className="chat-body" ref={bodyRef} onScroll={onScroll}>
+                  {hasMore && (
+                    <button className="chat-older" onClick={onOlder} disabled={loadingOlder}>
+                      {loadingOlder ? 'loading…' : 'load older'}
+                    </button>
+                  )}
+                  {loading ? (
+                    <div className="chat-empty">Loading chat…</div>
+                  ) : error ? (
+                    <div className="chat-empty">Couldn’t read this session’s transcript.</div>
+                  ) : messages.length === 0 ? (
+                    <div className="chat-empty">No messages in this transcript yet.</div>
+                  ) : shown.length === 0 ? (
+                    <div className="chat-empty">
+                      Nothing matches this filter in the {messages.length} messages loaded
+                      {hasMore ? ' — load older, or switch back to “all”.' : '.'}
+                    </div>
+                  ) : (
+                    shown.map(m => (
+                      <Message
+                        key={m.uuid}
+                        m={m}
+                        folded={m.uuid === heldAsk ? 'AskUserQuestion' : m.uuid === heldPlan ? 'ExitPlanMode' : m.uuid === heldWrap ? 'mcp__ccd_turn__wrap_up' : undefined}
+                      />
+                    ))
+                  )}
+                </div>
 
-              {/* One absolutely-positioned layer for every pinned thing, rather
-                  than five: the panels keep stacking in normal flow inside it
-                  (MessagePanel's "gone" note stands over ResumePanel, the way on
-                  once a reply window closes), and the layer — not each panel — is what
-                  caps at the stack's height and scrolls from there. */}
-              <div className="chat-pinned" ref={pinnedRef}>
-                {/* Terminal permission dialog — a sign, not a control (it can only be
-                    answered there). Sits above the question panel; the two can't both
-                    be live, since a permission prompt blocks the session. */}
-                {session.permissionWait && <PermissionBanner session={session} />}
+                {/* One absolutely-positioned layer for every pinned thing, rather
+                    than five: the panels keep stacking in normal flow inside it
+                    (MessagePanel's "gone" note stands over ResumePanel, the way on
+                    once a reply window closes), and the layer — not each panel — is what
+                    caps at the stack's height and scrolls from there. */}
+                <div className="chat-pinned" ref={pinnedRef}>
+                  {/* Terminal permission dialog — a sign, not a control (it can only be
+                      answered there). Sits above the question panel; the two can't both
+                      be live, since a permission prompt blocks the session. */}
+                  {session.permissionWait && <PermissionBanner session={session} />}
 
-                {/* The one full rendering of a held question: its tool_use lands in the
-                    transcript ~1s into the hold, and that copy renders folded until the
-                    hold ends (heldAsk). Pinned so it stays reachable while scrolling. */}
-                <QuestionPanel state={question} onDraft={onDraft.question} />
+                  {/* The one full rendering of a held question: its tool_use lands in the
+                      transcript ~1s into the hold, and that copy renders folded until the
+                      hold ends (heldAsk). Pinned so it stays reachable while scrolling. */}
+                  <QuestionPanel state={question} onDraft={onDraft.question} />
 
-                {/* Same deal for a proposed plan. The two stores are one-entry-per-
-                    session and a session can only be parked on one thing at a time, so
-                    in practice only one of these ever renders. */}
-                <PlanPanel state={plan} onDraft={onDraft.plan} />
+                  {/* Same deal for a proposed plan. The two stores are one-entry-per-
+                      session and a session can only be parked on one thing at a time, so
+                      in practice only one of these ever renders. */}
+                  <PlanPanel state={plan} onDraft={onDraft.plan} />
 
-                {asides.length > 0 && <UnsentNote texts={asides} onDiscard={() => setAsides([])} />}
-                {strandedFollowUp && <UnsentNote texts={[followUp]} onDiscard={() => setFollowUp('')} />}
-                {!composerShown && (dictation.phase !== 'idle' || dictation.error) && <TakeRow dictation={dictation} />}
+                  {asides.length > 0 && <UnsentNote texts={asides} onDiscard={() => setAsides([])} />}
+                  {strandedFollowUp && <UnsentNote texts={[followUp]} onDiscard={() => setFollowUp('')} />}
+                  {!composerShown && (dictation.phase !== 'idle' || dictation.error) && <TakeRow dictation={dictation} />}
 
-                {/* And for a turn-end reply window. One-entry-per-session per store and
-                    a session parks on one thing at a time, so at most one of the three
-                    panels renders. */}
-                <MessagePanel
-                  state={message} text={followUp} setText={setFollowUp} onAside={onAside} suggestion={suggestion} nextStep={nextStep}
-                  dictation={dictation} onComposer={onComposer.message} onDraft={onDraft.message}
-                />
-
-                {/* The opposite case: a dashboard session whose turn is OVER — window
-                    expired, released, or capped out. Sends `resume` through the spawn
-                    path; the same transcript (same id) continues, so this drawer
-                    live-tails the answer. Can render under MessagePanel's "gone" note,
-                    which is the natural hand-off. */}
-                {canResume && (
-                  <ResumePanel
-                    session={session} text={followUp} setText={setFollowUp} onAside={onAside} suggestion={suggestion} nextStep={nextStep}
-                    continueOn={offer} dictation={dictation} onComposer={onComposer.resume} onDraft={onDraft.resume}
+                  {/* And for a turn-end reply window. One-entry-per-session per store and
+                      a session parks on one thing at a time, so at most one of the three
+                      panels renders. */}
+                  <MessagePanel
+                    state={message} text={followUp} setText={setFollowUp} onAside={onAside} suggestion={suggestion} nextStep={nextStep}
+                    dictation={dictation} onComposer={onComposer.message} onDraft={onDraft.message}
                   />
-                )}
 
-                {offer?.copy && (
-                  <div className="qpanel resume">
-                    <div className="qp-head">
-                      <span className="qp-badge">session ended</span>
-                      <span className="qp-hint">a copy takes the conversation with it, this session stays as it is</span>
-                    </div>
-                    <ContinueOn s={session} offer={offer} onOpenChat={openCopy} />
-                  </div>
-                )}
+                  {/* The opposite case: a dashboard session whose turn is OVER — window
+                      expired, released, or capped out. Sends `resume` through the spawn
+                      path; the same transcript (same id) continues, so this drawer
+                      live-tails the answer. Can render under MessagePanel's "gone" note,
+                      which is the natural hand-off. */}
+                  {canResume && (
+                    <ResumePanel
+                      session={session} text={followUp} setText={setFollowUp} onAside={onAside} suggestion={suggestion} nextStep={nextStep}
+                      continueOn={offer} dictation={dictation} onComposer={onComposer.resume} onDraft={onDraft.resume}
+                    />
+                  )}
 
-                {/* A dashboard session whose process is alive but not this server's to stop (`processLive`): the composer would only meet a 409,
-                    so say why it is missing. The composer returns on the first poll after the process exits. */}
-                {showStillRunning && (
-                  <div className="qpanel resume">
-                    <div className="qp-head">
-                      <span className="qp-badge">still running</span>
-                      <span className="qp-hint">{STILL_RUNNING_HINT}</span>
+                  {offer?.copy && (
+                    <div className="qpanel resume">
+                      <div className="qp-head">
+                        <span className="qp-badge">session ended</span>
+                        <span className="qp-hint">a copy takes the conversation with it, this session stays as it is</span>
+                      </div>
+                      <ContinueOn s={session} offer={offer} onOpenChat={openCopy} />
                     </div>
-                    <div className="qp-note">{STILL_RUNNING_DETAIL}</div>
-                  </div>
-                )}
+                  )}
 
-                {/* The folder is gone, so every resume from here is refused. Said before anything is typed; the composer returns if the folder does. */}
-                {folderInfo && session.folderGone && goneNote(session, holds) && (
-                  <div className="qpanel resume no-folder">
-                    <div className="qp-head">
-                      <span className="qp-badge">{folderInfo.label}</span>
-                      <span className="qp-hint">this session can’t be resumed here</span>
+                  {/* A dashboard session whose process is alive but not this server's to stop (`processLive`): the composer would only meet a 409,
+                      so say why it is missing. The composer returns on the first poll after the process exits. */}
+                  {showStillRunning && (
+                    <div className="qpanel resume">
+                      <div className="qp-head">
+                        <span className="qp-badge">still running</span>
+                        <span className="qp-hint">{STILL_RUNNING_HINT}</span>
+                      </div>
+                      <div className="qp-note">{STILL_RUNNING_DETAIL}</div>
                     </div>
-                    <div className="qp-note">
-                      Its folder <b>{goneFolderText(session.folderGone.path)}</b> can’t be found. You can still read the conversation.
+                  )}
+
+                  {/* The folder is gone, so every resume from here is refused. Said before anything is typed; the composer returns if the folder does. */}
+                  {folderInfo && session.folderGone && goneNote(session, holds) && (
+                    <div className="qpanel resume no-folder">
+                      <div className="qp-head">
+                        <span className="qp-badge">{folderInfo.label}</span>
+                        <span className="qp-hint">this session can’t be resumed here</span>
+                      </div>
+                      <div className="qp-note">
+                        Its folder <b>{goneFolderText(session.folderGone.path)}</b> can’t be found. You can still read the conversation.
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
-            </div>
+            </SessionLinks.Provider>
 
             {/* The filter narrows the transcript, so it sits with the count it
                 changes rather than in the facts column — control and readout on

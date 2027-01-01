@@ -1,6 +1,34 @@
-import { useMemo } from 'react';
+import { createContext, useContext, useMemo, type MouseEvent, type ReactNode } from 'react';
 
 import { listTree, parseMarkdown, type Block, type Inline, type ListNode } from '../lib/markdown';
+
+/** What a `#local_<uuid>` link can do where sessions can be opened. With none provided it is any other `#` link. */
+export const SessionLinks = createContext<{
+  /** The transcript id behind the desktop app's id, or null when no record names it. */
+  idOf(localId: string): string | null;
+  /** Shows that session's chat; false when it must not replace what is on screen. */
+  open(id: string): boolean;
+} | null>(null);
+
+const SESSION_HREF_RE = /^#(local_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+
+/** A link; one to another session goes to the dashboard's own address for it, or stays plain text when nothing knows the session. */
+function Link({ href, children }: { href: string; children: ReactNode }) {
+  const sessions = useContext(SessionLinks);
+  const localId = sessions && SESSION_HREF_RE.exec(href)?.[1];
+  const anchor = (to: string, onClick?: (e: MouseEvent) => void) => (
+    <a className="md-link" href={to} target="_blank" rel="noreferrer noopener" onClick={onClick}>{children}</a>
+  );
+  if (!localId) return anchor(href);
+  const id = sessions.idOf(localId);
+  if (id === null) return <span>{children}</span>;
+  return anchor(`?session=${id}`, e => {
+    // A modified or middle click asks the browser for a tab or a window of its own.
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    // Refused: the browser follows the address in a new tab, and this chat keeps what it holds.
+    if (sessions.open(id)) e.preventDefault();
+  });
+}
 
 /** Inline spans → elements. Recursive for strong/em/link children. */
 function Spans({ spans }: { spans: Inline[] }) {
@@ -13,11 +41,7 @@ function Spans({ spans }: { spans: Inline[] }) {
           case 'strong': return <strong key={i}><Spans spans={s.kids} /></strong>;
           case 'em': return <em key={i}><Spans spans={s.kids} /></em>;
           case 'link':
-            return (
-              <a key={i} className="md-link" href={s.href} target="_blank" rel="noreferrer noopener">
-                <Spans spans={s.kids} />
-              </a>
-            );
+            return <Link key={i} href={s.href}><Spans spans={s.kids} /></Link>;
           case 'path':
             return (
               <span key={i} className="md-path" title={s.target}>
