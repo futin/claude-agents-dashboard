@@ -1714,6 +1714,51 @@ export interface SessionPrResponse {
   error?: boolean;
 }
 
+/** A task a session proposed for a new session, as the chat drawer's panel shows it. */
+export interface TaskProposal {
+  taskId: string;
+  title: string;
+  /** The whole text a start would send, cut for display. */
+  brief: string;
+  /** ISO time. */
+  proposedAt: string;
+  /** The repository's name. */
+  project: string;
+  /** The checkout's path inside it; null for the main checkout. */
+  folder: string | null;
+  newWorktree: boolean;
+  /** Said when the branch a new worktree starts from may surprise. */
+  baseNote: string | null;
+  state: 'open' | 'started';
+  /** Null while open. */
+  startedIn: 'dashboard' | 'app' | null;
+  /** The transcript id of the session it became, when known. */
+  sessionId: string | null;
+  /** Why the last start from here failed. */
+  startError: string | null;
+  /** Why the dashboard cannot start it. */
+  blocked: string | null;
+}
+
+/** Payload of `GET /api/sessions/:id/proposals`, newest first. `error` = the read failed; keep the last panel. */
+export interface SessionProposals {
+  id: string;
+  proposals: TaskProposal[];
+  error?: true;
+}
+
+/** Answer to `POST /api/sessions/:id/proposals/:taskId/start`. */
+export interface ProposalStartResponse {
+  sessionId: string;
+}
+
+/** Body of the 409 for a proposal that is already started. */
+export interface ProposalConflict {
+  error: string;
+  startedIn: 'dashboard' | 'app';
+  sessionId: string | null;
+}
+
 /**
  * Body of `POST /api/sessions/:id/plan-answer`.
  *
