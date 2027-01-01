@@ -170,9 +170,12 @@ function HeadroomChart({ walk, exhaustAt, startHead, cells, scale, tipHandlers, 
             );
           })}
         </svg>
-        <span className="ylab start" style={{ top: `${pctY(yHead(startHead, scale))}%` }}>
-          {Math.round(startHead)} pts
-        </span>
+        {/* With nothing left, `empty` on the rule says it: "0 pts" would print over that label. */}
+        {Math.round(startHead) > 0 && (
+          <span className="ylab start" style={{ top: `${pctY(yHead(startHead, scale))}%` }}>
+            {Math.round(startHead)} pts
+          </span>
+        )}
         <span className="ylab" style={{ top: `${pctY(zero)}%` }}>empty</span>
         {scale.lo < 0 && (
           <span className="ylab debt" style={{ top: `${pctY(yHead(scale.lo, scale))}%` }}>
