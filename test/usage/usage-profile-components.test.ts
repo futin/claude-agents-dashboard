@@ -55,6 +55,21 @@ export async function run(): Promise<number> {
         await m.unmount();
       }
     }));
+
+    tally(await test('the headroom label is left out when nothing is left, so it never prints over `empty`', async () => {
+      for (const [used, labels] of [[97, ['3 pts', 'empty']], [99.4, ['1 pts', 'empty']], [99.7, ['empty']], [100, ['empty']], [103, ['empty']]] as const) {
+        profile = {
+          ...usageProfile,
+          utilizationPct: used,
+          exhaustAt: usageProfile.walk[1].t,
+          walk: usageProfile.walk.map((s, i) => ({ ...s, gain: 2, cum: used + 2 * (i + 1) }))
+        };
+        const m = await render(h(UsageProfile));
+        const shown = [...m.container.querySelectorAll('.ylab:not(.debt)')].map(l => l.textContent?.trim());
+        assert.deepStrictEqual(shown, [...labels], `labels at ${used}%`);
+        await m.unmount();
+      }
+    }));
   } finally {
     await dom.restore();
   }

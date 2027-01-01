@@ -372,7 +372,7 @@ export function profileStep(weight: number): string {
     <em>by construction</em> in every theme — a property no hand-picked palette can promise.
     The hatched <code>unknown</code> state is built the same way, from
     <code>--hairline</code> and a repeating gradient, so it also cannot go wrong per theme.</p>
-<pre>// styles.css:2990-2995
+<pre>// styles.css:2992-2997
 .up-cell.q1{background:color-mix(in oklab,var(--cyan) 20%,var(--strip))}
 .up-cell.q2{background:color-mix(in oklab,var(--cyan) 40%,var(--strip))}
 .up-cell.q3{background:color-mix(in oklab,var(--cyan) 60%,var(--strip))}
@@ -1007,14 +1007,14 @@ export function profileProgress(cells: UsageProfileCell[]): ProfileProgress {
 
   <div class="card card-concept">
     <h2>Naming the gate, and naming the date</h2>
-    <p>The status note is inline in <code>UsageProfile</code> (UsageProfile.tsx:559-568), and it renders only while
+    <p>The status note is inline in <code>UsageProfile</code> (UsageProfile.tsx:562-571), and it renders only while
     <code>trusted</code> is zero — once any bucket carries a weight the coloured grid speaks for itself and the note
     goes away. Its two branches are the useful part. If some buckets have cleared the floor, the thing being waited on
     is the <em>fold</em>, so name the date it will happen. Otherwise nothing has cleared the floor yet, so name the
     floor itself <em>and</em> the date.</p>
     <p>Naming a date is what makes this a status line rather than a spinner. "The first weight appears on Thu 28 Aug,
     when that hour comes round in a new week" is checkable; "collecting data…" is not.
-    The date is dated from the cells, not the calendar (UsageProfile.tsx:405): <code>earliestWeightMs</code> finds the next occurrence of a
+    The date is dated from the cells, not the calendar (UsageProfile.tsx:408): <code>earliestWeightMs</code> finds the next occurrence of a
     bucket that can fold, because a bucket carrying last week's stamp folds at its next occurrence — usually days before
     the next Monday. Only with nothing recorded does it fall back to <code>nextWeekStartMs</code>: local midnight starting
     the next ISO week. Note the two details in that fallback's local branch — <code>getDay() || 7</code> converts
