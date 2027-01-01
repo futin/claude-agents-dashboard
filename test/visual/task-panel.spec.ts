@@ -58,7 +58,7 @@ const STATES: Record<string, TaskProposal[]> = {
     title: 'Move the reports job to the new queue',
     brief: 'Move the reports job to the new queue, keeping the schedule it has now.',
     newWorktree: true,
-    baseNote: 'asked to start from `release/2.4`, which the dashboard can’t choose',
+    baseNote: 'asked to start from release/2.4, which the dashboard can’t choose',
     blocked: 'This task runs somewhere else. Start it in the desktop app.'
   })]
 };

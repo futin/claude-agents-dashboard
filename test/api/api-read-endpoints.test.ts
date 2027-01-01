@@ -497,21 +497,37 @@ export async function run(): Promise<number> {
   const UNKNOWN = 'local_33333333-3333-4333-8333-333333333333';
   const OTHER = '44444444-4444-4444-8444-444444444444';
 
-  /** The record the app calls `localId`, naming the transcript {@link OTHER}. */
-  const plantLinked = (home: string, localId: string): void => {
+  /** The record the app calls `localId`, naming the session {@link OTHER}. */
+  const plantRecord = (home: string, localId: string): void => {
     const dir = path.join(appSessionsRoot(home), 'install-1', 'account-1');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `${localId}.json`), JSON.stringify({ sessionId: localId, cliSessionId: OTHER, isArchived: false }));
+  };
+  /** That record with its transcript, which a link needs to open. */
+  const plantLinked = (h: { home: string; plant(id: string, records: unknown[]): unknown }, localId: string): void => {
+    plantRecord(h.home, localId);
+    h.plant(OTHER, [userRecord('o-000', 'the other session', h.home)]);
   };
 
   check(await testAsync('a chat page maps each #local_ link a record knows, and leaves the unknown one out', async () => {
     await withServer(ENV, async h => {
       resetArchivedCache();
-      plantLinked(h.home, KNOWN);
+      plantLinked(h, KNOWN);
       h.plant(ID, [userRecord('u-000', `see [one](#${KNOWN}) and [two](#${UNKNOWN})`, h.home)]);
       const tail = await h.req(`/api/sessions/${ID}/chat`);
       assert.equal(tail.status, 200);
       assert.deepEqual(tail.json?.links, { [KNOWN]: OTHER });
+    });
+  }));
+
+  check(await testAsync('a link whose session has no transcript to open is left out', async () => {
+    await withServer(ENV, async h => {
+      resetArchivedCache();
+      plantRecord(h.home, KNOWN);
+      h.plant(ID, [userRecord('u-000', `see [one](#${KNOWN})`, h.home)]);
+      const tail = await h.req(`/api/sessions/${ID}/chat`);
+      assert.equal(tail.status, 200);
+      assert.ok(!('links' in tail.json!), 'no links key');
     });
   }));
 
@@ -529,7 +545,7 @@ export async function run(): Promise<number> {
   check(await testAsync('a link in a tool body is mapped too', async () => {
     await withServer(ENV, async h => {
       resetArchivedCache();
-      plantLinked(h.home, KNOWN);
+      plantLinked(h, KNOWN);
       h.plant(ID, [{
         type: 'assistant', uuid: 'a-000', cwd: h.home, timestamp: new Date().toISOString(),
         message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'ExitPlanMode', input: { plan: `after [that](#${KNOWN})` } }] }
@@ -542,7 +558,7 @@ export async function run(): Promise<number> {
   check(await testAsync('a page with no link has no links key, reads no store and does not wait for its warm', async () => {
     await withServer(ENV, async h => {
       resetArchivedCache();
-      plantLinked(h.home, KNOWN);
+      plantLinked(h, KNOWN);
       h.plant(ID, [userRecord('u-000', `a [heading](#top), and the bare id ${KNOWN}`, h.home)]);
       const release = holdDesktopWarm();
       try {
@@ -561,7 +577,7 @@ export async function run(): Promise<number> {
   check(await testAsync('a page with a link waits for the store warm before reading the store', async () => {
     await withServer(ENV, async h => {
       resetArchivedCache();
-      plantLinked(h.home, KNOWN);
+      plantLinked(h, KNOWN);
       h.plant(ID, [userRecord('u-000', `[one](#${KNOWN})`, h.home)]);
       const release = holdDesktopWarm();
       let answered = false;
@@ -580,7 +596,7 @@ export async function run(): Promise<number> {
   check(await testAsync('a link in an older page is mapped by that page, not by the tail', async () => {
     await withServer(ENV, async h => {
       resetArchivedCache();
-      plantLinked(h.home, KNOWN);
+      plantLinked(h, KNOWN);
       h.plant(ID, Array.from({ length: 120 }, (_, i) =>
         userRecord(`u-${String(i).padStart(3, '0')}`, i === 5 ? `[one](#${KNOWN})` : `msg-${i}`, h.home)));
       const tail = await h.req(`/api/sessions/${ID}/chat`);

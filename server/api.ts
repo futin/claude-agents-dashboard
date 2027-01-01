@@ -362,7 +362,8 @@ export async function serveSessionChat(id: string, params: URLSearchParams, res:
       const transcriptOf = transcriptLookup();
       const known = linked.flatMap(localId => {
         const to = transcriptOf(localId);
-        return to === null ? [] : [[localId, to] as const];
+        // A record can outlive its transcript, or come before it: a link there would open nothing.
+        return to === null || !sessionExists(to) ? [] : [[localId, to] as const];
       });
       if (known.length > 0) body.links = Object.fromEntries(known);
     }

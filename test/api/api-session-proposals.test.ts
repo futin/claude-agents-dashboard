@@ -231,7 +231,7 @@ export async function run(): Promise<number> {
       ...proposed(C, wt)
     ]);
     const shape = (t: TaskProposal) => [t.taskId, t.project, t.folder, t.newWorktree, t.baseNote];
-    const ASKED = 'asked to start from `release/2`, which the dashboard can’t choose';
+    const ASKED = 'asked to start from release/2, which the dashboard can’t choose';
     assert.deepStrictEqual((await b.list()).map(shape), [
       [C, 'billing-api', '.worktrees/ledger', false, null], [B, 'billing-api', '.worktrees/ledger', true, ASKED],
       [A, 'billing-api', '.worktrees/ledger', true, null]

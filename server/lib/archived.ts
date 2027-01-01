@@ -351,9 +351,10 @@ export function desktopStoreIds(options: ArchivedOptions = {}): {
 export type TranscriptLookup = (localId: string, look?: boolean) => string | null;
 
 /**
- * A {@link TranscriptLookup} for one request. Archived sessions count: their transcript is still there to open. Answered from the verdict cache; the first id
- * that lacks costs a sweep, which finds a session started since the last one, and every id after it only the cache, so a request lists the store at most
- * once however many unknown ids it holds. That sweep classifies a cold store inline, so a request awaits {@link desktopStoreReady} first.
+ * A {@link TranscriptLookup} for one request. Archived sessions count: archiving only takes one off the app's list. An id says what the record names, not that its
+ * transcript is on disk, so a caller that opens it asks for that itself. Answered from the verdict cache; the first id that lacks costs a sweep, which finds
+ * a session started since the last one, and every id after it only the cache, so a request lists the store at most once however many unknown ids it holds.
+ * That sweep classifies a cold store inline, so a request awaits {@link desktopStoreReady} first.
  */
 export function transcriptLookup(options: ArchivedOptions = {}): TranscriptLookup {
   const roots = storeRoots(options);

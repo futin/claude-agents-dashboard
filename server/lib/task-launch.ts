@@ -77,6 +77,6 @@ export function folderRefusal(answer: FolderAnswer): { status: number; error: st
 /** Said when the commit a new worktree starts from may surprise: `claude --worktree` takes no branch, and starts from `origin`'s default one where it can. */
 export function baseNote(sourceBranch: string | null, newWorktree: boolean, from: Pick<TaskFolder, 'linked' | 'hasOrigin'>): string | null {
   if (!newWorktree) return null;
-  if (sourceBranch !== null) return `asked to start from \`${sourceBranch}\`, which the dashboard can’t choose`;
+  if (sourceBranch !== null) return `asked to start from ${sourceBranch}, which the dashboard can’t choose`;
   return from.linked && from.hasOrigin ? 'starts from the default branch, not from this session’s branch' : null;
 }

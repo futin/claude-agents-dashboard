@@ -111,7 +111,7 @@ export function run(): number {
   }));
 
   tally(test('the base note: a source asked for, a session in a worktree, both, and neither', () => {
-    const ASKED = 'asked to start from `release/2`, which the dashboard can’t choose';
+    const ASKED = 'asked to start from release/2, which the dashboard can’t choose';
     const OWN = 'starts from the default branch, not from this session’s branch';
     const wt = { linked: true, hasOrigin: true };
     assert.strictEqual(baseNote('release/2', true, { linked: false, hasOrigin: false }), ASKED);
