@@ -85,6 +85,8 @@ and `docs/subsystems/spawn.md` must say so.
 - **Model, effort, permission mode, remote control, account:** the launch form's defaults. The ceiling `spawnMaxPermission` applies.
 - **Own worktree:** `use_worktree: true` adds `--worktree <name>`, the name derived from the title plus four random characters. Probed 2027-01-01 with `claude
   -p`: it creates `.claude/worktrees/<name>` on branch `worktree-<name>`, cut from `origin/HEAD` when there is a remote and from `HEAD` when there is none.
+  Started from inside a linked worktree it does not nest: the new one lands in the repository's main checkout, under the same `.claude/worktrees/<name>`, and
+  starts from `origin/HEAD`, not from the branch of the worktree it was started in.
 - **Blocked:** a proposal with `context: "fork"`, a `cwd`, `target`, `host`, `preset`, `environment` or `repository` shows the reason and "start it in the
   desktop app".
 - **Base branch:** a `source_branch` cannot be passed to the CLI. The panel then says "asked to start from `<branch>`; this starts from main" and leaves the
@@ -120,8 +122,8 @@ the mapping for links in its messages. A link with no match renders as plain tex
 
 File names, the store's format, the hook's shape, and how the chat payload carries the link map.
 
-**To probe first, because the design leans on it:** `--worktree` started from inside a linked worktree, which 36 of the 92 proposals need. If it nests or fails,
-launch from the repository's main checkout instead, and say so in this document.
+**Probed 2027-01-01:** `--worktree` started from inside a linked worktree, which 36 of the 92 proposals need. It works and does not nest (see *Own worktree*),
+so the fallback of launching from the main checkout is not needed.
 
 ## Testing
 
