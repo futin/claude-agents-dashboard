@@ -568,6 +568,20 @@ export async function run(): Promise<number> {
     assert.ok(smuggled.ok && !('settingsFile' in smuggled.input));
   })) p++; else f++;
 
+  if (test('worktree appends --worktree last, after the settings pair; without one the argv is as it was', () => {
+    const base = { sessionId: UUID, prompt: 'hi', permissionMode: 'auto' as const, name: 'Build invoice export', remoteControl: true };
+    const plain = ['-p', '--session-id', UUID, '--permission-mode', 'auto', ...ASK_TOOL, '-n', 'Build invoice export', '--remote-control', 'Build invoice export'];
+    assert.deepStrictEqual(buildSpawnArgs(base), plain);
+    assert.deepStrictEqual(buildSpawnArgs({ ...base, worktree: 'build-invoice-export-ab12' }), [...plain, '--worktree', 'build-invoice-export-ab12']);
+    assert.deepStrictEqual(
+      buildSpawnArgs({ ...base, settingsFile: '/s/x.json', worktree: 'w-ab12' }), [...plain, '--settings', '/s/x.json', '--worktree', 'w-ab12']);
+  })) p++; else f++;
+
+  if (test('parseSpawnRequest drops a client-sent worktree: only a proposed task sets it', () => {
+    const r = parseSpawnRequest({ prompt: 'x', worktree: 'w-ab12' }, 'auto');
+    assert.ok(r.ok && !('worktree' in r.input));
+  })) p++; else f++;
+
   if (test('copyFrom forks the original into an id of its own, everything else as for a new session', () => {
     const O = '99999999-9999-4999-8999-999999999999';
     assert.deepStrictEqual(

@@ -44,7 +44,8 @@ makes the file unreadable as JSON, the defaults apply, and the tailnet is truste
 `test/guards/write-paths.test.ts` holds the full list of each, and fails on a non-GET route that is in neither.
 
 - **Session write path** — the remote-answer switch (`REMOTE_ANSWER`, or the runtime pill) is checked *before* the gate, and off means 404. There are **four**,
-  counted by feature: [answer](remote-answer.md), [plan](remote-plan.md), [message](remote-message.md) and [spawn](spawn.md) (start and both stops).
+  counted by feature: [answer](remote-answer.md), [plan](remote-plan.md), [message](remote-message.md) and [spawn](spawn.md) (start and both stops,
+  and the start and hide of a task a session proposed).
   `POST /api/transcribe` ([dictation](dictation.md)) rides the switch too but acts on no session, so it is not a fifth path.
 - **Gate-only write** — the write gate and nothing else: settings, the switch itself, the [push](push-notify.md) routes the hooks POST to, pins, open folder,
   git fetch, pull and push, [accounts](accounts.md), hub actions and [routines](routines.md). `POST /api/routines/validate` writes nothing and sits outside the gate.

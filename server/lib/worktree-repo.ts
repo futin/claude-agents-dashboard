@@ -71,7 +71,7 @@ function notRead(e: unknown): typeof LATE {
 }
 
 /** The text of a `.git` file, or null for a `.git` dir. Rejects when there is none. */
-async function readDotGitAsync(dotGit: string): Promise<string | null> {
+export async function readDotGitAsync(dotGit: string): Promise<string | null> {
   return (await fs.promises.stat(dotGit)).isFile() ? fs.promises.readFile(dotGit, 'utf8') : null;
 }
 
@@ -94,7 +94,8 @@ function readGitdir(dir: string): string | null | undefined {
   }
 }
 
-function gitdirIn(dir: string, text: string | null): string | null {
+/** {@link linkedWorktreeGitdir} over the text of `dir`'s `.git`, already read ({@link readDotGitAsync}). */
+export function gitdirIn(dir: string, text: string | null): string | null {
   const m = /^gitdir:\s*(.+)$/m.exec(text ?? '');
   if (!m) return null;
   const gitdir = path.resolve(dir, m[1].trim());
@@ -102,7 +103,7 @@ function gitdirIn(dir: string, text: string | null): string | null {
 }
 
 /** The repo a worktree's gitdir belongs to: `<common>`'s parent when `<common>` is a `.git` dir, else `<common>` with one trailing `.git` dropped. */
-function repoOf(gitdir: string | null | undefined): string | null {
+export function repoOf(gitdir: string | null | undefined): string | null {
   if (!gitdir) return null;
   const common = path.dirname(path.dirname(gitdir));
   const base = path.basename(common);

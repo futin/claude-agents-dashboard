@@ -8,7 +8,7 @@ import { act } from 'react';
 import { installDom, json, renderHook, test, type Dom } from '../client-dom.js';
 
 type Msg = { uuid: string };
-type Page = { id: string; messages: Msg[]; cursor: number; headOffset: number; hasMore: boolean; reset?: boolean };
+type Page = { id: string; messages: Msg[]; cursor: number; headOffset: number; hasMore: boolean; reset?: boolean; links?: Record<string, string> };
 
 const msgs = (prefix: string, n: number): Msg[] => Array.from({ length: n }, (_, i) => ({ uuid: `${prefix}${i}` }));
 const page = (messages: Msg[], cursor: number, headOffset = 0): Page => ({ id: 's', messages, cursor, headOffset, hasMore: headOffset > 0 });
@@ -163,6 +163,26 @@ export async function run(): Promise<number> {
     await act(async () => { landed = await h.result.current.loadOlder(); });
     assert.strictEqual(landed, true);
     assert.deepStrictEqual(uuids(h.result.current.messages), ['old0', 'a0']);
+    await h.unmount();
+  }));
+
+  tally(await test('useSessionChat: the link maps of every page are kept, across a re-tail too', async () => {
+    const linked = (pg: Page, key: string): Page => ({ ...pg, links: { [key]: `id-${key}` } });
+    const r = routes({
+      tail: () => linked(page(msgs('a', 1), 10, 50), 'tail'), poll: () => linked(page(msgs('n', 1), 11), 'poll'),
+      older: () => linked(page(msgs('old', 1), 50, 0), 'older')
+    });
+    const h = await renderHook(() => useSessionChat('s'), undefined);
+    assert.deepStrictEqual(h.result.current.links, { tail: 'id-tail' });
+    await dom.tick();
+    await act(async () => { await h.result.current.loadOlder(); });
+    assert.deepStrictEqual(h.result.current.links, { tail: 'id-tail', poll: 'id-poll', older: 'id-older' });
+
+    r.poll = () => ({ ...page([], 0), reset: true });
+    r.tail = () => page(msgs('b', 1), 4);
+    await dom.tick();
+    assert.deepStrictEqual(uuids(h.result.current.messages), ['b0'], 're-tailed');
+    assert.deepStrictEqual(h.result.current.links, { tail: 'id-tail', poll: 'id-poll', older: 'id-older' });
     await h.unmount();
   }));
 

@@ -43,8 +43,8 @@ export function createFolderLook(stat: Stat = statOf, waitMs?: number, queue: Dr
 /** The look of the sessions poll and the row route. */
 export const lookAtFolders = createFolderLook(statOf, undefined, pollQueue);
 
-/** How long a resume waits: longer than a poll, because a person asked once and a sleeping disk takes seconds to wake. */
-const ASK_MS = 3000;
+/** How long a resume, or a start of a proposed task, waits: longer than a poll, because a person asked once and a sleeping disk takes seconds to wake. */
+export const ASK_MS = 3000;
 
 /** The one folder of a resume. Outside the poll's queue: a dead drive another session ran on must not refuse this one. Asking again shares a stat still out. */
 export function createFolderAsk(stat: Stat = statOf, waitMs = ASK_MS) {

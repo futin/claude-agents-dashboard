@@ -36,6 +36,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 
+import { putNewest } from './bounded-map.js';
 import { desktopDataDirs } from './paths.js';
 import { readFault } from './read-fault.js';
 
@@ -76,9 +77,10 @@ interface Verdicts {
 /** Bytes read to *rule out* an archive without parsing the whole record. */
 const PREFIX_BYTES = 8192;
 
-/** Test seam: reset the verdict cache. */
+/** Test seam: forget everything read from the store. */
 export function resetArchivedCache(): void {
   cache.clear();
+  spawnedFrom.clear();
   inFlight = null;
   classified = 0;
   sweeps = 0;
@@ -343,6 +345,85 @@ export function desktopStoreIds(options: ArchivedOptions = {}): {
   sweep(roots);
   const live = project(roots, 'liveId');
   return { archived: archivedIn(roots, live), live, accounts: accountsIn(roots) };
+}
+
+/** The transcript id of the session the app calls `localId` (`local_<uuid>`), or null when nothing known names one. False `look`: held answers only. */
+export type TranscriptLookup = (localId: string, look?: boolean) => string | null;
+
+/**
+ * A {@link TranscriptLookup} for one request. Archived sessions count: archiving only takes one off the app's list. An id says what the record names, not that its
+ * transcript is on disk, so a caller that opens it asks for that itself. Answered from the verdict cache; the first id that lacks costs a sweep, which finds
+ * a session started since the last one, and every id after it only the cache, so a request lists the store at most once however many unknown ids it holds.
+ * That sweep classifies a cold store inline, so a request awaits {@link desktopStoreReady} first.
+ */
+export function transcriptLookup(options: ArchivedOptions = {}): TranscriptLookup {
+  const roots = storeRoots(options);
+  let looked = false;
+  const held = (localId: string): string | null => {
+    for (const [file, v] of cache) {
+      if (path.basename(file) === `${localId}.json` && rootOf(roots, file)) return v.liveId ?? v.archivedId;
+    }
+    return null;
+  };
+  return (localId, look = true) => {
+    const known = held(localId);
+    if (known !== null || looked || !look) return known;
+    looked = true;
+    sweep(roots);
+    return held(localId);
+  };
+}
+
+/** A session the app started from a proposed task: its `local_<uuid>`, and when the app made it, if the record says. */
+export interface AppStart {
+  localId: string;
+  createdAtMs: number | null;
+}
+
+/**
+ * What each record read by {@link tasksStartedInApp} says, by path; null for one that names no task. Its own map, because the verdicts above come from a
+ * record's first 8 KB and `spawnedFrom` lies about 145 KB in (48 records, 2027-01-01). Well over the 190 records touched in eight days (2027-01-01), so a
+ * list read again and again opens none of them twice.
+ */
+const spawnedFrom = new Map<string, { mtimeMs: number; taskId: string; start: AppStart } | { mtimeMs: number; taskId: null }>();
+const SPAWNED_FROM_CAP = 2000;
+
+/**
+ * Task id → the session the app started from it, out of every record touched since `sinceMs`. The app writes `spawnedFrom` with the record, minutes before the
+ * proposing session's transcript hears of the start. A record that cannot be read or used says nothing, and one whose read failed is asked again. Each is
+ * read asynchronously and the event loop gets its turn between two; a record that named its task is never read again, because that does not change.
+ */
+export async function tasksStartedInApp(sinceMs: number, options: ArchivedOptions = {}): Promise<ReadonlyMap<string, AppStart>> {
+  const starts = new Map<string, AppStart>();
+  for (const { file, mtimeMs } of storeRoots(options).flatMap(listRecords)) {
+    if (mtimeMs < sinceMs) continue;
+    let known = spawnedFrom.get(file);
+    if (!known || (known.taskId === null && known.mtimeMs !== mtimeMs)) {
+      try {
+        known = { mtimeMs, ...taskOf(file, await fsp.readFile(file, 'utf8')) };
+      } catch {
+        known = undefined;
+      }
+    }
+    if (known) putNewest(spawnedFrom, file, known, SPAWNED_FROM_CAP);
+    if (known && known.taskId !== null && !starts.has(known.taskId)) starts.set(known.taskId, known.start);
+    await yieldToLoop();
+  }
+  return starts;
+}
+
+/** The task a record's `text` names, if it does. Most name none, and those are not worth the parse. */
+function taskOf(file: string, text: string): { taskId: string; start: AppStart } | { taskId: null } {
+  if (!text.includes('"spawnedFrom"')) return { taskId: null };
+  let record: { createdAt?: unknown; spawnedFrom?: { taskId?: unknown } | null } | null;
+  try {
+    record = JSON.parse(text);
+  } catch {
+    return { taskId: null };
+  }
+  const taskId = record?.spawnedFrom?.taskId;
+  if (typeof taskId !== 'string' || taskId === '') return { taskId: null };
+  return { taskId, start: { localId: path.basename(file, '.json'), createdAtMs: typeof record!.createdAt === 'number' ? record!.createdAt : null } };
 }
 
 /** The warm now running, held so a second call and {@link desktopStoreReady} share it; cleared when it settles. */

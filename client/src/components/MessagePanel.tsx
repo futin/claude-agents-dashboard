@@ -12,6 +12,7 @@ import { MESSAGE_TEXT_CAP } from '../lib/textCaps';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
 import type { DictationState } from '../hooks/useDictation';
 import type { PendingMessageState } from '../hooks/usePendingMessage';
+import { useShowComposer } from '../hooks/useShowComposer';
 
 /**
  * The composer for a turn-end reply window. The session finished a turn while
@@ -43,6 +44,7 @@ export default function MessagePanel({ state, text, setText, dictation, onCompos
 }) {
   const { pending, phase, needsToken, readOnly, refused, send, dismiss, setToken } = state;
   const boxRef = useRef<HTMLTextAreaElement>(null);
+  const showComposer = useShowComposer(() => boxRef.current);
   const [left, setLeft] = useState(0);
   const [minimised, setMinimised] = useState(false);
   const draft = replyDraftHeld(pending, phase, text);
@@ -107,7 +109,7 @@ export default function MessagePanel({ state, text, setText, dictation, onCompos
   const onSend = () => void send(text, () => setText(cur => (cur === text ? '' : cur)));
   const accept = (s: string) => {
     setText(s);
-    boxRef.current?.focus();
+    showComposer();
   };
   const offered = visibleSuggestion(suggestion, nextStep);
 

@@ -11,13 +11,14 @@ import { SplitView } from './sessions/SplitView';
 import { TilesView } from './sessions/TilesView';
 import { TriageView } from './sessions/TriageView';
 import { filterAccount, onAccount, pickedAccount } from '../lib/accounts';
-import { chatDrawerSession, chatRowAction, liveFallbackId } from '../lib/chatRow';
+import { NAMED_CHAT_MS, chatDrawerSession, chatRowAction, liveFallbackId } from '../lib/chatRow';
 import { deepLinkSession } from '../lib/deepLink';
 import { pollFetch } from '../lib/pollSeq';
 import { useAccounts } from '../hooks/useAccounts';
 import { useNarrow } from '../hooks/useNarrow';
 import { usePersistedState } from '../hooks/usePersistedState';
 import { useRemoteAnswer } from '../hooks/useRemoteAnswer';
+import { useSessionOpening } from '../hooks/useSessionOpening';
 import { useLiveSessionRow } from '../hooks/useSessionRow';
 import { useSessions } from '../hooks/useSessions';
 import { useSettings } from '../hooks/useSettings';
@@ -104,8 +105,23 @@ export function SessionsView({ onLink }: {
   const chatIdRef = useRef(chatId);
   chatIdRef.current = chatId;
   const chatFetching = useRef(false);
+  /** The session the page's own address named, and until when its transcript is waited for. */
+  const [namedChat] = useState(() => (chatId === null ? null : { id: chatId, untilMs: Date.now() + NAMED_CHAT_MS }));
+  // A link in the open drawer: that drawer stays until the other session's row is there.
+  const { opening, open: waitFor, cancel: stopWaiting } = useSessionOpening(chatId, row => {
+    setFetchedChat(row);
+    setChatId(row.id);
+  });
+  const openLinked = (id: string, mayLeave: () => boolean): void => {
+    if (data?.sessions.some(s => s.id === id)) setChatId(id);
+    else waitFor(id, mayLeave);
+  };
   // Not persisted either: a one-shot form, not a view setting.
   const [spawnOpen, setSpawnOpen] = useState(false);
+  const openSpawn = (): void => {
+    stopWaiting();
+    setSpawnOpen(true);
+  };
   // What a desktop launch leaves behind besides the chat drawer: the session is about to move, so this line says where it is going.
   const [desktopLaunched, setDesktopLaunched] = useState(false);
   useEffect(() => {
@@ -176,10 +192,11 @@ export function SessionsView({ onLink }: {
       chatFetching.current = false;
       // Closed, or another session opened, while this was in flight.
       if (chatIdRef.current !== id) return;
+      const named = namedChat?.id === id && Date.now() < namedChat.untilMs;
       if (row) setFetchedChat(row);
-      else if (chatRowAction({ chatId: id, data, fetchedId: null, fresh, status }) === 'clear') setChatId(null);
+      else if (chatRowAction({ chatId: id, data, fetchedId: null, fresh, status, named }) === 'clear') setChatId(null);
     })();
-  }, [chatId, data, fetchedChat]);
+  }, [chatId, data, fetchedChat, namedChat]);
 
   // The last live row stands by as the fallback: a session that drops out of the poll (the row cap, the lookback) must not take the drawer down until a
   // fetch answers, because the text typed in it would go too (#889).
@@ -230,10 +247,10 @@ export function SessionsView({ onLink }: {
           still a tab stop and still clickable by script, and this would be two
           sets of the same controls in the page at once. */}
       {narrow ? (
-        <AsideStrip data={data} remoteAnswer={remoteAnswer} onOpenSpawn={() => setSpawnOpen(true)} />
+        <AsideStrip data={data} remoteAnswer={remoteAnswer} onOpenSpawn={openSpawn} />
       ) : (
         <aside className="s-aside">
-          <AsideBoard data={data} remoteAnswer={remoteAnswer} onOpenSpawn={() => setSpawnOpen(true)} />
+          <AsideBoard data={data} remoteAnswer={remoteAnswer} onOpenSpawn={openSpawn} />
         </aside>
       )}
       <div className="s-main">
@@ -282,7 +299,8 @@ export function SessionsView({ onLink }: {
               spawnAvailable={remoteAnswer.state?.spawnAvailable}
               desktopAvailable={remoteAnswer.state?.desktopAvailable}
               suggestionSource={remoteAnswer.state?.suggestionSource}
-              onOpenSession={setChatId}
+              onOpenSession={openLinked}
+              opening={opening}
             />
           </Suspense>
         </LoadBoundary>

@@ -18,7 +18,7 @@ import { clearAccountCache, readAccountProfile } from '../../server/lib/account.
 import { accountContext } from '../../server/lib/account-of.js';
 import { listLoginFolders } from '../../server/lib/account-folders.js';
 import { _resetAnalyticsCache, listReports } from '../../server/lib/analytics.js';
-import { archivedSessionIds, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
+import { archivedSessionIds, resetArchivedCache, tasksStartedInApp, warmDesktopStore } from '../../server/lib/archived.js';
 import {
   frozenCompactWindow, resetCompactWindowCache, setCompactWindowHome, setManagedSettingsPath
 } from '../../server/lib/compact-window.js';
@@ -295,6 +295,13 @@ const CASES: readonly Case[] = [
         return 'warmed';
       };
       return { ask, reset: resetArchivedCache, reads: is(file) };
+    }
+  },
+  {
+    file: 'server/lib/archived.ts', what: 'the task a session of the desktop app was started from', failed: [], fresh: ['task_1a2b3c4d'],
+    make: dir => {
+      const file = write(path.join(dir, 'account', 'org', 'local_1.json'), { spawnedFrom: { taskId: 'task_1a2b3c4d' } });
+      return { ask: async () => [...(await tasksStartedInApp(0, { root: dir })).keys()], reset: resetArchivedCache, reads: is(file) };
     }
   },
   {

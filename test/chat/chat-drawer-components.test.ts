@@ -6,7 +6,7 @@ import assert from 'node:assert';
 import { act, createElement as h } from 'react';
 
 import { $, click, installDom, json, render, settle, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
-import type { ChatMessage, ChatToolCall, Session, SessionChat, SessionSpend } from '../../shared/types.js';
+import type { ChatMessage, ChatToolCall, Session, SessionChat, SessionSpend, TaskProposal } from '../../shared/types.js';
 
 const SID = '3f2a9c4e-7b1d-4e8a-9c2f-5d6e7a8b9c01';
 
@@ -43,8 +43,10 @@ interface Api {
   spend: SessionSpend | null;
   question: unknown;
   plan: unknown;
+  /** The open window; a function answers the whole request. */
   message: unknown;
   pr: unknown;
+  proposals: TaskProposal[];
   spawn: () => unknown;
   messageAnswer: () => unknown;
   /** Set: the host has a dictation engine, and this answers the upload. */
@@ -53,7 +55,7 @@ interface Api {
 
 const blank = (): Api => ({
   chat: url => (url.includes('after=') ? page([]) : page([msg('u1', 'user', 'hello')])),
-  spend: null, question: null, plan: null, message: null, pr: null,
+  spend: null, question: null, plan: null, message: null, pr: null, proposals: [],
   spawn: () => json({ error: 'nope' }, 500),
   messageAnswer: () => ({ ok: true }),
   transcribe: null
@@ -87,7 +89,8 @@ export async function run(): Promise<number> {
     if (path.endsWith('/question')) return { id: SID, pending: api.question };
     if (path.endsWith('/plan')) return { id: SID, pending: api.plan };
     if (path.endsWith('/message-answer')) return api.messageAnswer();
-    if (path.endsWith('/message')) return { id: SID, pending: api.message };
+    if (path.endsWith('/message')) return typeof api.message === 'function' ? api.message() : { id: SID, pending: api.message };
+    if (path.endsWith('/proposals')) return { id: SID, proposals: api.proposals };
     if (path.endsWith('/pr')) return { id: SID, pr: api.pr };
     return json({}, 404);
   });
@@ -338,6 +341,191 @@ export async function run(): Promise<number> {
       await click($(m.container, '.chat-back'));
       assert.strictEqual(closes.n, 2);
       await done(m);
+    }));
+
+    const LOCAL = 'local_22222222-2222-4222-8222-222222222222';
+    const TARGET = '44444444-4444-4444-8444-444444444444';
+    const linkPage = (url: string) => page(url.includes('after=') ? [] : [msg('a1', 'assistant', `see [the other](#${LOCAL})`)],
+      url.includes('after=') ? {} : { links: { [LOCAL]: TARGET } });
+    /** A plain click on the session link; true when the drawer kept the browser from following it. Read off the event: the dialog stops its bubbling. */
+    const follow = async (root: ParentNode): Promise<boolean> => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      await act(async () => { $(root, '.cmsg a.md-link').dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    const withOpen = async (s: Session) => {
+      const opened: string[] = [];
+      const m = await render(h(ChatDrawer, { session: s, onClose: () => {}, spawnAvailable: true, onOpenSession: (id: string) => { opened.push(id); } }));
+      return { m, opened };
+    };
+
+    tally(await test('a link to another session opens its chat in this drawer', async () => {
+      api.chat = linkPage;
+      const { m, opened } = await withOpen(session({ surface: 'dashboard', status: 'idle' }));
+      assert.strictEqual($(m.container, '.cmsg a.md-link').getAttribute('href'), `?session=${TARGET}`);
+      assert.strictEqual(await follow(m.container), true);
+      assert.deepStrictEqual(opened, [TARGET]);
+      await done(m);
+    }));
+
+    tally(await test('a link does not replace a drawer that holds unsent text: the browser follows it', async () => {
+      api.chat = linkPage;
+      const { m, opened } = await withOpen(session({ surface: 'dashboard', status: 'idle' }));
+      await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.resume textarea'), 'half a thought');
+      assert.strictEqual(await follow(m.container), false);
+      assert.deepStrictEqual(opened, []);
+      await done(m);
+    }));
+
+    tally(await test('a drawer that cannot switch sessions leaves the link to the browser', async () => {
+      api.chat = linkPage;
+      const { m } = await mount(session());
+      assert.strictEqual(await follow(m.container), false);
+      await done(m);
+    }));
+
+    const proposal = (over: Partial<TaskProposal> = {}): TaskProposal => ({
+      taskId: 'task_0000000a', title: 'Build invoice export', brief: 'Build it.', proposedAt: '2027-01-01T10:00:00.000Z', project: 'billing-api', folder: null,
+      newWorktree: false, baseNote: null, state: 'open', startedIn: null, sessionId: null, startError: null, blocked: null, ...over
+    });
+    const taskButton = (root: ParentNode, label: string) => [...root.querySelectorAll<HTMLButtonElement>('.qpanel.task button')].find(b => b.textContent === label);
+    const held = { messageId: 'w1', askedAt: '2027-01-01T10:00:00.000Z', expiresAt: '2099-01-01T00:00:00.000Z', remainingMs: 600_000 };
+
+    tally(await test('suggested tasks: only a local session is asked about; the panel sits above the reply window', async () => {
+      api.proposals = [proposal()];
+      for (const surface of ['dashboard', 'cloud'] as const) {
+        const { m } = await mount(session({ surface }));
+        await dom.tick();
+        assert.ok(!dom.calls.some(c => c.url.includes('/proposals')), `${surface} was asked`);
+        assert.ok(m.container.querySelector('.qpanel.task') === null);
+        await m.unmount();
+        dom.calls.length = 0;
+      }
+      api.message = held;
+      const { m } = await mount(session());
+      const panels = [...m.container.querySelectorAll('.chat-pinned > .qpanel')].map(e => e.className);
+      assert.deepStrictEqual(panels, ['qpanel task', 'qpanel msg']);
+      await done(m);
+    }));
+
+    tally(await test('do it here: not offered without a composer; with one it fills the box, sends nothing and moves typed text to the unsent note', async () => {
+      api.proposals = [proposal()];
+      const bare = await mount(session());
+      assert.ok(taskButton(bare.m.container, 'start session') && !taskButton(bare.m.container, 'do it here'));
+      await bare.m.unmount();
+      api.message = held;
+      const { m } = await mount(session());
+      const box = () => $<HTMLTextAreaElement>(m.container, '.qpanel.msg textarea');
+      await typeInto(box(), 'half a thought');
+      await click(taskButton(m.container, 'do it here')!);
+      assert.strictEqual(box().value, 'Do it here: Build invoice export');
+      assert.ok(document.activeElement === box(), 'the box has the focus');
+      assert.deepStrictEqual(texts(m.container, '.qp-unsent'), ['half a thought']);
+      await click(taskButton(m.container, 'do it here')!);
+      assert.deepStrictEqual(texts(m.container, '.qp-unsent'), ['half a thought'], 'its own text is not typed text');
+      assert.ok(!dom.calls.some(c => c.init?.method === 'POST'), 'something was sent');
+      await done(m);
+    }));
+
+    tally(await test('a tap that fills the composer focuses it, then brings its send row into view once what stands above it is mounted', async () => {
+      // jsdom lays nothing out, so what is pinned here is the order: the focus in the tap itself (a phone opens its keyboard for no other), the scroll after
+      // the re-render that mounts the unsent note and pushes the composer down.
+      const proto = dom.window.HTMLElement.prototype;
+      const saved = { focus: proto.focus, scroll: Object.getOwnPropertyDescriptor(proto, 'scrollIntoView') };
+      let seen: string[] = [];
+      let root: HTMLElement | null = null;
+      const notes = () => (root?.querySelector('.qp-unsent')?.textContent ?? '').split('\n\n').filter(Boolean).length;
+      proto.focus = function (this: HTMLElement, opts?: FocusOptions) {
+        if (this.matches('.qp-feedback')) seen.push(`focus, notes ${notes()}`);
+        (saved.focus as (this: HTMLElement, opts?: FocusOptions) => void).call(this, opts);
+      };
+      proto.scrollIntoView = function (this: HTMLElement, arg?: boolean | ScrollIntoViewOptions) {
+        if (this.closest('.qpanel')) seen.push(`scroll ${this.className} ${JSON.stringify(arg)}, notes ${notes()}`);
+      };
+      const shown = (before: number, after: number) => [`focus, notes ${before}`, `scroll qp-actions {"block":"nearest"}, notes ${after}`];
+      try {
+        const nextStep = { ask: 'Next?', recommended: false, choices: [{ label: 'Go', reply: 'go' }, { label: 'Wait', reply: 'wait' }] };
+        const ended = msg('a1', 'assistant', '', [{ name: 'mcp__ccd_turn__wrap_up', detail: '', body: 'next?', nextStep }]);
+        api.chat = url => page(url.includes('after=') ? [] : [ended]);
+        api.proposals = [proposal()];
+        api.message = held;
+        const { m } = await mount(session());
+        root = m.container;
+        const chat = api.chat;
+        const box = () => $<HTMLTextAreaElement>(m.container, '.qpanel.msg textarea');
+        const choice = (i: number) => m.container.querySelectorAll<HTMLButtonElement>('.qpanel.msg .qp-opt')[i];
+        await typeInto(box(), 'half a thought');
+        seen = [];
+        await click(taskButton(m.container, 'do it here')!);
+        assert.deepStrictEqual(seen, shown(0, 1), 'do it here');
+        seen = [];
+        await click(taskButton(m.container, 'do it here')!);
+        assert.deepStrictEqual(seen, shown(1, 1), 'do it here again, with the text unchanged');
+        await typeInto(box(), 'another thought');
+        seen = [];
+        await click(choice(0));
+        assert.deepStrictEqual(seen, shown(1, 2), 'a choice over typed text');
+        seen = [];
+        await click(choice(1));
+        assert.deepStrictEqual(seen, shown(2, 2), 'a choice over a choice');
+        await done(m);
+        api.chat = chat;
+        const resume = await mount(session({ surface: 'dashboard', status: 'idle' }), { spawnAvailable: true });
+        root = resume.m.container;
+await typeInto($<HTMLTextAreaElement>(resume.m.container, '.qpanel.resume textarea'), 'half a thought');
+        seen = [];
+        await click($(resume.m.container, '.qpanel.resume .qp-opt'));
+        assert.deepStrictEqual(seen, shown(0, 1), 'a choice in the resume box');
+        await done(resume.m);
+      } finally {
+        proto.focus = saved.focus;
+        if (saved.scroll) Object.defineProperty(proto, 'scrollIntoView', saved.scroll);
+        else delete (proto as { scrollIntoView?: unknown }).scrollIntoView;
+      }
+    }));
+
+    tally(await test('do it here is off while the reply window is sending', async () => {
+      api.proposals = [proposal()];
+      api.message = held;
+      let release: (v: unknown) => void = () => {};
+      api.messageAnswer = () => new Promise(r => { release = r; });
+      const { m } = await mount(session());
+      await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.msg textarea'), 'go on');
+      await click($(m.container, '.qpanel.msg .qp-send'));
+      assert.strictEqual(taskButton(m.container, 'do it here')!.disabled, true);
+      await act(async () => { release({ ok: true }); });
+      await done(m);
+    }));
+
+    tally(await test('open chat shows the started session in this drawer, and not over unsent text', async () => {
+      api.proposals = [proposal({ state: 'started', startedIn: 'dashboard', sessionId: TARGET })];
+      api.message = held;
+      const { m, opened } = await withOpen(session());
+      await click($(m.container, '.qpanel.task a.md-link'));
+      assert.deepStrictEqual(opened, [TARGET]);
+      await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.msg textarea'), 'half a thought');
+      await click($(m.container, '.qpanel.task a.md-link'));
+      assert.deepStrictEqual(opened, [TARGET]);
+      await done(m);
+    }));
+
+    tally(await test('phone: a suggested task starts folded beside a question, a plan or a reply window; alone, or on a desktop, it starts open', async () => {
+      const folded = async (part: Partial<Api>, width: number) => {
+        dom.window.happyDOM.setViewport({ width, height: 800 });
+        Object.assign(api, { proposals: [proposal()], ...part });
+        const { m } = await mount(session());
+        const out = $(m.container, '.qpanel.task').classList.contains('min');
+        await done(m);
+        return out;
+      };
+      const question = { questionId: 'q1', askedAt: '2027-01-01T10:00:00.000Z', questions: [{ header: '', question: 'Which?', multiSelect: false, options: [] }] };
+      const plan = { planId: 'p1', askedAt: '2027-01-01T10:00:00.000Z', plan: '# A plan' };
+      for (const part of [{ question }, { plan }, { message: held }]) {
+        assert.strictEqual(await folded(part, 375), true, `phone, ${Object.keys(part)[0]}`);
+        assert.strictEqual(await folded(part, 1280), false, `desktop, ${Object.keys(part)[0]}`);
+      }
+      assert.strictEqual(await folded({}, 375), false, 'phone, alone');
+      dom.window.happyDOM.setViewport({ width: 1024, height: 768 });
     }));
 
     tally(await test('exits: Back closes the drawer', async () => {
@@ -931,6 +1119,131 @@ export async function run(): Promise<number> {
       const open = await mount(session());
       assert.strictEqual($<HTMLDetailsElement>(open.m.container, 'details.cmsg-plan').open, true);
       await done(open.m);
+    }));
+
+    const boxWrap = {
+      name: 'mcp__ccd_turn__wrap_up', detail: '', body: 'next?',
+      nextStep: { ask: 'Start the build?', recommended: false, choices: [{ label: 'Start the build', reply: 'start it' }, { label: 'Wait', reply: 'Wait' }] }
+    };
+    const boxPage = (url: string) => page(url.includes('after=') ? [] : [msg('a1', 'assistant', '', [boxWrap])]);
+    const waiting = (root: ParentNode) => [...root.querySelectorAll('.chat-pinned .qpanel')]
+      .find(e => e.querySelector('.qp-badge')?.textContent === 'waiting in the app') ?? null;
+    const timelineCopy = (root: ParentNode) => $<HTMLDetailsElement>(root, 'details.cmsg-plan');
+
+    tally(await test('a next-step box with no reply window: a read-only panel once the turn is over, and the timeline copy folds under it', async () => {
+      api.chat = boxPage;
+      for (const status of ['idle', 'incomplete'] as const) {
+        const { m } = await mount(session({ status }));
+        const panel = waiting(m.container)!;
+        assert.ok(panel, status);
+        assert.strictEqual($(panel, '.qp-hint').textContent, 'no reply window is open, so answer this one in the desktop app');
+        assert.strictEqual($(panel, '.qp-qtext').textContent, 'Start the build?');
+        assert.deepStrictEqual(texts(panel, '.qp-opt .qp-label'), ['Start the build', 'Wait']);
+        assert.deepStrictEqual([...panel.querySelectorAll('button')].map(b => b.disabled), [true, true], 'nothing on it can be pressed');
+        assert.strictEqual(timelineCopy(m.container).open, false);
+        await m.unmount();
+      }
+      await done({ unmount: async () => {} });
+    }));
+
+    tally(await test('the waiting box is absent while a window is open or something else waits, while the session works and off a local session', async () => {
+      const absent = async (why: string, part: Partial<Api>, over: Partial<Session> = {}) => {
+        Object.assign(api, { chat: boxPage, ...part });
+        const { m } = await mount(session({ status: 'idle', ...over }));
+        assert.ok(waiting(m.container) === null, why);
+        await done(m);
+      };
+      const question = { questionId: 'q1', askedAt: '2027-01-01T10:00:00.000Z', questions: [{ header: '', question: 'Which?', multiSelect: false, options: [] }] };
+      await absent('reply window open', { message: held });
+      await absent('question waits', { question });
+      await absent('plan waits', { plan: { planId: 'p1', askedAt: '2027-01-01T10:00:00.000Z', plan: '# A plan' } });
+      await absent('working', {}, { status: 'working' });
+      await absent('asking', {}, { status: 'question' });
+      await absent('dashboard session', {}, { surface: 'dashboard' });
+      await absent('cloud session', {}, { surface: 'cloud' });
+    }));
+
+    tally(await test('the waiting box is absent when the last turn has none, and once a user message follows it', async () => {
+      const pages: ChatMessage[][] = [
+        [msg('a1', 'assistant', 'done')],
+        [msg('a1', 'assistant', '', [boxWrap]), msg('u2', 'user', 'start it')],
+        [msg('a1', 'assistant', '', [boxWrap]), msg('u2', 'user', 'no'), msg('a2', 'assistant', 'ok')]
+      ];
+      for (const messages of pages) {
+        api.chat = url => page(url.includes('after=') ? [] : messages);
+        const { m } = await mount(session({ status: 'idle' }));
+        assert.ok(waiting(m.container) === null, messages.map(x => x.uuid).join());
+        await done(m);
+      }
+    }));
+
+    tally(await test('the waiting box waits for the first answer about the reply window', async () => {
+      api.chat = boxPage;
+      let answer: (v: unknown) => void = () => {};
+      api.message = () => new Promise(r => { answer = r; });
+      const { m } = await mount(session({ status: 'idle' }));
+      assert.ok(waiting(m.container) === null, 'not asked out yet');
+      await act(async () => { answer(json({ id: SID, pending: null, error: true }, 500)); });
+      assert.ok(waiting(m.container) === null, 'a failed read says nothing about a window');
+      api.message = null;
+      await dom.tick();
+      assert.ok(waiting(m.container), 'asked, and none is open');
+      await done(m);
+    }));
+
+    tally(await test('a follow-up sent from here answers the box it stood over, and no later turn\'s', async () => {
+      const at = (time: string) => `2027-01-01T${time}.000Z`;
+      const box = (uuid: string, ts: string) => msg(uuid, 'assistant', '', [boxWrap], { ts });
+      let fresh: ChatMessage[] = [];
+      api.chat = url => page(url.includes('after=') ? fresh.splice(0) : [box('a1', at('09:59:00'))]);
+      api.message = held;
+      const { m } = await mount(session({ status: 'idle' }));
+      await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.msg textarea'), 'start it');
+      let answer: (v: unknown) => void = () => {};
+      api.messageAnswer = () => new Promise(r => { answer = r; });
+      await click($(m.container, '.qpanel.msg .qp-send'));
+      api.message = null;
+      await dom.tick();
+      assert.ok(waiting(m.container) === null, 'the window is gone, the send not answered yet');
+      await act(async () => { answer({ ok: true }); });
+      await dom.tick();
+      assert.ok(waiting(m.container) === null, 'sent, and the chat does not show it yet');
+      fresh = [msg('u2', 'user', 'start it', [], { ts: at('10:01:00') })];
+      await dom.tick();
+      assert.ok(waiting(m.container) === null, 'the follow-up is in the chat');
+      fresh = [box('a2', at('10:02:00'))];
+      await dom.tick();
+      assert.ok(waiting(m.container), 'a later turn ends on a box of its own');
+      await done(m);
+    }));
+
+    tally(await test('a follow-up the server refused leaves the waiting box to come back', async () => {
+      api.chat = url => page(url.includes('after=') ? [] : [msg('a1', 'assistant', '', [boxWrap], { ts: '2027-01-01T09:59:00.000Z' })]);
+      api.message = held;
+      api.messageAnswer = () => json({}, 500);
+      const { m } = await mount(session({ status: 'idle' }));
+      await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.msg textarea'), 'start it');
+      await click($(m.container, '.qpanel.msg .qp-send'));
+      api.message = null;
+      await dom.tick();
+      assert.ok(waiting(m.container));
+      await done(m);
+    }));
+
+    tally(await test('a reply window that closes leaves the waiting box behind, beside a suggested task', async () => {
+      api.chat = boxPage;
+      api.message = held;
+      api.proposals = [proposal()];
+      const { m } = await mount(session({ status: 'idle' }));
+      assert.ok(waiting(m.container) === null, 'while the window is open');
+      await click($(m.container, '.qpanel.msg .qp-min'));
+      assert.ok(waiting(m.container) === null, 'a minimised window is still open');
+      api.message = null;
+      await dom.tick();
+      assert.ok(waiting(m.container), 'after it closed');
+      assert.ok(m.container.querySelector('.chat-pinned .qpanel.task'), 'and the task stays');
+      assert.strictEqual(timelineCopy(m.container).open, false);
+      await done(m);
     }));
 
     tally(await test('hand-over: offered on an idle dashboard session; a tap posts the desktop resume, says it opened and drops the resume composer', async () => {

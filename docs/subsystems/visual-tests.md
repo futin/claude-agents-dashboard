@@ -73,6 +73,7 @@ Dark-theme contrast is off: those themes are due for a redesign, and recording t
     - test/visual/chat-tail.spec.ts
     - test/visual/chat-question.spec.ts
     - test/visual/task-list.spec.ts
+    - test/visual/task-panel.spec.ts
     - test/visual/stage.ts
     - test/visual/mock-api.ts
     - test/visual/harness.ts

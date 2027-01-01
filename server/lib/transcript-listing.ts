@@ -14,7 +14,7 @@
  * in the last 7 days. `resolveTranscript` (which re-stats what it returns) and `readTranscript` (which stats the file itself) are unaffected.
  */
 
-import { createStatTiers, findTranscript, listTranscripts, listTranscriptsInSlices, restatRef } from './scan.js';
+import { createStatTiers, findTranscript, listTranscripts, listTranscriptsInSlices, namesNoTranscript, restatRef } from './scan.js';
 import type { StatTiers, TranscriptRef } from './scan.js';
 
 /** How old a held listing may be and still be served — the sessions poll interval, so a polling tab keeps it fresh. */
@@ -101,4 +101,9 @@ export function resolveTranscript(root: string, id: string, nowMs?: number): Tra
     if (now) fresh.push(now);
   }
   return fresh.length > 0 ? findTranscript(root, id, fresh) : findTranscript(root, id);
+}
+
+/** Whether `id` has no transcript under `root` for certain. A project folder that could not be read leaves that open, so the answer is then false. */
+export function hasNoTranscript(root: string, id: string): boolean {
+  return !resolveTranscript(root, id) && namesNoTranscript(root, id);
 }

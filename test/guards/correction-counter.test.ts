@@ -59,6 +59,7 @@ export function harnessTags(rel: string, src: string): Tag[] {
 const TAG_EXCEPTIONS: Record<string, { tags: Tag[]; why: string }> = {
   'server/lib/agents.ts': { tags: ['task-notification'], why: 'reads the payload of a notification, wherever it stands in the record; does not ask who wrote the turn' },
   'plugin/lib/agents.mjs': { tags: ['task-notification'], why: 'generated from server/lib/agents.ts' },
+  'server/lib/proposals.ts': { tags: ['system-reminder'], why: 'reads what the app\'s note about a started proposal says; who wrote the turn it asks turnKind' },
   'server/lib/analyze.ts': { tags: ['system-reminder'], why: 'a sentence in the report\'s notes' },
   'plugin/skills/kaizen/kaizen.mjs': {
     tags: ['command-name', 'command-args', 'system-reminder'],

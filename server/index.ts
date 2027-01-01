@@ -15,6 +15,7 @@
  *   POST /api/routines/{validate,reconcile,reveal} → check a file as typed / reconcile the OS / open the folder
  *   GET/PUT/PATCH/DELETE /api/routines/:name → one job's file; POST …/:name/run and …/:name/stop
  *   GET  /api/sessions/:id/row  → one Session row for any transcript, no lookback
+ *   GET  /api/sessions/:id/proposals → the tasks a session proposed (see lib/proposals.ts); POST …/:taskId/start and …/:taskId/hide
  *   GET  /api/git-stats         → local git state of each pinned project (see lib/git-stats.ts)
  *   POST /api/git-fetch         → fetch every pinned repo's origin now (see lib/git-fetch.ts)
  *   POST /api/git-quick         → fast-forward pull or push of one pinned repo, no session (see lib/git-quick.ts)
@@ -49,7 +50,7 @@ import {
   serveConfigsIndex, serveConfigsProject, serveConfigsFile,
   serveAnalytics, serveHealth, serveDismiss, serveQuestionWait, serveSessionQuestion, serveSessionAnswer,
   serveRemoteAnswerToggle, servePermissionNotify,
-  servePlanWait, serveSessionPlan, serveSessionPlanAnswer, serveSessionPr,
+  servePlanWait, serveSessionPlan, serveSessionPlanAnswer, serveSessionPr, serveSessionProposals, serveProposalStart, serveProposalHide,
   serveMessageWait, serveSessionMessage, serveSessionMessageAnswer,
   serveAccounts, serveAccountPatch, serveAccountDefault, serveAccountSignIn, serveAccountSignInCancel, serveAccountRemove,
   serveSettingsRead, serveSettingsWrite, servePinsRead, servePinsWrite, servePinsOrder, serveGitStats, serveGitFetch, serveGitQuick,
@@ -572,6 +573,20 @@ export function createRequestListener(config: Config): http.RequestListener {
       const id = decodePath(pr[1]);
       if (id === null) return badRequest(res);
       return serveSessionPr(id, res);
+    }
+    const proposals = u.pathname.match(/^\/api\/sessions\/([^/]+)\/proposals$/);
+    if (proposals) {
+      const id = decodePath(proposals[1]);
+      if (id === null) return badRequest(res);
+      return serveSessionProposals(config, id, res);
+    }
+    const proposalAction = u.pathname.match(/^\/api\/sessions\/([^/]+)\/proposals\/([^/]+)\/(start|hide)$/);
+    if (proposalAction) {
+      if (req.method !== 'POST') return methodNotAllowed(res);
+      const id = decodePath(proposalAction[1]);
+      const taskId = decodePath(proposalAction[2]);
+      if (id === null || taskId === null) return badRequest(res);
+      return proposalAction[3] === 'start' ? serveProposalStart(config, id, taskId, req, res) : serveProposalHide(config, id, taskId, req, res);
     }
     const planAnswer = u.pathname.match(/^\/api\/sessions\/([^/]+)\/plan-answer$/);
     if (planAnswer) {

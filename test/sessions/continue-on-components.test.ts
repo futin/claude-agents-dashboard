@@ -215,6 +215,8 @@ export async function run(): Promise<number> {
       assert.strictEqual(go(m).textContent, 'Continue a copy on Timify 2');
       await click(go(m));
       assert.deepStrictEqual(got, ['copy-1']);
+      // The page switches chats once the copy's row is there, and never when that takes too long or text is typed meanwhile.
+      assert.strictEqual($(m.container, '.cont .cont-done').textContent, 'The copy is running. Find it under Sessions.', 'said while this chat stays');
       await m.unmount();
     }));
 

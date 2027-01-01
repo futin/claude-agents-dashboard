@@ -9,6 +9,7 @@ client/dist/
 # understand-anything knowledge graph — generated, local only; untracked 2026-11-13 after four months stale
 .ua/
 .remote-answer.json
+.started-tasks.json
 .dashboard-settings.json
 .usage-history.jsonl
 .usage-ledger.jsonl

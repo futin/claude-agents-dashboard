@@ -45,6 +45,12 @@ lost on a restart, and sessions spawned before the field existed get labelled to
   Exact attribution would need a lasting record of the ids `launch()` minted. The RAM-only launch store keeps an entry only until its child exits or the server
   restarts, so this reads the disk instead of growing a fifth store.
 
+## Which sessions are asked for proposals
+
+The chat drawer asks for [suggested tasks](chat.md#suggested-tasks) only for a `local` session. Only the desktop app gives a session the tool that proposes one,
+and its sessions read `local`; a `dashboard` or `cloud` row cannot have any. Terminal sessions read `local` too and have no such tool, so their answer is an
+empty list.
+
 ## Why `cloud` stays empty, and what it would cost to fill (probed 2026-08-20)
 
 Probed against CLI 2.1.234 with **zero cloud sessions live on the account** — so

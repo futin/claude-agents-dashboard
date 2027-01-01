@@ -4,7 +4,7 @@
  * fall back to a safe empty payload if the scan throws.
  */
 
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
@@ -21,7 +21,7 @@ import { cancelSignIn, signInState, startSignIn } from './lib/account-login.js';
 import { machineAccounts, rowAccounts } from './lib/account-of.js';
 import { removable, removeAccount } from './lib/account-remove.js';
 import { patchAccount, setDefaultAccount } from './lib/account-store.js';
-import { desktopAccountUuids, desktopStoreIds, desktopStoreReady } from './lib/archived.js';
+import { desktopAccountUuids, desktopStoreIds, desktopStoreReady, transcriptLookup } from './lib/archived.js';
 import { lastSessionPermissionMode } from './lib/transcript.js';
 import { SAFE_SESSION_ID_RE as ID_RE } from './lib/session-id.js';
 import { buildSessionRowAsync } from './lib/session-row.js';
@@ -39,8 +39,8 @@ import { BASELINE_MS, joinIntervals, separationBands } from './lib/usage-rate.js
 import { localOffsetMinutes } from './lib/usage-forecast.js';
 import { blankUsageProfile, emptyHistory, emptyRates, shapeUsageProfile, shapeUsageRates } from './lib/usage-shape.js';
 import {
-  listOlderProjects, listPinRows, listRecentProjects, pinResolveOptions, pinWarmsReady, readGlobalScope, readProjectScope, readServableFile, resolveProject,
-  servablePathsFor
+  encodeProjectDir, listOlderProjects, listPinRows, listRecentProjects, pinResolveOptions, pinWarmsReady, readGlobalScope, readProjectScope, readServableFile,
+  resolveProject, servablePathsFor
 } from './lib/management.js';
 import type { ProjectsOptions } from './lib/management.js';
 import { readReadyPinRows, readyStoredPinOptions } from './lib/pin-rows.js';
@@ -77,13 +77,20 @@ import { launchesOf } from './lib/account-launches.js';
 import { launchAccount } from './lib/launch-account.js';
 import { askResumeFolder, copyTarget, resumeTarget, warmResumeTarget } from './lib/resume-target.js';
 import { ANY_PR_RE, readSessionPrAsync } from './lib/pr-detect.js';
+import { readSessionProposals, type FoldedProposal } from './lib/proposals.js';
+import { TASK_ID_RE, isListed, readAppStore, readTaskEntries, taskState, writeTaskEntry, type AppStore } from './lib/started-tasks.js';
+import { askTaskFolder, taskFolders } from './lib/task-folder.js';
+import {
+  TASK_DID_NOT_START, TASK_STORE_UNREADABLE, baseNote, blockedReason, folderRefusal, opensWorktree, shownBrief, taskOwnBlock, taskPrompt, taskSessionName,
+  taskWorktreeName
+} from './lib/task-launch.js';
 import { readPrStatus } from './lib/pr-status.js';
 import { invalidateGitStatsWindow, readGitStats, readGitStatsOrLast } from './lib/git-stats.js';
 import { classifyOrigin, resolvePeer, type PeerOptions } from './lib/origin.js';
 import { releasesPayload } from './lib/releases.js';
 import { extForMime, isTranscribing, probeTranscribe, transcribe } from './lib/transcribe.js';
 import {
-  adoptLaunched, clampPermission, copyLaunching, copyName, forceStopSession, launch, launchRailFull, listLaunching, parseSpawnRequest,
+  adoptLaunched, clampPermission, copyLaunching, copyName, forceStopSession, launch, launchEntryState, launchRailFull, listLaunching, parseSpawnRequest,
   ownsLiveChild, probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
 } from './lib/spawn.js';
 import { copyTrimFile, existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
@@ -102,7 +109,7 @@ import type {
   AccountDefaultRequest, AccountInfo, AccountPatch, AccountSignInRequest, AccountsResponse, AccountTokensResponse,
   AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinRow, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
   SessionMessage, SessionPlan, SessionPrInfo, SessionPrResponse, SessionQuestion, SessionsResponse, SessionChat, SessionDetail, SessionSpend, SpawnRequest, SpendBatch,
-  ProjectRef, ServerSettings, SpawnResponse,
+  ProjectRef, ServerSettings, SpawnResponse, ProposalConflict, ProposalStartResponse, SessionProposals,
   UsageHistoryResponse, UsageRatesResponse, WaitResult, ConnectionOrigin, WriteAccess,
   ReconcileReport, RoutineFile, RoutineJob, RoutineJobRow, RoutineRunsResponse, RoutinesResponse, RoutineValidateResponse, Session,
   AccountResponse, GitFetchResponse, GitStatsResponse, HealthResponse, NotifyTestResponse, OkResponse, RemoteAnswerToggleResponse, RoutineErrorsResponse,
@@ -298,6 +305,15 @@ export async function serveSpendBatch(params: URLSearchParams, res: ServerRespon
   res.end(JSON.stringify(body));
 }
 
+/** A markdown link to another session, named by the desktop app's own id. */
+const SESSION_LINK_RE = /\]\(#(local_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)/gi;
+
+/** The desktop app's ids the messages link to, each once. */
+function linkedSessions(messages: SessionChat['messages']): string[] {
+  const texts = messages.flatMap(m => [m.text, ...m.tools.map(t => t.body ?? '')]);
+  return [...new Set(texts.flatMap(t => [...t.matchAll(SESSION_LINK_RE)].map(found => found[1]!)))];
+}
+
 /**
  * `GET /api/sessions/:id/chat` — a page of the session's chat history.
  * No query → the newest page (tail); `?after=<cursor>` → only what was appended
@@ -309,7 +325,7 @@ export async function serveSpendBatch(params: URLSearchParams, res: ServerRespon
  * same way the scan knobs ride the sessions poll. The page is still bounded by
  * one `CHAT_WINDOW_BYTES` window either way.
  */
-export function serveSessionChat(id: string, params: URLSearchParams, res: ServerResponse): void {
+export async function serveSessionChat(id: string, params: URLSearchParams, res: ServerResponse): Promise<void> {
   const fail = (code: number): void => {
     const body: SessionChat = { id, messages: [], cursor: 0, headOffset: 0, hasMore: false, error: true };
     res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -339,6 +355,18 @@ export function serveSessionChat(id: string, params: URLSearchParams, res: Serve
       : readChatTail(ref.file, CHAT_PAGE_MESSAGES, caps);
     if (!chat) return fail(404);
     body = { id, ...chat };
+    const linked = linkedSessions(chat.messages);
+    if (linked.length > 0) {
+      // The store's first pass takes seconds, so only a page that has an id to look up waits for it.
+      await desktopStoreReady();
+      const transcriptOf = transcriptLookup();
+      const known = linked.flatMap(localId => {
+        const to = transcriptOf(localId);
+        // A record can outlive its transcript, or come before it: a link there would open nothing.
+        return to === null || !sessionExists(to) ? [] : [[localId, to] as const];
+      });
+      if (known.length > 0) body.links = Object.fromEntries(known);
+    }
   } catch (e) {
     console.error('[dashboard] session chat failed:', (e as Error).message);
     return fail(500);
@@ -1495,6 +1523,163 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
     return sendJson(res, 500, { error: 'spawn failed' });
   }
   sendJson(res, 200, { surface: 'dashboard', sessionId } satisfies SpawnResponse);
+}
+
+/**
+ * `GET /api/sessions/:id/proposals` — the tasks the session proposed for a new session, newest first: open ones, and started ones until the user has typed
+ * again. A list with none asks nothing but the transcript.
+ */
+export async function serveSessionProposals(config: Config, id: string, res: ServerResponse): Promise<void> {
+  const fail = (code: number): void => sendJson(res, code, { id, proposals: [], error: true } satisfies SessionProposals);
+  if (!ID_RE.test(id)) return fail(400);
+
+  try {
+    const ref = resolveTranscript(projectsRoot(), id);
+    if (!ref) return fail(404);
+    const fold = await readSessionProposals(ref.file);
+    if (fold.proposals.length === 0) return sendJson(res, 200, { id, proposals: [] } satisfies SessionProposals);
+
+    // A task started from here stays open in the transcript for good, and is not worth reading the app's records for.
+    const before = readTaskEntries();
+    const [canSpawn, app] = await Promise.all([probeSpawn(config), readAppStore(fold.proposals.filter(p => taskState(p, before, null).is === 'open'))]);
+    // The store's first pass takes seconds, so only a list that has an app id to look up waits for it.
+    if (fold.proposals.some(p => p.startedLocalId || app.starts.has(p.taskId))) await desktopStoreReady();
+    const entries = readTaskEntries();
+    const shown = fold.proposals.reverse().sort((a, b) => b.proposedAtMs - a.proposedAtMs).flatMap(p => {
+      const state = taskState(p, entries, app);
+      return isListed(state, fold.lastTypedMs) ? [{ p, state }] : [];
+    });
+    const folderOf = await taskFolders(shown.flatMap(({ p }) => p.cwd ?? []));
+    const means = { remoteAnswer: getState(config).remoteAnswer, canSpawn, storeRead: entries !== null };
+
+    const proposals = shown.map(({ p, state }) => {
+      const at = p.cwd === null ? null : folderOf(p.cwd);
+      const newWorktree = opensWorktree(p.useWorktree, at?.linked ?? false);
+      const open = state.is === 'open';
+      return {
+        taskId: p.taskId, title: p.title, brief: shownBrief(taskPrompt(p.prompt, p.background)), proposedAt: new Date(p.proposedAtMs).toISOString(),
+        project: at?.project ?? '', folder: at?.folder ?? null, newWorktree,
+        baseNote: baseNote(p.sourceBranch, newWorktree, at ?? { linked: false, hasOrigin: false }),
+        state: state.is, startedIn: open ? null : state.startedIn, sessionId: open ? null : state.sessionId,
+        startError: open ? state.startError : null, blocked: open ? blockedReason(p, means) : null
+      };
+    });
+    sendJson(res, 200, { id, proposals } satisfies SessionProposals);
+  } catch (e) {
+    console.error('[dashboard] session proposals failed:', (e as Error).message);
+    fail(500);
+  }
+}
+
+/** One proposal as its transcript has it at this moment, or null when the session never made it, and what the desktop app's store says of it. */
+async function readProposal(file: string, taskId: string): Promise<{ task: FoldedProposal | null; app: AppStore }> {
+  const task = (await readSessionProposals(file)).proposals.find(p => p.taskId === taskId) ?? null;
+  return { task, app: await readAppStore(task ? [task] : []) };
+}
+type AskedProposal = Awaited<ReturnType<typeof readProposal>>;
+
+type ProposalRefusal = { status: number; body: { error: string } | ProposalConflict };
+
+/** Why a proposal can be neither started nor hidden any more, or null. Synchronous: a start asks it in the same step as its launch. */
+function settledRefusal({ task, app }: AskedProposal): ProposalRefusal | null {
+  if (!task) return { status: 404, body: { error: 'unknown task' } };
+  const entries = readTaskEntries();
+  if (!entries) return { status: 500, body: { error: TASK_STORE_UNREADABLE } };
+  const state = taskState(task, entries, app);
+  if (state.is === 'started') return { status: 409, body: { error: 'already started', startedIn: state.startedIn, sessionId: state.sessionId } };
+  return state.is === 'over' ? { status: 409, body: { error: 'no longer open' } } : null;
+}
+
+/** {@link settledRefusal}, and what blocks this one proposal from starting here. */
+function startRefusal(asked: AskedProposal): ProposalRefusal | null {
+  const settled = settledRefusal(asked);
+  if (settled || !asked.task) return settled;
+  const own = taskOwnBlock(asked.task);
+  return own === null ? null : { status: 400, body: { error: own } };
+}
+
+/** Four characters of a worktree's name. */
+const worktreeSuffix = (): string => randomInt(36 ** 4).toString(36).padStart(4, '0');
+
+/**
+ * `POST /api/sessions/:id/proposals/:taskId/start` — launch a proposed task as a dashboard session.
+ *
+ * **The two ids are the whole request.** The text, the name and the folder come from the transcript, and the body is never read, so a caller can launch only
+ * what a session on this machine proposed, only where that session ran. Everything else is fixed here, to what an untouched launch form sends. This is the
+ * one launch that may run in a linked worktree, which the project list leaves out.
+ *
+ * The gates are {@link serveSpawn}'s, in its order, and for its reasons every await comes before the rail. What matters more here is that a task starts once:
+ * the transcript and the app's records are read again after the last slow question, the drive's, so a start made in the app meanwhile is seen, and from there
+ * to `launch()` nothing awaits. The entry is written before the launch, so a crash in between leaves a task that reads as started for a minute, never one
+ * that runs unrecorded.
+ */
+export async function serveProposalStart(config: Config, id: string, taskId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!getState(config).remoteAnswer) return sendJson(res, 404, { error: 'remote answers disabled' });
+  if (refuseWrite(config, req, res)) return;
+  if (!ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
+  if (!TASK_ID_RE.test(taskId)) return sendJson(res, 400, { error: 'bad task id' });
+
+  let sessionId: string;
+  try {
+    await desktopStoreReady();
+    if (!(await probeSpawn(config))) return sendJson(res, 404, { error: 'spawn unavailable' });
+    const ref = resolveTranscript(projectsRoot(), id);
+    if (!ref) return sendJson(res, 404, { error: 'unknown session' });
+    // Asked twice: here so that a refused start waits for no drive, and below because the answer can change while one is asked.
+    const asked = await readProposal(ref.file, taskId);
+    const early = startRefusal(asked);
+    if (early) return sendJson(res, early.status, early.body);
+    const folder = await askTaskFolder(asked.task!.cwd!);
+    const now = await readProposal(ref.file, taskId);
+
+    // No await from here to `launch()`.
+    const late = startRefusal(now);
+    if (late) return sendJson(res, late.status, late.body);
+    const noFolder = folderRefusal(folder.answer);
+    if (noFolder) return sendJson(res, noFolder.status, { error: noFolder.error });
+    if (launchRailFull()) return sendJson(res, 429, { error: 'too many launches in flight' });
+    const on = launchAccount({});
+    if ('refuse' in on) return sendJson(res, on.refuse.status, { error: on.refuse.error });
+
+    const { title, prompt, background, useWorktree } = now.task!;
+    const project: ProjectRef = { dirName: encodeProjectDir(folder.root), name: nodePath.basename(folder.root), path: folder.root, lastActiveMs: Date.now() };
+    const input = {
+      prompt: taskPrompt(prompt, background), name: taskSessionName(title), permissionMode: clampPermission('auto', config.spawnMaxPermission),
+      remoteControl: true, oneShot: false, suggestMarker: getSettings().suggestionSource === 'marker', folder: on.folder,
+      ...(opensWorktree(useWorktree, folder.linked) ? { worktree: taskWorktreeName(title, worktreeSuffix) } : {})
+    };
+    sessionId = randomUUID();
+    writeTaskEntry(taskId, { state: 'started', sessionId, atMs: Date.now() });
+    launch(config, project, input, undefined, sessionId);
+  } catch (e) {
+    console.error('[dashboard] starting a proposed task failed:', (e as Error).message);
+    return sendJson(res, 500, { error: TASK_DID_NOT_START });
+  }
+  // A spawn that threw. The next list turns the entry into a failed one, with the reason.
+  if (launchEntryState(sessionId) === 'failed') return sendJson(res, 500, { error: TASK_DID_NOT_START });
+  sendJson(res, 200, { sessionId } satisfies ProposalStartResponse);
+}
+
+/** `POST /api/sessions/:id/proposals/:taskId/hide` — take an open proposal off this dashboard's panel. The desktop app keeps its card. Twice is 204 too. */
+export async function serveProposalHide(config: Config, id: string, taskId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!getState(config).remoteAnswer) return sendJson(res, 404, { error: 'remote answers disabled' });
+  if (refuseWrite(config, req, res)) return;
+  if (!ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
+  if (!TASK_ID_RE.test(taskId)) return sendJson(res, 400, { error: 'bad task id' });
+
+  try {
+    await desktopStoreReady();
+    const ref = resolveTranscript(projectsRoot(), id);
+    if (!ref) return sendJson(res, 404, { error: 'unknown session' });
+    const refusal = settledRefusal(await readProposal(ref.file, taskId));
+    if (refusal) return sendJson(res, refusal.status, refusal.body);
+    writeTaskEntry(taskId, { state: 'hidden', atMs: Date.now() });
+  } catch (e) {
+    console.error('[dashboard] hiding a proposed task failed:', (e as Error).message);
+    return sendJson(res, 500, { error: 'hide failed' });
+  }
+  res.writeHead(204, { 'Cache-Control': 'no-store' });
+  res.end();
 }
 
 /**

@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { inSlices, launchCwd, readTranscript, sliceClock } from './transcript.js';
 import type { ParsedTranscript } from './transcript.js';
 import { readAgentsCached } from './agents-cache.js';
-import { cachedEntries } from './dir-cache.js';
+import { cachedEntries, entriesIfRead } from './dir-cache.js';
 import { runChild } from './child-run.js';
 import { SUBAGENT_DIR, subagentDirOf } from './subagent-usage.js';
 import { refreshCwd } from './token-refresh.js';
@@ -236,6 +236,16 @@ export function restatRef(ref: TranscriptRef): TranscriptRef | null {
 /** Directory entry names ending `.jsonl`, or [] when the dir is unreadable. Read through `dir-cache.ts`, so an unchanged dir costs one stat. */
 function jsonlNames(dir: string): string[] {
   return cachedEntries(dir).filter(e => e.name.endsWith('.jsonl')).map(e => e.name);
+}
+
+/**
+ * Whether every project dir was read and none names a transcript of `id`. False as soon as one could not be read, which {@link findTranscript} answers like
+ * one that holds nothing: for a caller to whom "there is none" is a verdict.
+ */
+export function namesNoTranscript(root: string, id: string): boolean {
+  const wanted = id + '.jsonl';
+  const dirs = entriesIfRead(root);
+  return dirs !== null && dirs.every(d => !d.isDir || entriesIfRead(path.join(root, d.name))?.every(e => e.name !== wanted) === true);
 }
 
 /** Visit every `.jsonl` name in every project dir, statting nothing. An unreadable root visits nothing and an unreadable dir is skipped. */

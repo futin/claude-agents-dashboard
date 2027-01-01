@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { composerKey, composerKeyAction, imeComposing, latestNextStep, latestSuggestion, visibleSuggestion, type ComposerKeyEvent } from '../../client/src/lib/composer.js';
+import { answeredBox, composerKey, composerKeyAction, imeComposing, latestNextStep, latestSuggestion, visibleSuggestion, type ComposerKeyEvent } from '../../client/src/lib/composer.js';
 import type { ChatMessage, ChatToolCall } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -22,6 +22,21 @@ const DESK = { touch: false, empty: false, suggestion: null };
 export function run(): number {
   console.log('\n=== composer.ts ===\n');
   let p = 0, f = 0;
+
+  /* ------------------------------------------------------ answeredBox */
+
+  if (test('answeredBox: the newest box, written before the window a follow-up went to; a later or undated one is not', () => {
+    const box = (ts: string | null): ChatMessage => ({
+      uuid: String(ts), role: 'assistant', ts, text: '', textTruncated: false,
+      tools: [{ name: 'mcp__ccd_turn__wrap_up', detail: '', nextStep: { ask: 'Ship?', choices: [], recommended: false } }]
+    });
+    const WINDOW = '2027-01-01T10:00:00.000Z', BEFORE = '2027-01-01T09:59:59.000Z', AFTER = '2027-01-01T10:05:00.000Z';
+    assert.strictEqual(answeredBox([box(BEFORE)], WINDOW), true);
+    assert.strictEqual(answeredBox([box(BEFORE)], null), false, 'nothing was sent');
+    assert.strictEqual(answeredBox([box(BEFORE), box(AFTER)], WINDOW), false);
+    assert.strictEqual(answeredBox([box(null)], WINDOW), false);
+    assert.strictEqual(answeredBox([], WINDOW), false);
+  })) p++; else f++;
 
   /* ------------------------------------------------------ latestNextStep */
 

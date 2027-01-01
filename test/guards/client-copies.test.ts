@@ -82,10 +82,11 @@ export function run(): number {
       'writes the token location or the old token name itself — use needsTokenText or TOKEN_SETTING from lib/writeRefusal.ts');
   })) p++; else f++;
 
-  if (test('the page is scrolled only by revealPane and the linked run, each from a user\'s act', () => {
+  if (test('the page is scrolled only by revealPane, the linked run and a filled composer, each from a user\'s act', () => {
     const why = 'scrolls the page — a scroll follows a user\'s act (a pick, an opened link), never a mount: arm it from the act, then list the file here';
     // RunsList: taken once per page (`takeDeepLinkRunReveal`), so a remount finds it spent.
-    assertOnlyIn(/\bscrollIntoView\b/, ['components/routines/RunsList.tsx', 'lib/revealPane.ts'], why);
+    // useShowComposer: from an effect, but one only a tap that filled the composer arms.
+    assertOnlyIn(/\bscrollIntoView\b/, ['components/routines/RunsList.tsx', 'hooks/useShowComposer.ts', 'lib/revealPane.ts'], why);
     // GitInspector: called by the click handler itself. ConfigsView: from an effect, but one only a pick arms.
     assertOnlyIn(/\brevealPane\(/, ['components/configs/ConfigsView.tsx', 'components/management/GitInspector.tsx', 'lib/revealPane.ts'], why);
   })) p++; else f++;

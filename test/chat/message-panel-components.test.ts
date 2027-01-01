@@ -15,7 +15,7 @@ interface Log { sent: string[]; dismissed: number; tokens: string[] }
 function makeState(over: Partial<PendingMessageState> = {}): { state: PendingMessageState; log: Log } {
   const log: Log = { sent: [], dismissed: 0, tokens: [] };
   const state: PendingMessageState = {
-    pending: null, phase: 'idle' as MessagePhase, needsToken: false, readOnly: false, refused: null,
+    pending: null, phase: 'idle' as MessagePhase, needsToken: false, readOnly: false, refused: null, answered: true, repliedTo: null,
     send: async t => { log.sent.push(t); },
     dismiss: async () => { log.dismissed++; },
     setToken: t => { log.tokens.push(t); },

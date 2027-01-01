@@ -41,8 +41,9 @@ view opens.
 
   The exceptions, where it does write:
   - the answer POST endpoints, into RAM-only stores ([remote answers](subsystems/remote-answer.md));
-  - six gitignored state files at the repo root, found by walking up for `package.json` (`dashboardStateDir()`; under `DASHBOARD_STATE_DIR` when set,
-    [docker](workflows/docker.md)): `.remote-answer.json`, `.dashboard-settings.json` (`server/lib/settings.ts`), the three usage-recording files, in
+  - seven gitignored state files at the repo root, found by walking up for `package.json` (`dashboardStateDir()`; under `DASHBOARD_STATE_DIR` when set,
+    [docker](workflows/docker.md)): `.remote-answer.json`, `.dashboard-settings.json` (`server/lib/settings.ts`), `.started-tasks.json`
+    ([proposed tasks](subsystems/spawn.md#starting-a-proposed-task)), the three usage-recording files, in
     `accounts/<accountUuid>/` there once an [account](subsystems/accounts.md#limits-and-recording) is known (beside `accounts/taken-over.json`, the
     note that the older files moved), written only while recording is on (off by default,
     [usage rates](subsystems/usage-rates.md#recording-files-and-the-opt-in)), and `.plugin-trim/` ([spawn options](subsystems/spawn-options.md#plugin-trim-trimplugins));
@@ -76,7 +77,7 @@ module's header comment says what it does and the rules it keeps, and most clien
 
 - [session-status](subsystems/session-status.md) — the status machine: how a row's status is derived, and the signals it reads
 - [session-scan](subsystems/session-scan.md) — which files become rows, and the listing, stat and tail caches behind the scan
-- [chat](subsystems/chat.md) — the chat drawer + byte-offset transcript tail
+- [chat](subsystems/chat.md) — the chat drawer + byte-offset transcript tail, and its suggested-task panel
 - [remote-answer](subsystems/remote-answer.md) — answering `AskUserQuestion` remotely (the first session write path)
 - [remote-plan](subsystems/remote-plan.md) — sending an `ExitPlanMode` plan back for revision (reject-only, by upstream design)
 - [remote-message](subsystems/remote-message.md) — replying into a finished, away-from-keyboard turn (the third session write path)

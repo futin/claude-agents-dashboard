@@ -8,6 +8,7 @@ import { MinimisedPanel, PanelHead } from './PanelChrome';
 import { visibleSuggestion } from '../lib/composer';
 import type { DictationState } from '../hooks/useDictation';
 import { useSpawn } from '../hooks/useSpawn';
+import { useShowComposer } from '../hooks/useShowComposer';
 import type { ContinueOffer } from '../lib/continueOn';
 import { collapsedSummary } from '../lib/panelCollapse';
 import { resumeErrorText } from '../lib/resume';
@@ -55,9 +56,10 @@ export default function ResumePanel({ session, text, setText, dictation, onCompo
   const [continuing, setContinuing] = useState(false);
   const busy = pending || continuing;
   const boxRef = useRef<HTMLTextAreaElement>(null);
+  const showComposer = useShowComposer(() => boxRef.current);
   const accept = (s: string) => {
     setText(s);
-    boxRef.current?.focus();
+    showComposer();
   };
   const offered = visibleSuggestion(suggestion, nextStep);
   const [sent, setSent] = useState(false);

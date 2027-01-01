@@ -52,9 +52,53 @@ would be worse than none. Full rules are in [session-surfaces](session-surfaces.
 `SpawnRequest.project` is a `dirName` matched against the enumerated project list (`resolveProject`, `server/lib/management.ts`), never joined into a filesystem
 path. There is no free-text cwd field, on purpose: it would break this exact guarantee. The child runs in the project's launch cwd, read off its own transcript.
 A pin is what makes a project past `LOOKBACK_HOURS` launchable (#161), but it does not reach past the list's other filters: a cwd Claude made for itself or one
-inside a `worktrees` / `.worktrees` dir is on no list, pinned or not, so it cannot be launched into.
+inside a `worktrees` / `.worktrees` dir is on no list, pinned or not, so it cannot be launched into. The one exception is a
+[proposed task](#starting-a-proposed-task), whose folder comes from a transcript and not from the request.
 
 The launch store's charter and stopping a spawned session are in [spawn-lifecycle.md](spawn-lifecycle.md).
+
+## Starting a proposed task
+
+A desktop session can end a turn by proposing a task for a new session; the [chat drawer](chat.md#suggested-tasks) shows it and can start it here.
+
+| Method | Path | Codes |
+|---|---|---|
+| `GET` | `/api/sessions/:id/proposals` | 200 `SessionProposals`, newest first: open ones and started ones still shown; 400 bad id or path encoding; 404 unknown session; 500 the read failed |
+| `POST` | `/api/sessions/:id/proposals/:taskId/start` | 200 `{sessionId}`; 400 bad id, task id or path encoding, a blocked task (`error` is the reason), or its folder is gone; 403 write gate; 404 remote answers off, spawn unavailable, unknown session, or a task this session never proposed; 409 `already started` (with `startedIn` and `sessionId` or null), `no longer open` (closed or over seven days old), or an account that cannot be used; 429 launch rail full; 500 the store cannot be read, or the write or launch failed; 503 the folder did not answer |
+| `POST` | `/api/sessions/:id/proposals/:taskId/hide` | 204, also the second time; 400 ids; 403 write gate; 404 remote answers off, unknown session or task; both 409s above (a blocked task can be hidden); 500 the store cannot be read or written |
+
+Any other method on the two `POST` routes is 405. A start on a hidden task is allowed, for a second device whose list is older.
+
+**The request carries two ids and nothing else, and the body is never read.** The brief, the title and the folder come from the transcript, so a caller can
+launch only what a session on this machine proposed, and only where that session ran. Both writes sit behind the remote-answer toggle and the write gate, and a
+start also behind the spawn probe, the launch rail and the account check, as `POST /api/spawn` does.
+
+- **Folder:** the root of the checkout holding the cwd stamped on the proposal's record (the nearest folder upwards with a `.git` entry, read from disk), else
+  the cwd. It may be a linked worktree.
+- **Prompt:** the brief, then the background under its own heading. The brief goes first because a slash command counts only at the start. It has its own cap of
+  16,000 characters instead of the form's 4,000; over that the task is blocked, never cut (the longest of 60 seen was 4,789, 2027-01-01).
+- **The rest is fixed on the server**, to what an untouched launch form sends: permission `auto` clamped by `SPAWN_MAX_PERMISSION`, no model or effort,
+  remote control on, not one-shot, no plugin trim, the default account. The name is the title cut to what a session name allows.
+- **Own worktree:** when the proposal asked for one, or left it out and the proposing session was in a worktree, the argv ends `--worktree <name>`. The CLI
+  creates `.claude/worktrees/<name>` in the main checkout, without nesting, on a new branch cut from `origin/HEAD`, or from `HEAD` with no remote (probed
+  2027-01-01). It takes no base branch, so the panel says so where that may surprise.
+- **Blocked:** a task that needs the whole conversation or names another place (`cwd`, `host`, `preset`, `environment`, `repository`, a non-local `target`), an
+  over-long or folderless one, and, while they last, remote answers off, spawn unavailable or an unreadable store.
+- **Ignored:** the proposal's `name`, `branch_name`, `model`, `effort`, `permission_mode` and `wake_when_done`.
+
+**Once only.** `.started-tasks.json` in the dashboard's state dir records, per task id, the session started or that the task was hidden, so a restart and a
+second device agree. A start reads the transcript and the app's records again first, then checks, writes the entry and launches with no await between. A start
+made in the app is seen from the app's record of the new session (`spawnedFrom.taskId`), a field Anthropic does not document; without it the start shows only
+once the app's [reminder](chat.md#suggested-tasks) arrives.
+
+- **A failed launch** reopens the task with a `startError`, until the next start or hide. A launch the store saw fail is written down with its reason, unless a
+  transcript has its id: that session ran, so its task stays started and its chat shows how it ended. One that is over a
+  minute old, unknown to the launch store and without a transcript (a restart, say) is worked out on each read, not written, since a slow transcript can
+  still come.
+- **A missing file is empty. An unreadable or malformed one** fails every start and hide with a 500 and shows every open task as blocked, because guessing could
+  start a task twice. Repair or remove the file; removing it forgets what was started and hidden. A write that fails launches nothing. Entries over eight days
+  old go at the next write.
+- **Not covered:** a start pressed here and in the app within the same few seconds can run twice, and two dashboards sharing a state dir take no lock.
 
 ## Routine runs: the other detached launch
 
@@ -132,8 +176,8 @@ Each of the following was considered during design and deliberately left out of 
 feature rather than overlooked — the next reader shouldn't re-litigate them without a
 new reason:
 
-- **No `--worktree` isolation.** Would keep a phone-launched session off your dirty
-  tree; deferred so v1 has one spawn path, not two.
+- **No `--worktree` option on the launch form or `POST /api/spawn`.** It would keep a phone-launched session off your dirty tree. Only a
+  [proposed task](#starting-a-proposed-task) gets one, when the proposal calls for it.
 - **No budget cap (`--max-budget-usd`).** A real rail on an unattended run; not shipped
   unless a runaway actually happens.
 - **No streamed output.** The transcript is the output, and the chat drawer already
@@ -157,6 +201,11 @@ new reason:
     - client/src/hooks/useSpawn.ts
     - client/src/lib/spawnOptions.ts
     - client/src/lib/surface.ts
+    - server/lib/proposals.ts
+    - server/lib/started-tasks.ts
+    - server/lib/task-launch.ts
+    - server/lib/task-folder.ts
+    - server/lib/archived.ts
   kind: subsystem
   verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
 -->

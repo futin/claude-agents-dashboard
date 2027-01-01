@@ -3,7 +3,8 @@
 The `Chat` button on every session opens a **centred modal** with that session's
 conversation: newest page on open, live-tailed at the configured refresh rate, "load older"
 walking backwards through the whole transcript. Reading the history is read-only; the modal also
-holds the Stop button and the question, plan, reply and resume panels. Its layout, with the shapes that were rejected, is in
+holds the Stop button and the question, plan, reply, resume and
+[suggested-task](#suggested-tasks) panels. Its layout, with the shapes that were rejected, is in
 [DESIGN.md](../../.claude/DESIGN.md) §8.6. When "Open in desktop app" shows and what it says is in
 [spawn-resume](spawn-resume.md#launching-in-the-desktop-app).
 
@@ -22,6 +23,62 @@ request for it and `/api/sessions/:id/chat` knows nothing of it.
 
 **The PR card** shows the newest pull request the session created, from `GET /api/sessions/:id/pr`. When `gh` cannot answer (not installed, not signed in,
 timed out) the card keeps the transcript's number and title and shows one `Status: unavailable · <reason>` row instead.
+
+## Suggested tasks
+
+A desktop session can propose a task for a session of its own (`start_session` with `initiation: "own_initiative"`). The drawer shows each one as a panel
+pinned above the foot, whenever it was made: `GET /api/sessions/:id/proposals`, and `POST …/:taskId/start` and `/hide`. What a start launches, the codes and
+the store are in [spawn](spawn.md#starting-a-proposed-task). The drawer asks only for a [`local`](session-surfaces.md#which-sessions-are-asked-for-proposals)
+session.
+
+**The state comes from the whole transcript** (`server/lib/proposals.ts`), because a proposal can be older than the tail page. Only tool results and the app's
+own reminder decide it, never assistant text, and an unknown wording leaves a proposal open. A start wins over a close, whichever comes first.
+
+**A start in the app is seen in two places.** The app's reminder reaches the transcript with the user's next message, which can be long after the click (7.4
+minutes at the median, over 10 for 25 of 54 tasks, 2027-01-01). The app's own record of the new session, `local_<uuid>.json`, holds `spawnedFrom.taskId` from
+the start, so it is read too. That field is undocumented: without it a start in the app shows only once the reminder arrives.
+
+**Not visible at all:** a card closed with its ✕, or "Do it here" pressed in the app, leaves no record until the session calls `start_session` or
+`dismiss_task` for it. The panel keeps it until the user hides it or it is seven days old, which is when the app expires it too.
+
+| Panel | When, and what it offers |
+|---|---|
+| open | title, brief (with "read all"), folder line, **start session**, **do it here** (only with a composer on screen; fills it, sends nothing), **hide** |
+| blocked | the reason in place of **start session**; **hide** still works |
+| started | one line, `started` or `started in the app`, **open chat** when the session is known; gone once the user has typed here since, or after seven days |
+| several | one open task (the newest, until the user opens another), the rest one line each with **start** |
+| refused, or failed later | the reason, in the open panel or under the task's line; the task opens for it unless the user has another one open |
+
+A new proposal does not unfold a panel the user folded, nor take the place of one being read. On a phone it starts folded while a question, plan or reply
+window shows. **hide** hides it in this dashboard only; the app keeps its card.
+
+Opening, folding and starting replace the control that was pressed, so the panel moves the keyboard focus to what took its place, and only when the focus was
+on that task. One `role="status"` region, there as long as the panel is, reads out a start, its refusal and the started line, but nothing that was already so
+when the chat opened.
+
+## Links to another session
+
+A `#local_<uuid>` link in a message is the desktop app's id for a session. The chat payload's `links` maps each such id on the page to a transcript id, read
+from the [app's session store](session-surfaces.md#the-desktop-registry-and-why-it-is-not-a-shortcut), when that transcript is on disk. A matched link opens
+that session's chat; with unsent text or a running dictation in this one it opens in a new tab. An id nothing knows, or one with no transcript, renders as
+plain text, not as a dead link.
+
+**A chat is never closed for one that is not there yet.** A session started a moment ago has no transcript, so a link (**open chat** and a continued copy too)
+keeps this drawer, asks for the other session's row at once and then on every refresh, and switches when it arrives (`useSessionOpening`). The link reads
+`opening…` meanwhile, and after two minutes the wait ends with `That session has no conversation to open yet.` Closing the drawer, opening New session or
+another chat, or text typed meanwhile ends the wait without a switch. A continued copy has no link to report that on, so the drawer says
+`The copy is running. Find it under Sessions.` from the start. An id from the page's own address (`?session=`) has no drawer to keep: it is waited for
+as long, over the board (`chatRowAction`).
+
+## The next-step box with no reply window
+
+A desktop session's next-step box has working buttons only while a reply window is held. Once the row is `local`, its turn is over and no question, plan or
+reply window is held, the drawer pins the box read-only, its choices off, as `waiting in the app`. It does not say that a window closed: with the user at the
+desk none ever opened, and the transcript does not say which it was.
+
+Two things hold it back. Until the first `/message` poll has answered, nobody knows whether a window is open. And a follow-up sent from this drawer ends its
+window before the transcript shows the reply, so a box written before that window opened (`askedAt`) counts as answered; a later turn's box is newer and
+shows. A reply from another tab or device is not known here, so there the box can show until the next chat poll brings that reply.
 
 ## Mechanism
 
@@ -121,6 +178,14 @@ this figure does not.
     - client/src/lib/heldBody.ts
     - client/src/lib/composer.ts
     - client/src/lib/markdown.ts
+    - server/lib/proposals.ts
+    - server/lib/started-tasks.ts
+    - server/lib/archived.ts
+    - client/src/components/TaskPanel.tsx
+    - client/src/components/ReadAllBlock.tsx
+    - client/src/components/ExpiredNextStep.tsx
+    - client/src/hooks/useTaskProposals.ts
+    - client/src/lib/taskProposals.ts
   kind: subsystem
   verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
 -->

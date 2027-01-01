@@ -20,6 +20,7 @@ const CLOCK = 'lib/serverClock.ts';
 /** Files (relative to `client/src/`) that read the browser's clock on purpose: how many reads, and why each is right. A new entry needs a reason as concrete. */
 const BROWSER_CLOCK: Record<string, { reads: number; why: string }> = {
   'components/MessagePanel.tsx': { reads: 2, why: 'the reply deadline is anchored to the moment the answer arrived, on this clock (replyDeadlineMs)' },
+  'components/SessionsView.tsx': { reads: 2, why: 'how long it has waited itself for the transcript of the chat its page address names' },
   'components/management/GitClockChip.tsx': { reads: 1, why: 'the countdown to the next poll, whose timer runs in this browser' },
   'components/usage/UsageHistory.tsx': { reads: 1, why: 'reads the browser\'s timezone offset, not the time' },
   'hooks/useDictation.ts': { reads: 2, why: 'times its own recording' },

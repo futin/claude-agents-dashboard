@@ -17,7 +17,7 @@ import path from 'node:path';
 
 import { testAsync, userRecord, withServer } from '../api-harness.js';
 import { bytesReadAsync, withReadFaultAsync } from '../fs-bytes.js';
-import { appSessionsRoot, resetArchivedCache } from '../../server/lib/archived.js';
+import { appSessionsRoot, desktopSweeps, holdDesktopWarm, resetArchivedCache } from '../../server/lib/archived.js';
 import { TEXT_CAP } from '../../server/lib/chat.js';
 import { _setFoldSliceBytes, _resetAgentsCache } from '../../server/lib/agents-cache.js';
 import { _setSpendSliceBytes } from '../../server/lib/session-spend.js';
@@ -488,6 +488,121 @@ export async function run(): Promise<number> {
       assert.equal(after.status, 200);
       const msgs = after.json?.messages as Array<{ uuid: string }>;
       assert.deepEqual(msgs.map(m => m.uuid), ['u-001'], 'the live tail is incremental');
+    });
+  }));
+
+  /* ------------------------------------------- links to another session */
+
+  const KNOWN = 'local_22222222-2222-4222-8222-222222222222';
+  const UNKNOWN = 'local_33333333-3333-4333-8333-333333333333';
+  const OTHER = '44444444-4444-4444-8444-444444444444';
+
+  /** The record the app calls `localId`, naming the session {@link OTHER}. */
+  const plantRecord = (home: string, localId: string): void => {
+    const dir = path.join(appSessionsRoot(home), 'install-1', 'account-1');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${localId}.json`), JSON.stringify({ sessionId: localId, cliSessionId: OTHER, isArchived: false }));
+  };
+  /** That record with its transcript, which a link needs to open. */
+  const plantLinked = (h: { home: string; plant(id: string, records: unknown[]): unknown }, localId: string): void => {
+    plantRecord(h.home, localId);
+    h.plant(OTHER, [userRecord('o-000', 'the other session', h.home)]);
+  };
+
+  check(await testAsync('a chat page maps each #local_ link a record knows, and leaves the unknown one out', async () => {
+    await withServer(ENV, async h => {
+      resetArchivedCache();
+      plantLinked(h, KNOWN);
+      h.plant(ID, [userRecord('u-000', `see [one](#${KNOWN}) and [two](#${UNKNOWN})`, h.home)]);
+      const tail = await h.req(`/api/sessions/${ID}/chat`);
+      assert.equal(tail.status, 200);
+      assert.deepEqual(tail.json?.links, { [KNOWN]: OTHER });
+    });
+  }));
+
+  check(await testAsync('a link whose session has no transcript to open is left out', async () => {
+    await withServer(ENV, async h => {
+      resetArchivedCache();
+      plantRecord(h.home, KNOWN);
+      h.plant(ID, [userRecord('u-000', `see [one](#${KNOWN})`, h.home)]);
+      const tail = await h.req(`/api/sessions/${ID}/chat`);
+      assert.equal(tail.status, 200);
+      assert.ok(!('links' in tail.json!), 'no links key');
+    });
+  }));
+
+  check(await testAsync('links no record knows cost a page one look at the store, not one each', async () => {
+    await withServer(ENV, async h => {
+      resetArchivedCache();
+      h.plant(ID, [userRecord('u-000', `[one](#${KNOWN}) [two](#${UNKNOWN}) [three](#local_${OTHER})`, h.home)]);
+      const tail = await h.req(`/api/sessions/${ID}/chat`);
+      assert.equal(tail.status, 200);
+      assert.ok(!('links' in tail.json!));
+      assert.equal(desktopSweeps(), 1);
+    });
+  }));
+
+  check(await testAsync('a link in a tool body is mapped too', async () => {
+    await withServer(ENV, async h => {
+      resetArchivedCache();
+      plantLinked(h, KNOWN);
+      h.plant(ID, [{
+        type: 'assistant', uuid: 'a-000', cwd: h.home, timestamp: new Date().toISOString(),
+        message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'ExitPlanMode', input: { plan: `after [that](#${KNOWN})` } }] }
+      }]);
+      const tail = await h.req(`/api/sessions/${ID}/chat`);
+      assert.deepEqual(tail.json?.links, { [KNOWN]: OTHER });
+    });
+  }));
+
+  check(await testAsync('a page with no link has no links key, reads no store and does not wait for its warm', async () => {
+    await withServer(ENV, async h => {
+      resetArchivedCache();
+      plantLinked(h, KNOWN);
+      h.plant(ID, [userRecord('u-000', `a [heading](#top), and the bare id ${KNOWN}`, h.home)]);
+      const release = holdDesktopWarm();
+      try {
+        // Raced, so a page that does wait fails the case rather than hanging the run on the held warm.
+        const tail = await Promise.race([h.req(`/api/sessions/${ID}/chat`), new Promise<null>(r => setTimeout(() => r(null), 2000))]);
+        assert.ok(tail, 'answered while the warm is held');
+        assert.equal(tail.status, 200);
+        assert.ok(!('links' in tail.json!), 'no links key');
+        assert.equal(desktopSweeps(), 0, 'the store was not read');
+      } finally {
+        release();
+      }
+    });
+  }));
+
+  check(await testAsync('a page with a link waits for the store warm before reading the store', async () => {
+    await withServer(ENV, async h => {
+      resetArchivedCache();
+      plantLinked(h, KNOWN);
+      h.plant(ID, [userRecord('u-000', `[one](#${KNOWN})`, h.home)]);
+      const release = holdDesktopWarm();
+      let answered = false;
+      const reply = h.req(`/api/sessions/${ID}/chat`).then(r => { answered = true; return r; });
+      try {
+        await new Promise(r => setTimeout(r, 100));
+        assert.equal(answered, false, 'held while the warm runs');
+        assert.equal(desktopSweeps(), 0);
+      } finally {
+        release();
+      }
+      assert.deepEqual((await reply).json?.links, { [KNOWN]: OTHER });
+    });
+  }));
+
+  check(await testAsync('a link in an older page is mapped by that page, not by the tail', async () => {
+    await withServer(ENV, async h => {
+      resetArchivedCache();
+      plantLinked(h, KNOWN);
+      h.plant(ID, Array.from({ length: 120 }, (_, i) =>
+        userRecord(`u-${String(i).padStart(3, '0')}`, i === 5 ? `[one](#${KNOWN})` : `msg-${i}`, h.home)));
+      const tail = await h.req(`/api/sessions/${ID}/chat`);
+      assert.ok(!('links' in tail.json!));
+      const above = await h.req(`/api/sessions/${ID}/chat?before=${tail.json?.headOffset as number}`);
+      assert.deepEqual(above.json?.links, { [KNOWN]: OTHER });
     });
   }));
 

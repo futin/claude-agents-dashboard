@@ -38,6 +38,8 @@ export interface PendingReplyOptions<P extends PendingPollPath, S extends string
 
 export interface PendingReplyControl<P extends PendingPollPath, S extends string> {
   pending: PendingOf<P> | null;
+  /** A poll has answered for this session: until then a null `pending` is not known to mean that nothing waits. */
+  answered: boolean;
   phase: ReplyPhase<S>;
   needsToken: boolean;
   readOnly: boolean;
@@ -64,6 +66,7 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
   { id, pollPath, answerPath, idOf, sentPhase, onFresh }: PendingReplyOptions<P, S>
 ): PendingReplyControl<P, S> {
   const [pending, setPending] = useState<PendingOf<P> | null>(null);
+  const [answered, setAnswered] = useState(false);
   const [phase, setPhase] = useState<ReplyPhase<S>>('idle');
   const [needsToken, setNeedsToken] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
@@ -88,6 +91,7 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
   // interval, and it must not wipe the panel of a reply already on screen.
   useEffect(() => {
     setPending(null);
+    setAnswered(false);
     setPhase('idle');
     setRefused(null);
     onFreshRef.current?.();
@@ -115,6 +119,7 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
 
       const next = body.pending;
       setPending(next);
+      setAnswered(true);
       const before = phaseFor.current;
       const nextId = next ? idOfRef.current(next) : null;
       const step = afterPoll(before, nextId, 'idle', sentPhase);
@@ -177,5 +182,5 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
     if (result.outcome === 'ok') readRef.current(true);
   }, [pending, phase, post, apply]);
 
-  return { pending, phase, needsToken, readOnly, refused, setToken, send, dismiss };
+  return { pending, answered, phase, needsToken, readOnly, refused, setToken, send, dismiss };
 }

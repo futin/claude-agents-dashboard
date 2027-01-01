@@ -44,12 +44,14 @@ const BOUNDED_BY: Record<string, Record<string, string>> = {
   },
   'server/lib/pr-detect.ts': { inflight: 'deleted when the fold settles' },
   'server/lib/pr-status.ts': { inFlight: 'deleted when the launch settles' },
+  'server/lib/proposals.ts': { inflight: 'deleted when the fold settles' },
   'server/lib/scan.ts': { subagentVerdicts: 'pruneSubagentVerdicts deletes by age on every scan' },
   'server/lib/sessionAnalyticsLog.ts': { lessonCache: 'one entry per log path, and the server reads one log' },
   'server/lib/spawn.ts': {
     entries: 'a launch is deleted when it exits, is adopted without a child, or expires',
     stopped: 'each read deletes the marks past the active window',
   },
+  'server/lib/task-folder.ts': { asking: 'deleted when the look settles' },
   'server/lib/tasks.ts': { warming: 'deleted when the warm settles' },
   'server/lib/token-refresh.ts': { states: PER_FOLDER },
   'server/lib/usage-ledger.ts': {

@@ -8,7 +8,7 @@ import { createElement as h } from 'react';
 import { account, accountsOf, limits } from '../accounts-fixture.js';
 import { $, click, installDom, json, render, settle, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
 import { sessions as FIXTURE, SESSION_IDS } from '../visual/fixtures/sessions.js';
-import type { AccountsResponse, ProjectRef, Session, SessionsResponse } from '../../shared/types.js';
+import type { AccountsResponse, PendingMessage, ProjectRef, Session, SessionsResponse, TaskProposal } from '../../shared/types.js';
 
 const LAUNCHED = 'aaaaaaaa-1111-4222-8333-444444444444';
 const SECOND = 'bbbbbbbb-1111-4222-8333-444444444444';
@@ -19,6 +19,9 @@ interface Serve {
   payload?: (url: string) => SessionsResponse | Promise<SessionsResponse>;
   spawn?: Handler;
   row?: Handler;
+  proposals?: TaskProposal[];
+  /** The open reply window of every session. */
+  message?: PendingMessage;
   spawnAvailable?: boolean;
   accounts?: AccountsResponse;
 }
@@ -30,6 +33,7 @@ export async function run(): Promise<number> {
   const { act } = await import('react');
   const { AccountsProvider, useAccounts } = await import('../../client/src/hooks/useAccounts.js');
   const { SessionsView } = await import('../../client/src/components/SessionsView.js');
+  const { NAMED_CHAT_MS } = await import('../../client/src/lib/chatRow.js');
   const { DESKTOP_LAUNCHED_TEXT } = await import('../../client/src/lib/launchSurface.js');
   const { DEFAULT_VIEW, availableProjects } = await import('../../client/src/lib/filterSort.js');
   const { SettingsProvider } = await import('../../client/src/hooks/useSettings.js');
@@ -53,7 +57,9 @@ export async function run(): Promise<number> {
       const path = url.split('?')[0];
       const id = path.split('/')[3];
       if (path.endsWith('/chat')) return { id, messages: [], cursor: 0, headOffset: 0, hasMore: false };
+      if (path.endsWith('/message') && o.message) return { id, pending: o.message };
       if (path.endsWith('/question') || path.endsWith('/plan') || path.endsWith('/message')) return { id, pending: null };
+      if (path.endsWith('/proposals')) return { id, proposals: o.proposals ?? [] };
       if (path.endsWith('/pr')) return { id, pr: null };
       return json({}, 404);
     });
@@ -298,6 +304,116 @@ export async function run(): Promise<number> {
       await dom.tick();
       assert.strictEqual(rowCalls().length, 3, 'cleared: no more fetches');
       assert.ok(m.container.querySelector('aside.chat') === null);
+      await m.unmount();
+    }));
+
+    const startedTask: TaskProposal = {
+      taskId: 'task_0000000a', title: 'Build invoice export', brief: 'Build it.', proposedAt: '2027-01-01T10:00:00.000Z', project: 'billing-api', folder: null,
+      newWorktree: false, baseNote: null, state: 'started', startedIn: 'app', sessionId: LAUNCHED, startError: null, blocked: null
+    };
+    const from: Session = { ...rowFor('local-1'), sessionName: 'The proposing one', surface: 'local', status: 'idle' };
+    const chatTitle = (m: Mounted) => m.container.querySelector('aside.chat .chat-title')?.textContent ?? null;
+    const openLink = (m: Mounted) => $(m.container, 'aside.chat .qpanel.task a.md-link');
+    /** The view on the chat of {@link from}, which shows a started task's line. */
+    const onStartedLine = async (o: Serve): Promise<Mounted> => {
+      // Started in the app, so no launch of this server's lists it.
+      serve({ payload: () => copy({ sessions: [from], launching: [] }), proposals: [startedTask], ...o });
+      const m = await mount();
+      const card = () => [...m.container.querySelectorAll('.board .bcard')].find(c => c.textContent!.includes('The proposing one'));
+      await until(() => card() !== undefined, 'the board');
+      await click($(card()!, '.bfoot > .cbtn'));
+      await until(() => m.container.querySelector('aside.chat .qpanel.task a.md-link') !== null, 'the started line');
+      return m;
+    };
+    /** Runs `fn` with the two-minute wait's timers caught instead of waited on. */
+    const withWaits = async (fn: (waits: Map<number, () => void>) => Promise<void>): Promise<void> => {
+      const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+      const waits = new Map<number, () => void>();
+      let next = -1;
+      globalThis.setTimeout = ((cb: () => void, ms?: number, ...rest: unknown[]) => {
+        if (ms !== NAMED_CHAT_MS) return real.set(cb, ms, ...rest);
+        waits.set(next, cb);
+        return next-- as unknown as NodeJS.Timeout;
+      }) as typeof setTimeout;
+      globalThis.clearTimeout = ((t?: NodeJS.Timeout | number) => {
+        if (typeof t === 'number' && t < 0) waits.delete(t); else real.clear(t);
+      }) as typeof clearTimeout;
+      try { await fn(waits); } finally { Object.assign(globalThis, { setTimeout: real.set, clearTimeout: real.clear }); }
+    };
+
+    tally(await test('open chat before the transcript exists: this chat stays, the link says opening…, and the other chat takes its place once it is there', async () => {
+      fresh();
+      let written = false;
+      const m = await onStartedLine({ row: () => (written ? rowFor(LAUNCHED) : json({}, 404)) });
+      await click(openLink(m));
+      assert.deepStrictEqual(rowCalls(), [`/api/sessions/${LAUNCHED}/row`], 'asked at once, not with the next poll');
+      assert.deepStrictEqual([chatTitle(m), openLink(m).textContent], ['The proposing one', 'opening…']);
+      await dom.tick();
+      assert.strictEqual(rowCalls().length, 2, 'asked again after a 404');
+      assert.strictEqual(chatTitle(m), 'The proposing one');
+      written = true;
+      await dom.tick();
+      assert.strictEqual(chatTitle(m), 'Launched one');
+      await m.unmount();
+    }));
+
+    tally(await test('open chat on a session with its transcript: one request opens it; a row the poll already carries needs none', async () => {
+      fresh();
+      const m = await onStartedLine({ row: () => rowFor(LAUNCHED) });
+      await click(openLink(m));
+      assert.strictEqual(chatTitle(m), 'Launched one');
+      await m.unmount();
+      const n = await onStartedLine({ payload: () => copy({ sessions: [from, rowFor(LAUNCHED)], launching: [] }) });
+      await click(openLink(n));
+      assert.deepStrictEqual([chatTitle(n), rowCalls()], ['Launched one', []]);
+      await n.unmount();
+    }));
+
+    tally(await test('a session that never comes: after two minutes the link says so and nothing asks any more; a tap tries again', async () => {
+      fresh();
+      await withWaits(async waits => {
+        const m = await onStartedLine({ row: () => json({}, 404) });
+        await click(openLink(m));
+        assert.strictEqual(waits.size, 1);
+        await act(async () => { [...waits.values()][0](); });
+        assert.deepStrictEqual([chatTitle(m), openLink(m).textContent], ['The proposing one', 'open chat']);
+        assert.strictEqual($(m.container, 'aside.chat .qpanel.task .qp-hint.gone').textContent, 'That session has no conversation to open yet.');
+        const asked = rowCalls().length;
+        await dom.tick();
+        assert.strictEqual(rowCalls().length, asked, 'given up');
+        await click(openLink(m));
+        assert.deepStrictEqual([rowCalls().length, openLink(m).textContent], [asked + 1, 'opening…']);
+        await m.unmount();
+      });
+    }));
+
+    tally(await test('closing the chat, or opening New session, ends the wait: the other chat does not open over what came next', async () => {
+      for (const leave of ['close', 'new session'] as const) {
+        fresh();
+        let written = false;
+        const m = await onStartedLine({ row: () => (written ? rowFor(LAUNCHED) : json({}, 404)) });
+        await click(openLink(m));
+        await click($(m.container, leave === 'close' ? 'aside.chat .chat-x' : '.newbtn'));
+        written = true;
+        const asked = rowCalls().length;
+        await dom.tick();
+        assert.strictEqual(rowCalls().length, asked, `${leave}: still asking`);
+        assert.strictEqual(chatTitle(m), leave === 'close' ? null : 'The proposing one', leave);
+        await m.unmount();
+      }
+    }));
+
+    tally(await test('text typed while the other chat is waited for keeps this one: the wait ends and the text stays', async () => {
+      fresh();
+      let written = false;
+      const window = { messageId: 'w1', askedAt: '2027-01-01T10:00:00.000Z', expiresAt: '2099-01-01T00:00:00.000Z', remainingMs: 600_000 };
+      const m = await onStartedLine({ row: () => (written ? rowFor(LAUNCHED) : json({}, 404)), message: window });
+      await click(openLink(m));
+      const box = $<HTMLTextAreaElement>(m.container, 'aside.chat .qpanel.msg textarea');
+      await typeInto(box, 'half a thought');
+      written = true;
+      await dom.tick();
+      assert.deepStrictEqual([chatTitle(m), openLink(m).textContent, box.value], ['The proposing one', 'open chat', 'half a thought']);
       await m.unmount();
     }));
 

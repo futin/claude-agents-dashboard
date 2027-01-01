@@ -548,6 +548,46 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
+  tally(await test('usePendingMessage: answered only once a poll got a good answer for this session', async () => {
+    const rt = routes(() => json({ id: 's1', pending: null, error: true }, 500));
+    const r = await renderHook((id: string) => usePendingMessage(id), 's1');
+    assert.strictEqual(r.result.current.answered, false, 'an error is no answer');
+    rt.poll = () => { throw new Error('offline'); };
+    await dom.tick();
+    assert.strictEqual(r.result.current.answered, false);
+    rt.poll = () => ({ id: 's1', pending: null });
+    await dom.tick();
+    assert.strictEqual(r.result.current.answered, true);
+    rt.poll = () => { throw new Error('offline'); };
+    await dom.tick();
+    assert.strictEqual(r.result.current.answered, true, 'a later failure takes nothing back');
+    await r.rerender('s2');
+    assert.strictEqual(r.result.current.answered, false, 'another session has not been answered');
+    await r.unmount();
+  }));
+
+  tally(await test('usePendingMessage: repliedTo names the window a follow-up goes to, from the send on, and only if it was taken', async () => {
+    const rt = routes(() => ({ id: 's1', pending: message('m1') }), () => json({}, 500));
+    const r = await renderHook((id: string) => usePendingMessage(id), 's1');
+    const go = (text: string) => act(async () => { await r.result.current.send(text); });
+    await go('');
+    await go('carry on');
+    assert.strictEqual(r.result.current.repliedTo, null, 'a refused send answered nothing');
+    let answer: (v: unknown) => void = () => {};
+    rt.answer = () => new Promise(res => { answer = res; });
+    let sent: Promise<void> = Promise.resolve();
+    await act(async () => { sent = r.result.current.send('carry on'); });
+    // The store empties as soon as the server took the reply, which a poll can see before the POST is answered.
+    rt.poll = () => ({ id: 's1', pending: null });
+    await dom.tick();
+    assert.deepStrictEqual([r.result.current.pending, r.result.current.repliedTo], [null, '2026-12-04T00:00:00Z'], 'while the send is out');
+    await act(async () => { answer(json({ ok: true })); await sent; });
+    assert.strictEqual(r.result.current.repliedTo, '2026-12-04T00:00:00Z');
+    await r.rerender('s2');
+    assert.strictEqual(r.result.current.repliedTo, null);
+    await r.unmount();
+  }));
+
   // ── a dismiss against the poll, all three hooks (#865) ──────────────────
 
   const DISMISSABLE = [

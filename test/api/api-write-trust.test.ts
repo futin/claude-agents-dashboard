@@ -49,6 +49,8 @@ const GATED_ROUTES: Record<string, [method: string, path: string]> = {
   servePinsOrder: ['POST', '/api/pins/order'],
   servePinsWrite: ['POST', '/api/pins'],
   servePlanWait: ['POST', '/api/plans/wait'],
+  serveProposalHide: ['POST', `/api/sessions/${SID}/proposals/task_1a2b3c4d/hide`],
+  serveProposalStart: ['POST', `/api/sessions/${SID}/proposals/task_1a2b3c4d/start`],
   serveQuestionWait: ['POST', '/api/questions/wait'],
   serveRemoteAnswerToggle: ['POST', '/api/remote-answer'],
   serveRoutineCreate: ['POST', '/api/routines'],
