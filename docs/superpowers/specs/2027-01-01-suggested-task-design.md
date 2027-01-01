@@ -68,7 +68,8 @@ on the panel until the user hides it or it is seven days old, which is when the 
 
 ## API
 
-- `GET /api/sessions/:id/proposals` → open proposals and started ones from the last seven days, newest first. Each has: `taskId`, `title`, `brief`,
+- `GET /api/sessions/:id/proposals` → open proposals and started ones from the last seven days, newest first. Each has: `taskId`, `title`, `brief` (the whole text a
+  start would send, cut to 16,000 characters for display),
   `proposedAt`, `project` (the repository's name), `folder` (the checkout's path inside it, or null for the main checkout), `newWorktree`, `baseNote` (see
   *Base branch*, or null), `state` (`open` | `started`), `startedIn` (`dashboard` | `app`), `sessionId` (the transcript id, when known), `startError` (why the
   last start from here failed, or null), and `blocked` (a reason the dashboard cannot start it, or null). Closed, hidden and expired ones are left out.
