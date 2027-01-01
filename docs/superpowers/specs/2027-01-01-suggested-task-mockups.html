@@ -1,0 +1,416 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Suggested task mockups</title>
+<meta name="claude:search" content="Mockups of a suggested task card in a session dashboard's chat drawer. Shows the current drawer, three placements at desktop and phone width, the card's other states and a larger option. Design comparison page, UI options board.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+:root{
+  color-scheme:dark; 
+  
+  --board:#0c1220;            
+  --steel:#131a2b;            
+  --strip:#182238;            
+  --strip-hi:#1e2a44;         
+  --tile-hover:#1e2a44;       
+  --edge:rgba(255,255,255,.05);
+  --hairline:#2a3752;         
+  --hairline2:#354463;        
+  --ink:#dde6f4;--ink2:#9fadc6;--ink3:#66738c;
+  --green:#46d48c;            
+  --amber:#ffb03a;            
+  --mustard:#d1ba52;          
+  --cyan:#55d0dd;             
+  --red:#e0533f;              
+  --magenta:#cf6f9e;          
+  
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
+  --on-accent:#0c1220;        
+  --scrim:rgba(4,8,16,.66);   
+  --shadow:rgba(0,0,0,.4);    
+  --shadow2:rgba(0,0,0,.5);   
+  
+  --font:'Hanken Grotesk','Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  
+  --bg:var(--board);--surface:var(--strip);--surface2:var(--steel);
+  --border:var(--hairline);--border2:var(--hairline2);
+  --text:var(--ink);--text2:var(--ink2);--text3:var(--ink3);
+  --accent:var(--cyan);--blue:var(--amber-solid);--orange:var(--amber-solid);
+  --yellow:var(--mustard);--pink:var(--magenta);
+  
+  --green-fill:color-mix(in oklab,var(--green) 70%,var(--strip));
+  --green-fill2:color-mix(in oklab,var(--green) 45%,var(--strip));
+  
+  --green-solid:var(--green);
+  --green-tint:color-mix(in srgb,var(--green) 18%,transparent);
+  
+  --amber-tint:color-mix(in srgb,var(--amber) 11%,transparent);--amber-ink:var(--amber);
+  
+  --amber-solid:var(--amber);--amber-text:var(--amber);
+  --mustard-tint:color-mix(in srgb,var(--mustard) 13%,transparent);--mustard-ink:var(--mustard);
+  
+  --red-tint:color-mix(in srgb,var(--red) 14%,transparent);--magenta-tint:color-mix(in srgb,var(--magenta) 14%,transparent);}
+:root{
+  color-scheme:light;
+  --board:#f4f4f3;--steel:#ededec;--strip:#ffffff;--strip-hi:#f2f2f1;
+  
+  --tile-hover:#e8e8e6;
+  --edge:rgba(0,0,0,.03);--hairline:#eaeae8;--hairline2:#dcdcda;
+  --ink:#131313;--ink2:#525252;--ink3:#6b6b6b;
+  --green:#38631a;--mustard:#5f530b;--cyan:#306c0f;
+  --red:#aa3927;--magenta:#6950a5;
+  --green-fill:#7dc242;--green-fill2:#9bd25c;  
+  --green-solid:#7dc242;--green-tint:#cde8a8;   
+  
+  --amber-solid:#c4761f;--amber-text:var(--ink);  
+  --amber-tint:color-mix(in srgb,#c4761f 11%,transparent);--amber-ink:#945917;
+  --mustard-tint:color-mix(in srgb,#9a8712 13%,transparent);--mustard-ink:#74660e;
+  --red-tint:color-mix(in srgb,#aa3927 14%,transparent);--magenta-tint:color-mix(in srgb,#6950a5 14%,transparent);
+  --a1:#2f5fd0;--a2:#7a4bc2;--a3:#0f7780;--a4:#ad3671;--a5:#8a5a12;--a6:#4a6b1f;
+  --on-accent:#ffffff;--scrim:rgba(19,19,19,.28);
+  --shadow:rgba(0,0,0,.06);--shadow2:rgba(0,0,0,.1);}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){
+  color-scheme:dark; 
+  
+  --board:#0c1220;            
+  --steel:#131a2b;            
+  --strip:#182238;            
+  --strip-hi:#1e2a44;         
+  --tile-hover:#1e2a44;       
+  --edge:rgba(255,255,255,.05);
+  --hairline:#2a3752;         
+  --hairline2:#354463;        
+  --ink:#dde6f4;--ink2:#9fadc6;--ink3:#66738c;
+  --green:#46d48c;            
+  --amber:#ffb03a;            
+  --mustard:#d1ba52;          
+  --cyan:#55d0dd;             
+  --red:#e0533f;              
+  --magenta:#cf6f9e;          
+  
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
+  --on-accent:#0c1220;        
+  --scrim:rgba(4,8,16,.66);   
+  --shadow:rgba(0,0,0,.4);    
+  --shadow2:rgba(0,0,0,.5);   
+  
+  --font:'Hanken Grotesk','Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  
+  --bg:var(--board);--surface:var(--strip);--surface2:var(--steel);
+  --border:var(--hairline);--border2:var(--hairline2);
+  --text:var(--ink);--text2:var(--ink2);--text3:var(--ink3);
+  --accent:var(--cyan);--blue:var(--amber-solid);--orange:var(--amber-solid);
+  --yellow:var(--mustard);--pink:var(--magenta);
+  
+  --green-fill:color-mix(in oklab,var(--green) 70%,var(--strip));
+  --green-fill2:color-mix(in oklab,var(--green) 45%,var(--strip));
+  
+  --green-solid:var(--green);
+  --green-tint:color-mix(in srgb,var(--green) 18%,transparent);
+  
+  --amber-tint:color-mix(in srgb,var(--amber) 11%,transparent);--amber-ink:var(--amber);
+  
+  --amber-solid:var(--amber);--amber-text:var(--amber);
+  --mustard-tint:color-mix(in srgb,var(--mustard) 13%,transparent);--mustard-ink:var(--mustard);
+  
+  --red-tint:color-mix(in srgb,var(--red) 14%,transparent);--magenta-tint:color-mix(in srgb,var(--magenta) 14%,transparent);}}
+:root[data-theme=dark]{
+  color-scheme:dark; 
+  
+  --board:#0c1220;            
+  --steel:#131a2b;            
+  --strip:#182238;            
+  --strip-hi:#1e2a44;         
+  --tile-hover:#1e2a44;       
+  --edge:rgba(255,255,255,.05);
+  --hairline:#2a3752;         
+  --hairline2:#354463;        
+  --ink:#dde6f4;--ink2:#9fadc6;--ink3:#66738c;
+  --green:#46d48c;            
+  --amber:#ffb03a;            
+  --mustard:#d1ba52;          
+  --cyan:#55d0dd;             
+  --red:#e0533f;              
+  --magenta:#cf6f9e;          
+  
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
+  --on-accent:#0c1220;        
+  --scrim:rgba(4,8,16,.66);   
+  --shadow:rgba(0,0,0,.4);    
+  --shadow2:rgba(0,0,0,.5);   
+  
+  --font:'Hanken Grotesk','Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  
+  --bg:var(--board);--surface:var(--strip);--surface2:var(--steel);
+  --border:var(--hairline);--border2:var(--hairline2);
+  --text:var(--ink);--text2:var(--ink2);--text3:var(--ink3);
+  --accent:var(--cyan);--blue:var(--amber-solid);--orange:var(--amber-solid);
+  --yellow:var(--mustard);--pink:var(--magenta);
+  
+  --green-fill:color-mix(in oklab,var(--green) 70%,var(--strip));
+  --green-fill2:color-mix(in oklab,var(--green) 45%,var(--strip));
+  
+  --green-solid:var(--green);
+  --green-tint:color-mix(in srgb,var(--green) 18%,transparent);
+  
+  --amber-tint:color-mix(in srgb,var(--amber) 11%,transparent);--amber-ink:var(--amber);
+  
+  --amber-solid:var(--amber);--amber-text:var(--amber);
+  --mustard-tint:color-mix(in srgb,var(--mustard) 13%,transparent);--mustard-ink:var(--mustard);
+  
+  --red-tint:color-mix(in srgb,var(--red) 14%,transparent);--magenta-tint:color-mix(in srgb,var(--magenta) 14%,transparent);}
+*{box-sizing:border-box}
+.seg{display:inline-flex;align-items:center;background:var(--hairline2);border-radius:12px;padding:3px}
+.seg>button{font-family:var(--font);font-size:13px;font-weight:500;white-space:nowrap;color:var(--ink2);background:none;border:0;border-radius:9px;padding:7px 12px;cursor:pointer;transition:color .15s,background .15s}
+.seg>button:hover{color:var(--ink)}
+.seg>button.on{color:var(--ink);background:var(--strip);box-shadow:0 1px 2px var(--shadow)}
+.seg .ictl{position:relative;padding:0;width:34px;height:30px;display:grid;place-items:center}
+.seg .ictl svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.seg .ictl.open{color:var(--ink)}
+.seg .ictl .n{position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--ink);color:var(--strip);font-size:10px;font-weight:500;display:grid;place-items:center;font-variant-numeric:tabular-nums}
+.seg .vsep{width:1px;height:18px;margin:0 2px 0 6px;background:var(--ink3);opacity:.45;flex:none}
+.proj-pill{font-size:11px;font-weight:500;padding:3px 9px;border-radius:12px;background:var(--strip-hi);color:var(--ink2);white-space:nowrap}
+.spacer{flex:1}
+.track{height:10px;border-radius:8px;background:var(--steel);overflow:hidden}
+.kv .track{background:var(--hairline2)}
+.kv{background:var(--strip-hi);border-radius:12px;padding:14px 16px;min-width:0}
+.kv .k{font-size:12px;color:var(--ink2)}
+.kv .v{display:flex;align-items:baseline;gap:8px;margin-top:4px}
+.kv .v .metric{font-size:24px}
+.kv .v .u .tok{font-size:12px}
+.kv .track{margin-top:12px}
+.kv .now{font-size:14px;font-weight:500;color:var(--ink);margin-top:8px;display:flex;align-items:flex-start;gap:8px;min-width:0;line-height:1.4}
+.kv .now .act{min-width:0;overflow-wrap:break-word}
+.kv .now .act.none{font-weight:400;color:var(--ink3)}
+.kv .cap{margin-top:10px}
+.chat-back{position:fixed;inset:0;z-index:50;background:var(--scrim);display:grid;place-items:center;padding:40px 24px}
+.chat{width:1080px;max-width:100%;max-height:min(820px,100%);min-width:0;display:flex;flex-direction:column;background:var(--strip);border-radius:24px;box-shadow:0 24px 64px var(--shadow2);overflow:hidden;animation:chat-in .16s ease-out}
+.chat-head{display:flex;align-items:center;gap:10px;padding:20px 24px;border-bottom:1px solid var(--hairline);flex:none;min-width:0}
+.chat-title{flex:0 1 auto;min-width:0;font-size:17px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-head .proj-pill{flex-shrink:1;min-width:0;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-x{width:32px;height:32px;flex:none;display:grid;place-items:center;font-family:var(--font);font-size:12px;line-height:1;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:12px;cursor:pointer;transition:color .15s,border-color .15s}
+.chat-x:hover{color:var(--ink);border-color:var(--ink3)}
+.chat-desktop-wrap{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none}
+.chat-desktop{flex:none;height:32px;padding:0 12px;font-family:var(--font);font-size:12px;white-space:nowrap;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:12px;cursor:pointer;transition:color .15s,border-color .15s}
+.chat-desktop:hover:not(:disabled){color:var(--ink);border-color:var(--ink3)}
+.chat-desktop:disabled{cursor:default;opacity:.6}
+.chat-desktop-note{align-self:stretch;contain:inline-size;font-size:11px;line-height:1.3;text-align:right;color:var(--ink3);overflow-wrap:anywhere}
+.chat-split{display:grid;grid-template-columns:290px minmax(0,1fr);flex:1;min-height:0}
+.chat-side{display:flex;flex-direction:column;gap:18px;padding:22px;min-width:0;overflow:auto;background:var(--strip-hi);border-right:1px solid var(--hairline)}
+.chat-side .kv{background:var(--strip)}
+.chat-side .kv .track{background:var(--steel)}
+.chat-side .stop-ctl{margin-bottom:0}
+.chat .metric{font-size:24px;font-weight:700;letter-spacing:-.02em;line-height:1.1;color:var(--ink);font-variant-numeric:tabular-nums}
+.chat .metric.warn{color:var(--amber-text)}
+.chat-facts{display:grid;gap:10px;font-size:12px;color:var(--ink2)}
+.chat-facts .f{display:flex;justify-content:space-between;align-items:baseline;gap:12px;min-width:0}
+.chat-facts .f b{min-width:0;color:var(--ink);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-facts .f .sid{min-width:0;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-weight:600;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-facts .f .sid:hover{color:var(--accent)}
+.chat-col{display:flex;flex-direction:column;min-width:0;min-height:0}
+.chat-stack{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.chat-body::after{content:"";flex:none;height:calc(40px - var(--chat-gap) + var(--pinned-h,0px))}
+.chat-older{align-self:center;flex:none;height:30px;padding:0 16px;font-family:var(--font);font-size:12px;font-weight:500;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:999px;cursor:pointer;transition:color .15s,border-color .15s}
+.chat-older:hover:not(:disabled){color:var(--ink);border-color:var(--ink3)}
+.chat-older:disabled{cursor:default;color:var(--ink3)}
+.chat-empty{font-size:13px;line-height:1.6;color:var(--ink3);text-align:center;padding:40px 20px}
+.chat-pinned{position:absolute;left:0;right:0;bottom:0;z-index:2;max-height:calc(100% + 1px);overflow-y:auto;overscroll-behavior:contain}
+.cmsg{min-width:0}
+.cmsg-head{display:flex;align-items:baseline;gap:8px}
+.cmsg-role{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--ink2)}
+.cmsg.user .cmsg-role{color:var(--green)}
+.cmsg-ts{font-size:11px;color:var(--ink3);font-variant-numeric:tabular-nums}
+.cmsg-text{font-size:14px;line-height:1.6;color:var(--ink);overflow-wrap:anywhere;min-width:0;margin-top:7px}
+.cmsg.user .cmsg-text{background:var(--strip);border:1px solid var(--hairline);border-radius:12px;padding:13px 15px}
+.cmsg-cut{display:inline-block;margin-top:4px;font-size:11px;color:var(--ink3)}
+.md{display:flex;flex-direction:column;gap:7px}
+.md>:first-child{margin-top:0}
+.md-p,.md-quote,.md-list li{white-space:pre-wrap}
+.md-h{font-weight:600;color:var(--ink);letter-spacing:-.01em;margin-top:3px}
+.md-h1{font-size:15px}.md-h2{font-size:14px}.md-h3,.md-h4{font-size:13px;color:var(--ink2)}
+.md-code{font-size:12px;color:var(--ink);background:var(--steel);border-radius:4px;padding:1px 5px}
+.md-pre{font-size:12px;line-height:1.65;color:var(--ink);background:var(--steel);border-radius:12px;padding:12px 14px;overflow-x:auto}
+.md-pre code{font-size:inherit;color:inherit;background:none;padding:0}
+.md-link{color:var(--cyan);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--cyan) 40%,transparent)}
+.md-link:hover{border-bottom-color:var(--cyan)}
+.md-path{font-size:12px;color:var(--ink2);border-bottom:1px dotted var(--hairline2);cursor:help}
+.md-list{padding-left:17px;display:flex;flex-direction:column;gap:3px}
+.md-list li::marker{color:var(--ink3)}
+.md-list .md-list{margin-top:3px}
+.md-quote{border-left:2px solid var(--hairline2);padding-left:9px;color:var(--ink3)}
+.md-hr{border-top:1px solid var(--hairline);margin:2px 0}
+.md-table-wrap{overflow-x:auto;max-width:100%}
+.md-table{border-collapse:collapse;font-size:13px}
+.md-table th{text-align:left;font-size:11px;font-weight:500;color:var(--ink2);padding:0 12px 8px;border-bottom:1px solid var(--hairline2);white-space:nowrap}
+.md-table td{color:var(--ink2);padding:9px 12px;border-top:1px solid var(--hairline);vertical-align:top}
+.md-table tbody tr:first-child td{border-top:0}
+.md-table th:first-child,.md-table td:first-child{padding-left:0}
+.md-table th:last-child,.md-table td:last-child{padding-right:0}
+.md-table td:first-child{color:var(--ink)}
+.cmsg-tool{font-size:12px;color:var(--ink2);margin-top:7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmsg-tool .tool{font-weight:500;color:var(--ink)}
+.cmsg-tool .tool.task{color:var(--magenta)}
+.cmsg-plan{margin-top:9px;min-width:0;background:var(--strip);border:1px solid var(--hairline);border-radius:12px;padding:12px 14px}
+.cmsg-plan>summary{font-size:12px;color:var(--ink2);cursor:pointer;user-select:none;list-style:none}
+.cmsg-plan>summary::-webkit-details-marker{display:none}
+.cmsg-plan>summary .cmsg-chev{color:var(--ink3);margin-right:6px}
+.cmsg-plan:not([open])>summary .cmsg-chev{transform:rotate(-90deg)}
+.cmsg-plan>summary .tool{font-weight:500;color:var(--ink)}
+.cmsg-plan>.cmsg-text{font-size:13px}
+.qpanel{display:flex;flex-direction:column;gap:12px;padding:18px 24px;background:var(--strip);border-top:1px solid var(--hairline)}
+.qpanel>*{flex-shrink:0}
+.qpanel.min{flex-direction:row;align-items:center;gap:10px;padding:12px 24px}
+.qp-head{display:flex;align-items:center;gap:10px}
+.qp-minrow{flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.qp-badge{flex:none;font-size:11px;font-weight:500;padding:3px 9px;border-radius:12px;background:var(--amber-tint);color:var(--amber-ink)}
+.qpanel.plan .qp-badge{background:color-mix(in srgb,var(--magenta) 16%,transparent);color:var(--magenta)}
+.qpanel.msg .qp-badge{background:var(--green-tint);color:var(--green)}
+.qpanel.resume .qp-badge{background:var(--strip-hi);color:var(--ink2)}
+.qp-hint{font-size:12px;color:var(--ink2)}
+.qp-note{font-size:13px;color:var(--ink2)}
+.qpanel.sent .qp-note{color:var(--green)}
+.qpanel.no-folder .qp-note b{font-weight:500;color:var(--ink);overflow-wrap:anywhere}
+.qp-unsent{font-size:13px;line-height:1.5;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow-y:auto}
+.qp-min{width:28px;height:28px;flex:none;display:grid;place-items:center;font-family:var(--font);font-size:11px;line-height:1;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:8px;cursor:pointer;transition:color .15s,border-color .15s}
+.qp-q{display:flex;flex-direction:column;gap:9px}
+.qp-qtext{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;font-size:16px;font-weight:600;letter-spacing:-.01em;line-height:1.35;color:var(--ink)}
+.qp-chip{font-size:11px;font-weight:500;color:var(--ink2);background:var(--strip-hi);border-radius:8px;padding:2px 7px}
+.qp-multi{font-size:11px;font-weight:400;color:var(--ink3)}
+.qp-opts{display:flex;flex-direction:column;gap:8px}
+.qp-opt{width:100%;display:flex;align-items:flex-start;gap:10px;text-align:left;font-family:var(--font);color:var(--ink);background:var(--strip-hi);border:1px solid transparent;border-radius:12px;padding:13px 16px;cursor:pointer;transition:border-color .15s,background .15s}
+.qp-opt:hover:not(:disabled){border-color:var(--hairline2)}
+.qp-opt.on{background:var(--strip);border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.qp-opt:disabled{cursor:default;opacity:.55}
+.qp-t{flex:1;min-width:0}
+.qp-label{display:block;font-size:15px;font-weight:500;letter-spacing:-.01em;line-height:1.35;color:var(--ink)}
+.qp-desc{display:block;font-size:13px;line-height:1.45;color:var(--ink2);margin-top:2px}
+.qp-key{flex:none;min-width:20px;height:20px;padding:0 5px;display:grid;place-items:center;font-size:11px;color:var(--ink3);background:var(--strip);border:1px solid var(--hairline);border-radius:4px;font-variant-numeric:tabular-nums}
+.qp-opt.on .qp-key{background:var(--strip-hi)}
+.qp-check{flex:none;width:18px;height:18px;margin-top:1px;display:grid;place-items:center;font-size:11px;line-height:1;color:transparent;background:var(--strip);border:1.5px solid var(--hairline2);border-radius:4px}
+.qp-opt.on .qp-check,.qp-otherbox.on .qp-check{background:var(--ink);border-color:var(--ink);color:var(--strip)}
+.qp-otherbox{display:flex;flex-direction:column;background:var(--strip-hi);border:1px solid transparent;border-radius:12px}
+.qp-otherbox .qp-opt{background:transparent;border-color:transparent;box-shadow:none}
+.qp-otherbox.on{background:var(--strip);border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.qp-otherbox.on .qp-other{background:var(--strip-hi);border-color:transparent}
+.qp-otherbox .qp-other{margin:0 16px 14px;width:auto}
+.qp-other,.qp-feedback{width:100%;font-family:var(--font);font-size:13px;color:var(--ink);background:var(--strip);border:1px solid var(--hairline2);border-radius:12px;padding:10px 12px;resize:vertical}
+.qp-other{height:36px;padding:0 12px}
+.qp-other:focus,.qp-feedback:focus{outline:none;border-color:var(--ink3)}
+.qp-token{display:flex;align-items:center;flex-wrap:wrap;gap:10px;background:var(--strip-hi);border-radius:12px;padding:12px 14px}
+.qp-token .qp-other{width:180px}
+.qp-planblock{display:flex;flex-direction:column;gap:8px}
+.qp-planhead{display:flex;align-items:baseline;gap:10px;min-width:0}
+.qp-kick{flex:none;font-size:11px;letter-spacing:.02em;color:var(--ink3)}
+.qp-plantitle{min-width:0;font-size:14px;font-weight:500;letter-spacing:-.01em;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qp-fold{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:6px;font-family:var(--font);font-size:13px;font-weight:500;color:var(--ink2);background:none;border:0;padding:0;cursor:pointer;transition:color .15s}
+.qp-fold:hover{color:var(--ink)}
+.qp-fold .cv{font-size:9px;color:var(--ink3)}
+.qp-plan{position:relative;display:block;width:100%;text-align:left;background:var(--strip-hi);border:0;border-radius:12px;padding:14px 16px;cursor:pointer}
+.qp-plan.clip{max-height:104px;overflow:hidden}
+.qp-plan.clip::after{content:"";position:absolute;left:0;right:0;bottom:0;height:56px;background:linear-gradient(to bottom,transparent,var(--strip-hi))}
+.qp-plan .cmsg-text{font-size:13px;margin-top:0}
+.qp-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.qp-actions.right{justify-content:flex-end}
+.qp-send{height:36px;padding:0 16px;font-family:var(--font);font-size:13px;font-weight:500;color:var(--strip);background:var(--ink);border:0;border-radius:12px;cursor:pointer;transition:opacity .15s}
+.qp-send:hover:not(:disabled){opacity:.88}
+.qp-send:disabled{cursor:default;background:var(--hairline2);color:var(--ink3)}
+.qp-term{height:36px;padding:0 14px;font-family:var(--font);font-size:13px;font-weight:500;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:12px;cursor:pointer;transition:color .15s,border-color .15s}
+.qp-term:hover:not(:disabled){color:var(--ink);border-color:var(--ink3)}
+.qp-suggest{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;max-width:100%;min-height:32px;padding:4px 12px;font-family:var(--font);font-size:13px;color:var(--ink2);text-align:left;background:none;border:1px dashed var(--hairline2);border-radius:12px;cursor:pointer;transition:color .15s,border-color .15s}
+.qp-suggest:hover:not(:disabled){color:var(--ink);border-color:var(--ink3)}
+.qp-suggest:disabled{cursor:default;opacity:.6}
+.qp-suggest kbd{flex:none;font-family:var(--font);font-size:11px;color:var(--ink3);padding:1px 6px;border:1px solid var(--hairline2);border-radius:6px}
+.qp-suggest-text{min-width:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.qp-mic{width:36px;height:36px;flex:none;display:grid;place-items:center;font-family:var(--font);font-size:13px;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:12px;cursor:pointer;transition:color .15s,border-color .15s,background .15s}
+.qp-mic:hover:not(:disabled){color:var(--ink);border-color:var(--ink3)}
+.qp-mic:disabled{cursor:default;opacity:.45}
+.qp-mic.rec{color:var(--on-accent);background:var(--red);border-color:transparent;animation:qpulse 1.4s ease-in-out infinite}
+.chat-foot{display:flex;align-items:center;gap:12px;padding:10px 24px;border-top:1px solid var(--hairline);font-size:12px;color:var(--ink2);flex:none}
+.chat-live{display:flex;align-items:center;gap:8px}
+.chat-live i{width:7px;height:7px;flex:none;border-radius:999px;background:var(--green-solid)}
+.chat-count{margin-left:auto;font-variant-numeric:tabular-nums}
+.chat-foot .seg{flex:none}
+.chat-foot .seg>button{padding:4px 10px;font-size:11px}
+.phone .chat-back{padding:0}
+.phone .chat{width:100%;max-width:none;height:100%;max-height:100%;border-radius:0;box-shadow:none}
+.phone .chat-head{padding:13px 14px;gap:8px}
+.phone .chat-title{font-size:15px}
+.phone .chat-head:has(>.ag-pill.gone){flex-wrap:wrap;row-gap:4px}
+.phone .chat-head:has(>.ag-pill.gone)>.chat-title{flex:1 1 0}
+.phone .chat-head:has(>.ag-pill.gone)>.spacer{order:1;flex:0 0 100%}
+.phone .chat-head:has(>.ag-pill.gone)>.proj-pill,.phone .chat-head>.ag-pill.gone{order:2}
+.phone .chat-x{width:40px;height:40px}
+.phone .chat-desktop{height:40px}
+.phone .chat-split{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+.phone .chat-side{gap:10px;padding:10px 14px;overflow:visible;background:var(--strip);border-right:0;border-bottom:1px solid var(--hairline)}
+.phone .chat-side .kv{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;padding:0;background:none;border-radius:0}
+.phone .chat-side .kv .k{font-size:11px}
+.phone .chat-side .kv .v{margin-top:0}
+.phone .chat-side .kv .v .metric{font-size:16px}
+.phone .chat-side .kv .track{flex-basis:100%;height:4px;margin-top:6px}
+.phone .chat-side .tasks-kv .k,.phone .task-status{display:none}
+.phone .chat-side .tasks-kv.folded .task-list{display:none}
+.phone .chat-side .pr-kv.folded .pr-rows{display:none}
+body{margin:0;background:var(--board);color:var(--ink);font:16px/1.55 var(--font);overflow-x:clip}
+main{max-width:1240px;margin:auto;padding:32px 16px 72px}h1{font-size:34px;line-height:1.1;margin:0 0 10px;letter-spacing:-.02em}h2{font-size:22px;margin:56px 0 4px;letter-spacing:-.01em}p{max-width:70ch;margin:0 0 18px;color:var(--ink2)}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) 375px;gap:24px;align-items:start}.pair>*{min-width:0}
+.chat{animation:none;width:100%;max-height:none;border:1px solid var(--hairline2);box-shadow:none}.phone .chat{border-radius:24px;max-height:none}
+.chat-split{min-height:0}.chat-body{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:20px;background:var(--strip);padding:22px 24px}.qpanel .md-link{font-size:13px}.chat-body::after{display:none}.phone .chat-body{padding:16px 14px}.phone .f.wide{display:none}
+.phone .chat-facts{display:none}.fill{height:100%;background:var(--green-solid);border-radius:8px}
+.phone .qpanel{padding:14px}.cmsg-tool,.cmsg-plan{margin-top:10px;font-size:12px;color:var(--ink2)}.cmsg-tool .tool{color:var(--ink)}
+button{font-family:var(--font)}.qp-term{height:36px;padding:0 14px;font-size:13px;color:var(--ink2);background:none;border:1px solid var(--hairline2);border-radius:12px;cursor:pointer}
+.qpanel.task .qp-badge,.tcard .qp-badge{background:var(--green-tint);color:var(--green)}.qp-hint b{font-weight:600;color:var(--ink)}
+.qpanel.min{align-items:center}.one{min-width:0}.qp-hint.one{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sm{height:30px;padding:0 12px;font-size:12px;border-radius:10px}
+.tcard{display:flex;flex-direction:column;gap:10px;margin-top:12px;border:1px solid var(--hairline2);border-radius:16px;padding:16px}
+.scard .st{font-size:13px;font-weight:600;line-height:1.35;margin-top:6px}.scard .sd{font-size:11px;color:var(--ink3);margin:3px 0 10px;overflow-wrap:anywhere}.phone .scard>*{flex:1 1 100%}
+.states{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px}figure{margin:0;min-width:0}figcaption{font-size:14px;color:var(--ink2);margin-top:10px}figcaption b{color:var(--ink)}.chat.one{border-radius:16px}
+.board2{display:grid;gap:10px}.srow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:var(--strip);border-radius:16px;padding:16px 18px}.srow i{width:8px;height:8px;border-radius:9px;background:var(--green-solid)}.qp-badge.amber{background:var(--amber-tint);color:var(--amber-ink)}
+@media(max-width:900px){.pair{grid-template-columns:minmax(0,1fr)}.desk{overflow-x:auto}.desk .chat{min-width:680px}.phone{max-width:375px}}
+</style></head><body><main>
+<h1>Suggested task in the chat drawer</h1>
+<p>Three places for the card, each at desktop and phone width. In all of them, Start session launches the brief from the dashboard. Names are samples.</p>
+<section id="now"><h2>Now</h2><p>The proposal is a bare tool line. Once the reply window closes, the question is plain text with no buttons.</p><div class="pair"><div class="desk"><div class="chat" style="height:420px"><div class="chat-head"><span class="chat-title">Invoice export design</span><span class="proj-pill">billing-api</span><span class="spacer"></span><span class="chat-x">✕</span></div>
+<div class="chat-split"><div class="chat-side"><div class="kv"><div class="k">Context</div><div class="v"><span class="metric">41%</span></div><div class="track"><div class="fill" style="width:41%"></div></div></div>
+<div class="chat-facts"><div class="f wide"><span>Project</span><b>billing-api</b></div><div class="f"><span>Branch</span><b>feat/invoice-export</b></div><div class="f"><span>Model</span><b>Opus</b></div><div class="f"><span>Surface</span><b>desktop</b></div></div></div><div class="chat-col"><div class="chat-stack"><div class="chat-body"><div class="cmsg assistant"><div class="cmsg-head"><span class="cmsg-role">claude</span><span class="cmsg-ts">14:41</span></div>
+<div class="cmsg-text"><div class="md"><p class="md-p" style="margin:0">The invoice export spec and plan are reviewed and committed. Nothing is built or pushed yet.</p><p class="md-p" style="margin:0">The build needs a fresh session, so I proposed one.</p></div></div><div class="cmsg-tool"><span class="tool">mcp__ccd_session__start_session</span> <span class="det"></span></div><details open class="cmsg-plan"><summary><span class="tool">mcp__ccd_turn__wrap_up</span> <span class="det">suggested next steps</span></summary><div class="cmsg-text"><b>Start the build session?</b><br>• <b>Start the build</b> (Recommended)</div></details></div></div><div class="chat-pinned" style="position:static"></div></div>
+<div class="chat-foot"><span class="chat-live"><i></i> live</span><span class="chat-count">22 shown</span></div></div></div></div></div><div class="phone"><div class="chat" style="height:480px"><div class="chat-head"><span class="chat-title">Invoice export design</span><span class="proj-pill">billing-api</span><span class="spacer"></span><span class="chat-x">✕</span></div>
+<div class="chat-split"><div class="chat-side"><div class="kv"><div class="k">Context</div><div class="v"><span class="metric">41%</span></div><div class="track"><div class="fill" style="width:41%"></div></div></div>
+<div class="chat-facts"><div class="f wide"><span>Project</span><b>billing-api</b></div><div class="f"><span>Branch</span><b>feat/invoice-export</b></div><div class="f"><span>Model</span><b>Opus</b></div><div class="f"><span>Surface</span><b>desktop</b></div></div></div><div class="chat-col"><div class="chat-stack"><div class="chat-body"><div class="cmsg assistant"><div class="cmsg-head"><span class="cmsg-role">claude</span><span class="cmsg-ts">14:41</span></div>
+<div class="cmsg-text"><div class="md"><p class="md-p" style="margin:0">The invoice export spec and plan are reviewed and committed. Nothing is built or pushed yet.</p><p class="md-p" style="margin:0">The build needs a fresh session, so I proposed one.</p></div></div><div class="cmsg-tool"><span class="tool">mcp__ccd_session__start_session</span> <span class="det"></span></div><details open class="cmsg-plan"><summary><span class="tool">mcp__ccd_turn__wrap_up</span> <span class="det">suggested next steps</span></summary><div class="cmsg-text"><b>Start the build session?</b><br>• <b>Start the build</b> (Recommended)</div></details></div></div><div class="chat-pinned" style="position:static"></div></div>
+<div class="chat-foot"><span class="chat-live"><i></i> live</span><span class="chat-count">22 shown</span></div></div></div></div></div></div></section>
+<section id="a"><h2>A. Pinned panel (recommended)</h2><p>It sits where questions and plans already wait for you, so it stays in view however long the chat is. It takes the most height, and the – button folds it to one line.</p><div class="pair"><div class="desk"><div class="chat" style="height:600px"><div class="chat-head"><span class="chat-title">Invoice export design</span><span class="proj-pill">billing-api</span><span class="spacer"></span><span class="chat-x">✕</span></div>
+<div class="chat-split"><div class="chat-side"><div class="kv"><div class="k">Context</div><div class="v"><span class="metric">41%</span></div><div class="track"><div class="fill" style="width:41%"></div></div></div>
+<div class="chat-facts"><div class="f wide"><span>Project</span><b>billing-api</b></div><div class="f"><span>Branch</span><b>feat/invoice-export</b></div><div class="f"><span>Model</span><b>Opus</b></div><div class="f"><span>Surface</span><b>desktop</b></div></div></div><div class="chat-col"><div class="chat-stack"><div class="chat-body"><div class="cmsg assistant"><div class="cmsg-head"><span class="cmsg-role">claude</span><span class="cmsg-ts">14:41</span></div>
+<div class="cmsg-text"><div class="md"><p class="md-p" style="margin:0">The invoice export spec and plan are reviewed and committed. Nothing is built or pushed yet.</p><p class="md-p" style="margin:0">The build needs a fresh session, so I proposed one.</p></div></div></div></div><div class="chat-pinned" style="position:static"><div class="qpanel task"><div class="qp-head"><span class="qp-badge">suggested task</span><span class="qp-hint">runs as its own session</span><span class="spacer"></span><span class="qp-min">–</span></div>
+<div class="qp-qtext">Build invoice export from its plan</div>
+<div class="qp-plan clip"><div class="cmsg-text">/autopilot build docs/plans/invoice-export.md<br><br>Work in this worktree, on its branch. The spec and plan are reviewed and committed, so do not review them again. Run all eight tasks in order, then one final review of the whole branch.</div></div>
+<div class="qp-hint">in <b>billing-api</b> · .worktrees/invoice-export</div><div class="qp-actions"><button class="qp-send">start session</button><button class="qp-term">do it here</button><button class="qp-term">hide</button></div></div></div></div>
+<div class="chat-foot"><span class="chat-live"><i></i> live</span><span class="chat-count">22 shown</span></div></div></div></div></div><div class="phone"><div class="chat" style="height:700px"><div class="chat-head"><span class="chat-title">Invoice export design</span><span class="proj-pill">billing-api</span><span class="spacer"></span><span class="chat-x">✕</span></div>
+<div class="chat-split"><div class="chat-side"><div class="kv"><div class="k">Context</div><div class="v"><span class="metric">41%</span></div><div class="track"><div class="fill" style="width:41%"></div></div></div>
+<div class="chat-facts"><div class="f wide"><span>Project</span><b>billing-api</b></div><div class="f"><span>Branch</span><b>feat/invoice-export</b></div><div class="f"><span>Model</span><b>Opus</b></div><div class="f"><span>Surface</span><b>desktop</b></div></div></div><div class="chat-col"><div class="chat-stack"><div class="chat-body"><div class="cmsg assistant"><div class="cmsg-head"><span class="cmsg-role">claude</span><span class="cmsg-ts">14:41</span></div>
+<div class="cmsg-text"><div class="md"><p class="md-p" style="margin:0">The invoice export spec and plan are reviewed and committed. Nothing is built or pushed yet.</p><p class="md-p" style="margin:0">The build needs a fresh session, so I proposed one.</p></div></div></div></div><div class="chat-pinned" style="position:static"><div class="qpanel task"><div class="qp-head"><span class="qp-badge">suggested task</span><span class="qp-hint">runs as its own session</span><span class="spacer"></span><span class="qp-min">–</span></div>
+<div class="qp-qtext">Build invoice export from its plan</div>
+<div class="qp-plan clip"><div class="cmsg-text">/autopilot build docs/plans/invoice-export.md<br><br>Work in this worktree, on its branch. The spec and plan are reviewed and committed, so do not review them again. Run all eight tasks in order, then one final review of the whole branch.</div></div>
+<div class="qp-hint">in <b>billing-api</b> · .worktrees/invoice-export</div><div class="qp-actions"><button class="qp-send">start session</button><button class="qp-term">do it here</button><button class="qp-term">hide</button></div></div></div></div>
+<div class="chat-foot"><span class="chat-live"><i></i> live</span><span class="chat-count">22 shown</span></div></div></div></div></div></div></section>
+<section id="b"><h2>B. Card in the chat, with a strip</h2><p>The card stays at the point where it was proposed. Once you scroll away, a one-line strip keeps it reachable. It takes less height, but there are two things to look at.</p><div class="pair"><div class="desk"><div class="chat" style="height:560px"><div class="chat-head"><span class="chat-title">Invoice export design</span><span class="proj-pill">billing-api</span><span class="spacer"></span><span class="chat-x">✕</span></div>
+<div class="chat-split"><div class="chat-side"><div class="kv"><div class="k">Context</div><div class="v"><span class="metric">41%</span></div><div class="track"><div class="fill" style="width:41%"></div></div></div>
+<div class="chat-facts"><div class="f wide"><span>Project</span><b>billing-api</b></div><div class="f"><span>Branch</span><b>feat/invoice-export</b></div><div class="f"><span>Model</span><b>Opus</b></div><div class="f"><span>Surface</span><b>desktop</b></div></div></div><div class="chat-col"><div class="chat-stack"><div class="chat-body"><div class="cmsg assistant"><div class="cmsg-head"><span class="cmsg-role">claude</span><span class="cmsg-ts">14:41</span></div>
+<div class="cmsg-text"><div class="md"><p class="md-p" style="margin:0">The invoice export spec and plan are reviewed and committed. Nothing is built or pushed yet.</p><p class="md-p" style="margin:0">The build needs a fresh session, so I proposed one.</p></div></div><div class="tcard"><div class="qp-head"><span class="qp-badge">suggested task</span></div><div class="qp-qtext">Build invoice export from its plan</div><div class="qp-hint">/autopilot build docs/plans/invoice-export.md</div><div class="qp-hint">in <b>billing-api</b> · .worktrees/invoice-export</div><div class="qp-actions"><button class="qp-send">start session</button><button class="qp-term">do it here</button><button class="qp-term">hide</button></div></div></div></div><div class="chat-pinned" style="position:static"><div class="qpanel task min"><span class="qp-badge">suggested task</span><span class="qp-hint one">Build invoice export from its plan</span><button class="qp-send sm">start</button></div></div></div>
+<div class="chat-foot"><span class="chat-live"><i></i> live</span><span class="chat-count">22 shown</span></div></div></div></div></div><div class="phone"><div class="chat" style="height:640px"><div class="chat-head"><span class="chat-title">Invoice export design</span><span class="proj-pill">billing-api</span><span class="spacer"></span><span class="chat-x">✕</span></div>
+<div class="chat-split"><div class="chat-side"><div class="kv"><div class="k">Context</div><div class="v"><span class="metric">41%</span></div><div class="track"><div class="fill" style="width:41%"></div></div></div>
+<div class="chat-facts"><div class="f wide"><span>Project</span><b>billing-api</b></div><div class="f"><span>Branch</span><b>feat/invoice-export</b></div><div class="f"><span>Model</span><b>Opus</b></div><div class="f"><span>Surface</span><b>desktop</b></div></div></div><div class="chat-col"><div class="chat-stack"><div class="chat-body"><div class="cmsg assistant"><div class="cmsg-head"><span class="cmsg-role">claude</span><span class="cmsg-ts">14:41</span></div>
+<div class="cmsg-text"><div class="md"><p class="md-p" style="margin:0">The invoice export spec and plan are reviewed and committed. Nothing is built or pushed yet.</p><p class="md-p" style="margin:0">The build needs a fresh session, so I proposed one.</p></div></div><div class="tcard"><div class="qp-head"><span class="qp-badge">suggested task</span></div><div class="qp-qtext">Build invoice export from its plan</div><div class="qp-hint">/autopilot build docs/plans/invoice-export.md</div><div class="qp-hint">in <b>billing-api</b> · .worktrees/invoice-export</div><div class="qp-actions"><button class="qp-send">start session</button><button class="qp-term">do it here</button><button class="qp-term">hide</button></div></div></div></div><div class="chat-pinned" style="position:static"><div class="qpanel task min"><span class="qp-badge">suggested task</span><span class="qp-hint one">Build invoice export from its plan</span><button class="qp-send sm">start</button></div></div></div>
+<div class="chat-foot"><span class="chat-live"><i></i> live</span><span class="chat-count">22 shown</span></div></div></div></div></div></div></section>
+<section id="c"><h2>C. Side card</h2><p>It sits in the left column with the PR card. The chat is untouched, but the card is easy to miss, and on a phone it pushes the chat down.</p><div class="pair"><div class="desk"><div class="chat" style="height:480px"><div class="chat-head"><span class="chat-title">Invoice export design</span><span class="proj-pill">billing-api</span><span class="spacer"></span><span class="chat-x">✕</span></div>
+<div class="chat-split"><div class="chat-side"><div class="kv"><div class="k">Context</div><div class="v"><span class="metric">41%</span></div><div class="track"><div class="fill" style="width:41%"></div></div></div><div class="kv scard"><div class="k">Suggested task</div><div class="st">Build invoice export from its plan</div><div class="sd">.worktrees/invoice-export</div><div class="qp-actions"><button class="qp-send sm">start session</button><button class="qp-term sm">read brief</button></div></div>
+<div class="chat-facts"><div class="f wide"><span>Project</span><b>billing-api</b></div><div class="f"><span>Branch</span><b>feat/invoice-export</b></div><div class="f"><span>Model</span><b>Opus</b></div><div class="f"><span>Surface</span><b>desktop</b></div></div></div><div class="chat-col"><div class="chat-stack"><div class="chat-body"><div class="cmsg assistant"><div class="cmsg-head"><span class="cmsg-role">claude</span><span class="cmsg-ts">14:41</span></div>
+<div class="cmsg-text"><div class="md"><p class="md-p" style="margin:0">The invoice export spec and plan are reviewed and committed. Nothing is built or pushed yet.</p><p class="md-p" style="margin:0">The build needs a fresh session, so I proposed one.</p></div></div></div></div><div class="chat-pinned" style="position:static"></div></div>
+<div class="chat-foot"><span class="chat-live"><i></i> live</span><span class="chat-count">22 shown</span></div></div></div></div></div><div class="phone"><div class="chat" style="height:560px"><div class="chat-head"><span class="chat-title">Invoice export design</span><span class="proj-pill">billing-api</span><span class="spacer"></span><span class="chat-x">✕</span></div>
+<div class="chat-split"><div class="chat-side"><div class="kv"><div class="k">Context</div><div class="v"><span class="metric">41%</span></div><div class="track"><div class="fill" style="width:41%"></div></div></div><div class="kv scard"><div class="k">Suggested task</div><div class="st">Build invoice export from its plan</div><div class="sd">.worktrees/invoice-export</div><div class="qp-actions"><button class="qp-send sm">start session</button><button class="qp-term sm">read brief</button></div></div>
+<div class="chat-facts"><div class="f wide"><span>Project</span><b>billing-api</b></div><div class="f"><span>Branch</span><b>feat/invoice-export</b></div><div class="f"><span>Model</span><b>Opus</b></div><div class="f"><span>Surface</span><b>desktop</b></div></div></div><div class="chat-col"><div class="chat-stack"><div class="chat-body"><div class="cmsg assistant"><div class="cmsg-head"><span class="cmsg-role">claude</span><span class="cmsg-ts">14:41</span></div>
+<div class="cmsg-text"><div class="md"><p class="md-p" style="margin:0">The invoice export spec and plan are reviewed and committed. Nothing is built or pushed yet.</p><p class="md-p" style="margin:0">The build needs a fresh session, so I proposed one.</p></div></div></div></div><div class="chat-pinned" style="position:static"></div></div>
+<div class="chat-foot"><span class="chat-live"><i></i> live</span><span class="chat-count">22 shown</span></div></div></div></div></div></div></section>
+<section id="states"><h2>The other states</h2><p>Drawn in A. B and C would use the same wording.</p><div class="states"><figure><div class="chat one"><div class="chat-pinned" style="position:static"><div class="qpanel task min"><span class="qp-badge">started</span><span class="qp-hint one">Build invoice export from its plan</span><a class="md-link" href="#states">open chat</a></div></div></div><figcaption><b>Started here</b> After Start. The link opens the new session in this drawer.</figcaption></figure><figure><div class="chat one"><div class="chat-pinned" style="position:static"><div class="qpanel task min"><span class="qp-badge">started in the app</span><span class="qp-hint one">Build invoice export from its plan</span><a class="md-link" href="#states">open chat</a></div></div></div><figcaption><b>Started in the app</b> The transcript records this, so the card changes by itself.</figcaption></figure><figure><div class="chat one"><div class="chat-pinned" style="position:static"><div class="qpanel task min"><span class="qp-badge">suggested task</span><span class="qp-hint one">Fix the two timing-dependent tests</span><button class="qp-send sm">start</button></div><div class="qpanel task min"><span class="qp-badge">suggested task</span><span class="qp-hint one">Split the importer into modules</span><button class="qp-send sm">start</button></div><div class="qpanel task"><div class="qp-head"><span class="qp-badge">suggested task</span><span class="qp-hint">runs as its own session</span><span class="spacer"></span><span class="qp-min">–</span></div>
+<div class="qp-qtext">Build invoice export from its plan</div>
+<div class="qp-plan clip"><div class="cmsg-text">/autopilot build docs/plans/invoice-export.md<br><br>Work in this worktree, on its branch. The spec and plan are reviewed and committed, so do not review them again. Run all eight tasks in order, then one final review of the whole branch.</div></div>
+<div class="qp-hint">in <b>billing-api</b> · .worktrees/invoice-export</div><div class="qp-actions"><button class="qp-send">start session</button><button class="qp-term">hide</button></div></div></div></div><figcaption><b>Several at once</b> A turn can propose up to three. The newest is open, the others are one line each.</figcaption></figure><figure><div class="chat one"><div class="chat-pinned" style="position:static"><div class="qpanel resume"><div class="qp-head"><span class="qp-badge">waiting in the app</span><span class="qp-hint">the reply window closed at 14:51, so answer this one in the desktop app</span></div><div class="qp-qtext">Start the build session?</div><div class="qp-opts"><button class="qp-opt" disabled><span class="qp-t"><span class="qp-label">Start the build</span></span></button></div></div></div></div><figcaption><b>Reply window closed</b> The next-step box stays readable after ten minutes, and says where to answer.</figcaption></figure><figure><div class="chat one"><div class="chat-pinned" style="position:static"><div class="qpanel task"><div class="qp-head"><span class="qp-badge">suggested task</span><span class="qp-hint">runs as its own session</span></div><div class="qp-qtext">Fix the two timing-dependent tests</div><div class="qp-hint">in a new worktree of <b>billing-api</b></div><div class="qp-actions"><button class="qp-send">start session</button><button class="qp-term">hide</button></div></div></div></div><figcaption><b>Wants its own worktree</b> About half of all proposals ask for this. The folder line says so before you start.</figcaption></figure></div></section>
+<section id="more"><h2>Larger option: show it on the Sessions page too</h2><p>A pill on every session that has a task nobody has started, so you can find one without opening each chat. It adds work to every poll, so I would leave it for later.</p><div class="board2"><div class="srow"><i></i><b>Invoice export design</b><span class="proj-pill">billing-api</span><span class="spacer"></span><span class="qp-badge amber">1 task to start</span></div><div class="srow"><i></i><b>Importer cleanup</b><span class="proj-pill">ledger-web</span><span class="spacer"></span><span class="qp-badge amber">2 tasks to start</span></div><div class="srow"><i></i><b>Weekly report</b><span class="proj-pill">reports</span><span class="spacer"></span></div></div></section>
+</main></body></html>
