@@ -3685,3 +3685,17 @@ button.chip[aria-pressed="true"]{color:var(--ink);background:var(--strip-hi)}
   .rtn-runrow{grid-template-columns:20px 56px minmax(120px,1.2fr) 120px 64px 56px 64px 136px;gap:8px 12px;padding:11px 20px}
   .rtn-runrow.rtn-head{display:grid}
 }
+
+/* ── the suggested task ───────────────────────────────────────────────────────
+   One more of the pinned panels (`.qpanel`): a task the session proposed for a
+   session of its own. Open it is a panel, otherwise one line. */
+.qpanel.task .qp-badge{background:var(--green-tint);color:var(--green)}
+.qpanel.task .qp-hint{overflow-wrap:anywhere}
+.qpanel.task .qp-hint b{font-weight:600;color:var(--ink)}
+.qpanel.task .qp-planhead .qp-qtext{min-width:0;overflow-wrap:anywhere}
+/* Measured from the top, so a brief of one or two lines is not under the fade meant for a clipped one. */
+.qpanel.task .qp-plan.clip::after{top:48px;bottom:auto}
+/* On the one line the title gives way; the badge, `start` and `open chat` never do. */
+.qp-hint.one{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qpanel.task.min .md-link{flex:none;font-size:13px}
+.qpanel.min .qp-send.sm{flex:none;height:30px;padding:0 12px;font-size:12px;border-radius:10px}

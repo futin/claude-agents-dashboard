@@ -12,22 +12,25 @@ export const SessionLinks = createContext<{
 
 const SESSION_HREF_RE = /^#(local_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
-/** A link; one to another session goes to the dashboard's own address for it, or stays plain text when nothing knows the session. */
-function Link({ href, children }: { href: string; children: ReactNode }) {
+/** Anchor to a session's chat: the drawer around it shows the chat itself, and where it may not, the browser opens the dashboard's own address for it. */
+export function SessionLink({ id, children }: { id: string; children: ReactNode }) {
   const sessions = useContext(SessionLinks);
-  const localId = sessions && SESSION_HREF_RE.exec(href)?.[1];
-  const anchor = (to: string, onClick?: (e: MouseEvent) => void) => (
-    <a className="md-link" href={to} target="_blank" rel="noreferrer noopener" onClick={onClick}>{children}</a>
-  );
-  if (!localId) return anchor(href);
-  const id = sessions.idOf(localId);
-  if (id === null) return <span>{children}</span>;
-  return anchor(`?session=${id}`, e => {
+  const onClick = (e: MouseEvent) => {
     // A modified or middle click asks the browser for a tab or a window of its own.
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     // Refused: the browser follows the address in a new tab, and this chat keeps what it holds.
-    if (sessions.open(id)) e.preventDefault();
-  });
+    if (sessions?.open(id)) e.preventDefault();
+  };
+  return <a className="md-link" href={`?session=${id}`} target="_blank" rel="noreferrer noopener" onClick={onClick}>{children}</a>;
+}
+
+/** A link; one to another session goes to that session's chat, or stays plain text when nothing knows the session. */
+function Link({ href, children }: { href: string; children: ReactNode }) {
+  const sessions = useContext(SessionLinks);
+  const localId = sessions && SESSION_HREF_RE.exec(href)?.[1];
+  if (!localId) return <a className="md-link" href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+  const id = sessions.idOf(localId);
+  return id === null ? <span>{children}</span> : <SessionLink id={id}>{children}</SessionLink>;
 }
 
 /** Inline spans → elements. Recursive for strong/em/link children. */

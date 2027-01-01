@@ -12,9 +12,13 @@ import type { Session, SessionsResponse } from '../../../shared/types';
  * launch, so that payload's `launching` cannot list the id, and a `404` judged against it would disarm a launch whose transcript is simply not written
  * yet. The next payload lists it, and its `404` is `keep`. With `status` — a failed fetch's HTTP status, or `'error'` for a thrown one — it judges the answer: a `404` for an id not in
  * `data.launching` means the session does not exist, so `clear` disarms `chatId`; a `404` for a launch whose transcript is not on disk yet, and any
- * other failure, is `keep`, and the next payload retries.
+ * other failure, is `keep`, and the next payload retries. `named` says the server itself gave this id out a moment ago ({@link NAMED_CHAT_MS}): its
+ * transcript may not be written yet, and no launch of this server's lists a session the desktop app started, so that `404` is `keep` too.
  */
 export type ChatRowAction = 'none' | 'fetch' | 'keep' | 'clear';
+
+/** How long an id the server gave out is waited for. Past it the session is taken for one that never began. */
+export const NAMED_CHAT_MS = 2 * 60_000;
 
 export function chatRowAction(input: {
   chatId: string | null;
@@ -22,10 +26,12 @@ export function chatRowAction(input: {
   fetchedId: string | null;
   fresh: boolean;
   status?: number | 'error';
+  named?: boolean;
 }): ChatRowAction {
-  const { chatId, data, fetchedId, fresh, status } = input;
+  const { chatId, data, fetchedId, fresh, status, named } = input;
   if (status !== undefined) {
     if (status !== 404) return 'keep';
+    if (named) return 'keep';
     return (data?.launching ?? []).some(l => l.sessionId === chatId) ? 'keep' : 'clear';
   }
   if (!chatId || !data || !fresh) return 'none';

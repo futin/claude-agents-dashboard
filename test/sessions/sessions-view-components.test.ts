@@ -8,7 +8,7 @@ import { createElement as h } from 'react';
 import { account, accountsOf, limits } from '../accounts-fixture.js';
 import { $, click, installDom, json, render, settle, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
 import { sessions as FIXTURE, SESSION_IDS } from '../visual/fixtures/sessions.js';
-import type { AccountsResponse, ProjectRef, Session, SessionsResponse } from '../../shared/types.js';
+import type { AccountsResponse, ProjectRef, Session, SessionsResponse, TaskProposal } from '../../shared/types.js';
 
 const LAUNCHED = 'aaaaaaaa-1111-4222-8333-444444444444';
 const SECOND = 'bbbbbbbb-1111-4222-8333-444444444444';
@@ -19,6 +19,7 @@ interface Serve {
   payload?: (url: string) => SessionsResponse | Promise<SessionsResponse>;
   spawn?: Handler;
   row?: Handler;
+  proposals?: TaskProposal[];
   spawnAvailable?: boolean;
   accounts?: AccountsResponse;
 }
@@ -54,6 +55,7 @@ export async function run(): Promise<number> {
       const id = path.split('/')[3];
       if (path.endsWith('/chat')) return { id, messages: [], cursor: 0, headOffset: 0, hasMore: false };
       if (path.endsWith('/question') || path.endsWith('/plan') || path.endsWith('/message')) return { id, pending: null };
+      if (path.endsWith('/proposals')) return { id, proposals: o.proposals ?? [] };
       if (path.endsWith('/pr')) return { id, pr: null };
       return json({}, 404);
     });
@@ -299,6 +301,49 @@ export async function run(): Promise<number> {
       assert.strictEqual(rowCalls().length, 3, 'cleared: no more fetches');
       assert.ok(m.container.querySelector('aside.chat') === null);
       await m.unmount();
+    }));
+
+    tally(await test('open chat on a started task before its transcript exists: the chat opens by itself later; a session that never comes is given up', async () => {
+      fresh();
+      const local: Session = { ...rowFor('local-1'), surface: 'local', status: 'idle' };
+      const proposals: TaskProposal[] = [{
+        taskId: 'task_0000000a', title: 'Build invoice export', brief: 'Build it.', proposedAt: '2027-01-01T10:00:00.000Z', project: 'billing-api', folder: null,
+        newWorktree: false, baseNote: null, state: 'started', startedIn: 'app', sessionId: LAUNCHED, startError: null, blocked: null
+      }];
+      let written = false;
+      // Started in the app, so no launch of this server's lists it.
+      serve({ payload: () => copy({ sessions: [local], launching: [] }), proposals, row: () => (written ? rowFor(LAUNCHED) : json({}, 404)) });
+      const openIt = async (m: Mounted) => {
+        await until(() => m.container.querySelector('.board .bcard') !== null, 'the board');
+        await click($(m.container, '.board .bcard .bfoot > .cbtn'));
+        await until(() => m.container.querySelector('aside.chat .qpanel.task a.md-link') !== null, 'the started line');
+        await click($(m.container, 'aside.chat .qpanel.task a.md-link'));
+      };
+      const m = await mount();
+      await openIt(m);
+      await dom.tick();
+      await dom.tick();
+      assert.strictEqual(rowCalls().length, 2, 'asked again after a 404');
+      written = true;
+      await dom.tick();
+      await until(() => m.container.querySelector('aside.chat') !== null, 'the chat');
+      assert.strictEqual($(m.container, '.chat-title').textContent, 'Launched one');
+      await m.unmount();
+
+      written = false;
+      const n = await mount();
+      await openIt(n);
+      const realNow = Date.now;
+      try {
+        Date.now = () => realNow() + 10 * 60_000;
+        await dom.tick();
+        const asked = rowCalls().length;
+        await dom.tick();
+        assert.strictEqual(rowCalls().length, asked, 'given up');
+      } finally {
+        Date.now = realNow;
+      }
+      await n.unmount();
     }));
 
     tally(await test('the row fetch: a thrown fetch keeps the launch armed; a tick while one is out does not start a second', async () => {

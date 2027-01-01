@@ -8,6 +8,7 @@ import PlanPanel from './PlanPanel';
 import MessagePanel from './MessagePanel';
 import { ContinueOn } from './ContinueOn';
 import ResumePanel from './ResumePanel';
+import TaskPanel from './TaskPanel';
 import TakeRow from './TakeRow';
 import UnsentNote from './UnsentNote';
 import { TasksCard } from './TasksCard';
@@ -23,6 +24,7 @@ import { usePendingQuestion } from '../hooks/usePendingQuestion';
 import { usePendingPlan } from '../hooks/usePendingPlan';
 import { usePullRequest } from '../hooks/usePullRequest';
 import { usePendingMessage } from '../hooks/usePendingMessage';
+import { useTaskProposals } from '../hooks/useTaskProposals';
 import { useSpawn } from '../hooks/useSpawn';
 import { usePersistedState } from '../hooks/usePersistedState';
 import { useSettings } from '../hooks/useSettings';
@@ -43,6 +45,7 @@ import { folderPill, surfacePill } from '../lib/surface';
 import { ctxWarn } from '../lib/contextWarn';
 import { isAgentTool } from '../lib/agentTool';
 import { copyText } from '../lib/clipboard';
+import { doItHereText } from '../lib/taskProposals';
 import { followsAfterScroll, scrollAnchor } from '../lib/chatScroll';
 import type { ChatMessage, Session, SuggestionSource } from '../../../shared/types';
 
@@ -165,6 +168,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const plan = usePendingPlan(session.id);
   const pullRequest = usePullRequest(session.id);
   const message = usePendingMessage(session.id);
+  // Only the desktop app gives a session the tool that proposes a task, and its sessions read `local`.
+  const tasks = useTaskProposals(session.id, session.surface === 'local');
   const holds = { question: !!question.pending, plan: !!plan.pending, message: !!message.pending };
   const showStillRunning = stillRunningNote(session, holds);
   const handOver = handOverState(session, holds, desktopAvailable);
@@ -247,6 +252,13 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const [asides, setAsides] = useState<readonly string[]>([]);
   const onAside = (text: string) => setAsides(cur => [...cur, text]);
   useEffect(() => { onDraft.aside(asides.length > 0); }, [asides, onDraft]);
+  const onDoHere = (title: string) => {
+    // As a next-step tap does: a text nobody typed is replaced, a typed one is set aside.
+    const typed = followUp.trim() !== '' && !nextStep?.choices.some(c => c.reply === followUp) && !tasks.proposals.some(p => doItHereText(p.title) === followUp);
+    if (typed) onAside(followUp);
+    setFollowUp(doItHereText(title));
+    pinnedRef.current?.querySelector<HTMLTextAreaElement>('.qpanel.msg .qp-feedback, .qpanel.resume .qp-feedback')?.focus();
+  };
   // A window that ended on a terminal session, a hand-over to the desktop app or a session at work leaves no box for the follow-up, so a note shows it (#945).
   const strandedFollowUp = followUp.trim() !== '' && !canResume && !replyDraftHeld(message.pending, message.phase, followUp);
   // The follow-up counts on its own: a panel reports it only while its box shows, and the note above is there when none does.
@@ -482,6 +494,11 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                       session and a session can only be parked on one thing at a time, so
                       in practice only one of these ever renders. */}
                   <PlanPanel state={plan} onDraft={onDraft.plan} />
+
+                  <TaskPanel
+                    state={tasks} crowded={holds.question || holds.plan || holds.message}
+                    onDoHere={composerShown ? onDoHere : null} composerBusy={message.phase === 'submitting'}
+                  />
 
                   {asides.length > 0 && <UnsentNote texts={asides} onDiscard={() => setAsides([])} />}
                   {strandedFollowUp && <UnsentNote texts={[followUp]} onDiscard={() => setFollowUp('')} />}

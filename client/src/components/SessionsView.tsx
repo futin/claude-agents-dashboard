@@ -11,7 +11,7 @@ import { SplitView } from './sessions/SplitView';
 import { TilesView } from './sessions/TilesView';
 import { TriageView } from './sessions/TriageView';
 import { filterAccount, onAccount, pickedAccount } from '../lib/accounts';
-import { chatDrawerSession, chatRowAction, liveFallbackId } from '../lib/chatRow';
+import { NAMED_CHAT_MS, chatDrawerSession, chatRowAction, liveFallbackId } from '../lib/chatRow';
 import { deepLinkSession } from '../lib/deepLink';
 import { pollFetch } from '../lib/pollSeq';
 import { useAccounts } from '../hooks/useAccounts';
@@ -104,6 +104,12 @@ export function SessionsView({ onLink }: {
   const chatIdRef = useRef(chatId);
   chatIdRef.current = chatId;
   const chatFetching = useRef(false);
+  /** The session a drawer's link or the page's own address named, and until when its transcript is waited for. */
+  const namedChat = useRef(chatId === null ? null : { id: chatId, untilMs: Date.now() + NAMED_CHAT_MS });
+  const openNamed = (id: string): void => {
+    namedChat.current = { id, untilMs: Date.now() + NAMED_CHAT_MS };
+    setChatId(id);
+  };
   // Not persisted either: a one-shot form, not a view setting.
   const [spawnOpen, setSpawnOpen] = useState(false);
   // What a desktop launch leaves behind besides the chat drawer: the session is about to move, so this line says where it is going.
@@ -176,8 +182,9 @@ export function SessionsView({ onLink }: {
       chatFetching.current = false;
       // Closed, or another session opened, while this was in flight.
       if (chatIdRef.current !== id) return;
+      const named = namedChat.current?.id === id && Date.now() < namedChat.current.untilMs;
       if (row) setFetchedChat(row);
-      else if (chatRowAction({ chatId: id, data, fetchedId: null, fresh, status }) === 'clear') setChatId(null);
+      else if (chatRowAction({ chatId: id, data, fetchedId: null, fresh, status, named }) === 'clear') setChatId(null);
     })();
   }, [chatId, data, fetchedChat]);
 
@@ -282,7 +289,7 @@ export function SessionsView({ onLink }: {
               spawnAvailable={remoteAnswer.state?.spawnAvailable}
               desktopAvailable={remoteAnswer.state?.desktopAvailable}
               suggestionSource={remoteAnswer.state?.suggestionSource}
-              onOpenSession={setChatId}
+              onOpenSession={openNamed}
             />
           </Suspense>
         </LoadBoundary>

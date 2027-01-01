@@ -37,6 +37,7 @@ const WORDED_BY: Record<string, [words: string, calls: number]> = {
   'hooks/useServerSettings.ts': ['settingsSaveOutcome', 1],
   'hooks/useSpawn.ts': ['spawnOutcome', 1],
   'hooks/useStopSession.ts': ['stopOutcome', 1],
+  'hooks/useTaskProposals.ts': ['taskWriteEnd', 1],
 };
 
 /** Calls that are silent on purpose. The validate call runs while the user types and writes nothing; Save asks the server again and shows its answer. */
