@@ -17,8 +17,9 @@ import { writeFileAtomic } from './atomic-write.js';
 import { runChild } from './child-run.js';
 import { pickInstallRecord } from './install-record.js';
 import { claudeHome } from './paths.js';
+import { readFault } from './read-fault.js';
 import { machineName, routineDirs, routineEnv } from './routine-config.js';
-import { bootId, createProbe, isOwner, readJobs } from './routine-store.js';
+import { bootId, createProbe, isOwner, readJobFolder } from './routine-store.js';
 import type { Probe, StoredJob } from './routine-store.js';
 import { LABEL_PREFIX, lockHolder, NAME_RE } from '../../shared/routine-file.js';
 
@@ -227,13 +228,20 @@ function badValue(values: Record<string, string>, cronOnly: Record<string, strin
 /** Exit codes `launchctl bootout` gives for a label that is not loaded, which is success for a remove. */
 const NOT_LOADED = new Set([0, 3, 113]);
 
-/** Whether `name`'s lock is held by a live wrapper; an unreadable holder counts as live, because acting on it would bootout a running job. */
+/** Whether `name`'s lock is held by a live wrapper; an unreadable lock or holder counts as live, because acting on it would bootout a running job. */
 function lockHeld(locks: string, name: string): boolean {
   let text: string;
-  try { text = fs.readFileSync(path.join(locks, `${name}.lock`), 'utf8'); } catch { return false; }
+  try { text = fs.readFileSync(path.join(locks, `${name}.lock`), 'utf8'); } catch (e) { return readFault(e) === 'failed'; }
   return lockHolder(text, name, bootId(), host.probe.alive, host.probe.command).state !== 'stale';
 }
 
+/** The `why` of a `pending` change that holds an installed job because its file is there but could not be read. */
+export const UNREAD = 'file unreadable';
+
+/**
+ * The diff. A read that failed is never taken for an absence, or one bad moment uninstalls a job, or boots out a running one to install it again (#1105): a
+ * folder that cannot be listed stops the plan, and a job file that cannot be read holds that job alone.
+ */
 async function plan(config: Config): Promise<PlanContext | ReconcileReport> {
   if (!isOwner()) return bare('not-owner');
   const machine = machineName(config);
@@ -249,9 +257,12 @@ async function plan(config: Config): Promise<PlanContext | ReconcileReport> {
   if (bad) return bare('failed', `bad value in ${bad}`);
   const render = (job: RoutineJob): string => (machine.name === 'mac' ? renderPlist(job, env, paths) : renderCronLine(job, paths));
 
+  const folder = readJobFolder(dirs.routines, machine.name);
+  if (folder.fault !== null) return bare('failed', `cannot read the routines folder: ${folder.fault}`);
+  const unread = new Set(folder.unread);
   const desired = new Map<string, Desired>();
   const skipped = new Map<string, string>();
-  for (const stored of readJobs(dirs.routines, machine.name)) {
+  for (const stored of folder.jobs) {
     let why = notDesired(stored, config.claudeBin);
     let text = '';
     if (!why) {
@@ -271,13 +282,18 @@ async function plan(config: Config): Promise<PlanContext | ReconcileReport> {
   const legacyFound: string[] = [];
   if (machine.name === 'mac') {
     let files: string[] = [];
-    try { files = fs.readdirSync(launchAgentsDir()); } catch { /* no LaunchAgents yet */ }
+    try { files = fs.readdirSync(launchAgentsDir()); } catch (e) {
+      if (readFault(e) === 'failed') return bare('failed', `cannot read LaunchAgents: ${(e as Error).message}`);
+      // No LaunchAgents yet.
+    }
     const plists: Array<{ name: string; text: string }> = [];
     for (const file of files.sort()) {
       if (!file.startsWith(LABEL_PREFIX) || !file.endsWith('.plist')) continue;
       const name = file.slice(LABEL_PREFIX.length, -'.plist'.length);
       if (!NAME_RE.test(name)) continue;
-      try { plists.push({ name, text: fs.readFileSync(path.join(launchAgentsDir(), file), 'utf8') }); } catch { continue; }
+      try { plists.push({ name, text: fs.readFileSync(path.join(launchAgentsDir(), file), 'utf8') }); } catch (e) {
+        if (readFault(e) === 'failed') return bare('failed', `cannot read ${file}: ${(e as Error).message}`);
+      }
     }
     // The prints run together; `installed` is still filled in filename order, which is the order the changes come out in.
     const prints = await Promise.all(plists.map(({ name }) => runner('launchctl', ['print', `gui/${host.uid}/${LABEL_PREFIX}${name}`])));
@@ -326,8 +342,14 @@ async function plan(config: Config): Promise<PlanContext | ReconcileReport> {
     else if (envText !== null) changes.push({ name: d.name, action: 'update', why: 'env changed' });
     else unchanged++;
   }
-  for (const name of installed.keys()) {
+  for (const [name, have] of installed) {
     if (desired.has(name)) continue;
+    if (unread.has(name)) {
+      changes.push({ name, action: 'pending', why: UNREAD });
+      // An apply writes the crontab block from `desired` alone, so the line that stays has to be in it.
+      desired.set(name, { name, text: have.text });
+      continue;
+    }
     changes.push(deferred(name, { name, action: 'remove', why: skipped.get(name) ?? 'file gone' }));
     lineChanges = true;
   }
@@ -336,18 +358,25 @@ async function plan(config: Config): Promise<PlanContext | ReconcileReport> {
   }
   if (unknown.length > 0) changes.push({ name: '', action: 'remove', why: `${unknown.length} unrecognised line(s) in the marker block` });
   // Booting out a running job kills it, so an old-label job mid-run waits, like any other change to a running job.
-  const legacy = legacyFound.filter((name) => !running(name));
-  for (const name of legacyFound) changes.push(running(name) ? { name, action: 'pending', why: 'running' } : { name, action: 'remove', why: 'old label' });
+  const legacy: string[] = [];
+  for (const name of legacyFound) {
+    const held = running(name) ? 'running' : unread.has(name) ? UNREAD : null;
+    if (held === null) legacy.push(name);
+    changes.push(held === null ? { name, action: 'remove', why: 'old label' } : { name, action: 'pending', why: held });
+  }
 
   const tooLong = [...skipped].filter(([, why]) => why === 'crontab line too long').map(([name]) => name);
   const acts = changes.some((c) => c.action !== 'pending');
-  const state: ReconcileState = tooLong.length > 0 ? 'failed'
+  const errors: string[] = [];
+  if (tooLong.length > 0) errors.push(`crontab line too long: ${tooLong.join(', ')}`);
+  if (unread.size > 0) errors.push(`cannot read: ${[...unread].map((name) => `${name}.md`).join(', ')}`);
+  const state: ReconcileState = errors.length > 0 ? 'failed'
     : cronDown ? 'cron-down'
       : acts ? 'drift'
         : changes.some((c) => c.why === 'running') ? 'pending'
           : changes.length > 0 ? 'no-claude'
             : 'in-sync';
-  const error = tooLong.length > 0 ? `crontab line too long: ${tooLong.join(', ')}` : null;
+  const error = errors.length > 0 ? errors.join('; ') : null;
   return { report: { state, changes, unchanged, error, at: now() }, machine: machine.name, paths, desired, crontab, writeEnv: envText, writeCrontab: lineChanges, legacy };
 }
 

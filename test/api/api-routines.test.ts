@@ -203,6 +203,7 @@ export async function run(): Promise<number> {
     assert.strictEqual(installedFrom(one('update'), 'x', true), true);
     assert.strictEqual(installedFrom(one('remove'), 'x', false), true);
     assert.strictEqual(installedFrom(one('pending', 'running'), 'x', false), true, 'a removal deferred behind a live run is still installed');
+    assert.strictEqual(installedFrom(one('pending', 'file unreadable'), 'x', true), true, 'a job held because its file could not be read stays installed');
     assert.strictEqual(installedFrom(one('pending', 'no claude'), 'x', true), false);
     assert.strictEqual(installedFrom(report('in-sync', [], 1), 'x', true), true, 'no change for a wanted job: it is installed');
     assert.strictEqual(installedFrom(report('in-sync', [], 1), 'x', false), false);

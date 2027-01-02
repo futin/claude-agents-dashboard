@@ -161,7 +161,7 @@ The chip state is one of:
 |---|---|
 | `in-sync` | nothing to do |
 | `drift` | at least one install, update or remove is outstanding, e.g. launchd refused a plist; re-read from the OS, never remembered past the 5 s plan cache |
-| `failed` | an apply errored, planning could not proceed, or a crontab line is too long; `error` says why |
+| `failed` | an apply errored, planning could not proceed, a job file could not be read, or a crontab line is too long; `error` says why |
 | `pending` | the only outstanding changes are deferred because the job is running |
 | `no-claude` | the only outstanding changes are claude jobs held back because `CLAUDE_BIN` is unset |
 | `not-owner`, `no-plugin`, `bad-machine` | the check that stopped it |
@@ -171,6 +171,11 @@ The chip state is one of:
 runs watcher sees the `end`. On WSL a crontab line is rewritten under a running job, which it does not touch. Two further reasons are deferred rather than
 applied: `claude cli not configured` (a claude job on a machine without `CLAUDE_BIN`; it installs nothing) and `crontab line too long` (below, which also makes
 the state `failed`).
+
+**A failed read is not an absence.** A job is removed as `file gone` only when its file is not there. When the routines folder, `LaunchAgents` or an installed
+plist is there but cannot be read, the plan stops as `failed` and nothing is changed. A job file that cannot be read holds its own job as
+`pending · file unreadable`, installed as it was, while the other jobs are applied; the state is `failed` and `error` names the file. A lock that cannot be
+read counts as held. Nothing retries by itself: the next reconcile reads again.
 
 **wsl apply.** Rewrite only the marker block with `crontab -`, the rest of the crontab byte-identical. Unrecognised lines inside the block are removed. A
 START marker with no END marker, or a `crontab -l` error other than "no crontab for", is `failed` and nothing is written. Each job line is
