@@ -61,11 +61,11 @@ failure, a cost or a session link.
   holds it too, it is added to `matched`.
 
 **Folding repeats.** A run joins the line above it only when all of these hold for both runs: same calendar day; state ok and not stopped; at least one step,
-and every step ok; no step has a session or a cost (a `costUsd` that is not null); and the steps match one to one on repo and output (`tail`). The line keeps
-the newest run's time, `late` mark and duration and adds `3 runs since 10:44`. It says `by hand` only when every run in it was. Opening it lists each run's
-time, `late`, `by hand` and duration, then, when the runs have several steps, the steps with their output once, since they are the same in every run. A late run
-may fold. Output is compared exactly, so a counter in the text (`20 min`, `40 min`) keeps lines apart. That is accepted: guessing which digits matter could hide
-a real change.
+and every step ok; no step has a session or a cost (a `costUsd` that is not null); and the steps match one to one on repo, folder (two pins can share a name)
+and output (`tail`). The line keeps the newest run's time, `late` mark and duration and adds `3 runs since 10:44`. It says `by hand` only when every run in it
+was. Opening it lists each run's time, `late`, `by hand` and duration, then, when the runs have several steps, the steps with their output once, since they are
+the same in every run. A late run may fold. Output is compared exactly, so a counter in the text (`20 min`, `40 min`) keeps lines apart. That is accepted:
+guessing which digits matter could hide a real change.
 
 **Opening a line.** A line opens when it has folded runs, or several steps of which at least one is recorded. A run with a failed step among several starts open
 and lists the steps that are not ok plus `5 more ok`; opened by hand, a line lists every step. That holds for a running or lost run too. Every other line starts
