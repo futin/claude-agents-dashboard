@@ -638,6 +638,207 @@ export function foldRuns(running: RoutineRun | null, fetched: readonly RoutineRu
   return (running ? [running, ...rest] : rest).slice(0, cap);
 }
 
+/** The runs a row's fold asks for, and the lines it draws of them at most; few, because the answer is fetched again on every poll. */
+export const FOLD_RUNS = 16;
+export const FOLD_LINES = 8;
+
+export type SaidTone = '' | 'bad' | 'warn';
+/** What a run log line or step row says; `aside` is the muted text after it, a model or a repo. */
+export interface Said { text: string; tone: SaidTone; aside: string | null }
+
+/** The `.rtn-dot` modifiers the run log draws; the ledger's amber is not one of them. */
+export type LogDot = 'live' | 'lost' | 'bad' | 'off' | 'ok';
+
+function stepFailed(step: RoutineStep): boolean {
+  return step.outcome === 'failed' || step.outcome === 'timeout';
+}
+
+/**
+ * A step row's text, by its run's state: null when there is none to show (an ok step without output, or one still running). A step that is not ok reads its
+ * word and reason, with its repo as `aside` for a one-step run's line; a step row already has the name and does not draw it.
+ */
+export function stepSaid(step: RoutineStep, runState: RoutineRun['state']): Said | null {
+  if (step.outcome === 'ok') {
+    const out = stepOutLine(step);
+    return out === null ? null : { text: out, tone: '', aside: null };
+  }
+  if (step.outcome === null) return runState === 'running' ? null : { text: 'lost', tone: 'warn', aside: null };
+  const word = step.outcome;
+  const reason = stepErrText(step) ?? (step.exit !== null && step.exit !== 0 ? `exit ${step.exit}` : null);
+  return {
+    text: reason !== null && reason !== word ? `${word}: ${reason}` : word,
+    tone: stepFailed(step) ? 'bad' : word === 'stopped' ? 'warn' : '',
+    aside: word === 'skipped' ? null : step.repo
+  };
+}
+
+/** A step row's dot; no outcome yet is live only while its run is, else the step was lost with it. */
+export function stepDot(step: RoutineStep, runState: RoutineRun['state']): LogDot {
+  if (stepFailed(step)) return 'bad';
+  switch (step.outcome) {
+    case 'ok': return 'ok';
+    case 'stopped': return 'lost';
+    case 'skipped': return 'off';
+    default: return runState === 'running' ? 'live' : 'lost';
+  }
+}
+
+/** What a run did, as its line says it; the first rule that matches wins (the run log spec, §The design). `total` over 1 is a run of several repos. */
+export function runSaid(run: RoutineRun): Said {
+  const say = (text: string, tone: SaidTone = '', aside: string | null = null): Said => ({ text, tone, aside });
+  if (run.state === 'running') return say(runningPill(run).text);
+  const gone = run.state === 'lost' ? 'lost' : run.state === 'refused' ? 'not run' : null;
+  const err = runErrLine(run);
+  if (gone !== null) return say(err === null ? gone : `${gone}: ${err}`, 'warn');
+  if (err !== null) return say(`failed: ${err}`, 'bad');
+
+  const several = run.total > 1;
+  const failed = run.steps.filter(stepFailed);
+  const ok = run.steps.filter(s => s.outcome === 'ok').length;
+  const skipped = run.steps.filter(s => s.outcome === 'skipped').length;
+  if (several && failed.length > 0) {
+    const names = failed.map(s => stepName(s, run)).join(', ');
+    return say(`${failed.length} of ${run.total} repos failed: ${names}${run.stopped ? ', then stopped' : ''}`, 'bad');
+  }
+  if (several && run.stopped) return say(`stopped after ${ok + skipped} of ${run.total} repos`, 'warn');
+  const step = run.steps[0];
+  if (!step) return run.stopped ? say('stopped', 'warn') : say('no steps ran');
+  if (several) {
+    if (ok === 0) return say(`${skipped} repos skipped`);
+    return say(`${ok} repo${ok === 1 ? '' : 's'} ok${skipped > 0 ? `, ${skipped} skipped` : ''}`);
+  }
+  return stepSaid(step, run.state) ?? say(`${stepName(step, run)} ok`, '', step.model);
+}
+
+/** A line's dot; the first match wins. A stopped run is mustard whether the log recorded it `ok` or `failed`, unless a step of it failed. */
+export function runDot(run: RoutineRun): LogDot {
+  if (run.state === 'running') return 'live';
+  if (run.state === 'lost' || run.state === 'refused') return 'lost';
+  if (run.error !== null || run.steps.some(stepFailed)) return 'bad';
+  if (run.stopped) return 'lost';
+  return run.steps.length > 0 && run.steps.every(s => s.outcome === 'skipped') ? 'off' : 'ok';
+}
+
+/** One line of the run log: one run, or a repeat folded into its newest. */
+export interface RunLine {
+  /** Newest first. */
+  runs: RoutineRun[];
+  /** The day heading above this line, when the log has headings and this is the first line of its day. */
+  heading: string | null;
+  /** The day in the time column, when the log has no headings. */
+  day: string | null;
+  clock: string;
+  took: string;
+  /** The newest run's; null when no step of it has one. A run with a cost never folds. */
+  cost: number | null;
+  byHand: boolean;
+  /** `3 runs since 10:44` on a fold, else null. */
+  repeat: string | null;
+  opens: boolean;
+}
+
+function startOf(run: RoutineRun): Date | null {
+  const t = Date.parse(run.startedAt);
+  return Number.isFinite(t) ? new Date(t) : null;
+}
+
+/** Whether a run may be part of a repeat at all: nothing in it that folding could hide. */
+function mayFold(run: RoutineRun): boolean {
+  return run.state === 'ok' && !run.stopped && run.steps.length > 0
+    && run.steps.every(s => s.outcome === 'ok' && s.sessionId === null && s.costUsd === null);
+}
+
+/** Whether `older` repeats `newer`: both may fold, on one day of `tz`'s clock, with the same repos giving exactly the same output. */
+function repeats(newer: RoutineRun, older: RoutineRun, tz?: string): boolean {
+  const a = startOf(newer), b = startOf(older);
+  return a !== null && b !== null && dayKey(a, tz) === dayKey(b, tz) && mayFold(newer) && mayFold(older)
+    && newer.steps.length === older.steps.length
+    && newer.steps.every((s, i) => s.repo === older.steps[i].repo && s.tail === older.steps[i].tail);
+}
+
+function logDay(d: Date, now: Date, tz?: string): string {
+  const back = dayDiff(d, now, tz);
+  if (back <= 0) return 'Today';
+  if (back === 1) return 'Yesterday';
+  const w = wall(d, tz);
+  return `${WEEKDAYS[w.weekday]} ${w.day} ${MONTHS[w.month]}`;
+}
+
+/**
+ * The lines of a row's run log from its loaded runs, newest first, and how many runs they hold. `older` says that runs exist which are not in `runs`: a
+ * repeat reaching the oldest loaded one then counts `3+`. The day is a heading once any two loaded runs, drawn or not, share one; the running run is left
+ * out of that test and never has a day.
+ */
+export function buildRunLines(runs: readonly RoutineRun[], opts: { now: Date; tz?: string; older: boolean }): { lines: RunLine[]; drawn: number } {
+  const { now, tz } = opts;
+  const groups: RoutineRun[][] = [];
+  for (const run of runs) {
+    const group = groups.at(-1);
+    if (group && repeats(group[0], run, tz)) group.push(run);
+    else groups.push([run]);
+  }
+
+  const days = runs.flatMap(r => {
+    const d = r.state === 'running' ? null : startOf(r);
+    return d ? [dayKey(d, tz)] : [];
+  });
+  const headings = new Set(days).size < days.length;
+
+  let headed: string | null = null;
+  const lines = groups.slice(0, FOLD_LINES).map((group): RunLine => {
+    const head = group[0];
+    const oldest = group[group.length - 1];
+    const running = head.state === 'running';
+    const start = startOf(head);
+    const day = start && !running ? logDay(start, now, tz) : null;
+    const heading = headings && day !== headed ? day : null;
+    if (heading !== null) headed = heading;
+
+    const since = startOf(oldest);
+    const more = opts.older && oldest === runs[runs.length - 1] ? '+' : '';
+    const took = running
+      ? start ? `${formatStat(now.getTime() - start.getTime(), 'ms')} so far` : ''
+      : head.ms !== null ? formatStat(head.ms, 'ms') : '';
+    return {
+      runs: group,
+      heading,
+      day: headings ? null : day,
+      clock: running ? 'Now' : start ? clock2(start, tz) : '—',
+      took,
+      cost: runCost(head),
+      byHand: group.every(r => r.trigger === 'manual'),
+      repeat: group.length > 1 && since ? `${group.length}${more} runs since ${clock2(since, tz)}` : null,
+      opens: group.length > 1 || (head.total > 1 && head.steps.length > 0)
+    };
+  });
+  return { lines, drawn: lines.reduce((sum, l) => sum + l.runs.length, 0) };
+}
+
+/** The job's matching runs, as the foot link counts them: the answer's `matched`, plus a live run the answer does not hold yet. */
+export function runTotal(running: RoutineRun | null, fetched: readonly RoutineRun[] | undefined, matched: number): number {
+  return running && !fetched?.some(r => r.id === running.id) ? matched + 1 : matched;
+}
+
+/**
+ * Whether a line is open, and whether the user chose that. The choice of its newest run that has one counts; without one, only a line of several repos with
+ * a failed or timed-out step starts open, whatever its run's state.
+ */
+export function lineOpen(choices: ReadonlyMap<string, boolean>, line: RunLine): { open: boolean; chosen: boolean } {
+  for (const run of line.runs) {
+    const open = choices.get(run.id);
+    if (open !== undefined) return { open, chosen: true };
+  }
+  const head = line.runs[0];
+  return { open: head.total > 1 && head.steps.some(stepFailed), chosen: false };
+}
+
+/** The choices with this one stored for every run the line holds, so it outlives a newer repeat joining and the oldest loaded run dropping out. */
+export function chooseLine(choices: ReadonlyMap<string, boolean>, line: RunLine, open: boolean): ReadonlyMap<string, boolean> {
+  const next = new Map(choices);
+  for (const run of line.runs) next.set(run.id, open);
+  return next;
+}
+
 /** The Success tile's second line: the job behind most of the window's failed or lost runs, `7 of 9 failures: lookout`; null when none failed. */
 export function topFailure(byJob: RoutineStats['byJob']): string | null {
   const total = byJob.reduce((sum, j) => sum + j.failed, 0);
@@ -831,8 +1032,7 @@ export function runRowNote(run: RoutineRun): { text: string; err: boolean } | nu
  * repo {@link runAgainOnly} can name.
  */
 export function canRunAgain(step: RoutineStep, row: RoutineJobRow | null, owner: boolean, pinned: PinSnapshot[]): boolean {
-  const failed = step.outcome === 'failed' || step.outcome === 'timeout';
-  return failed && runAgainOnly(step, pinned) !== null && row !== null && owner && row.job !== null && jobFansOut(row.job) && !row.running;
+  return stepFailed(step) && runAgainOnly(step, pinned) !== null && row !== null && owner && row.job !== null && jobFansOut(row.job) && !row.running;
 }
 
 /** A pill as its chip's classes: the Git tab's four `.git-chip` tones, plus the red and running ones Routines adds. */
