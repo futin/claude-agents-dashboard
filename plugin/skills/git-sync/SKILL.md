@@ -46,8 +46,9 @@ every deletion they name again right before it runs, exactly as it does for one 
   or an abandoned or gone-unproven branch itself.
 - `--source github`: delete every branch whose GitHub issue is done, with its worktrees and its copy on `origin`, without asking. `github` is the only
   value: when the user typed another one, or none, leave the flag out and say so; never put `github` there for them. The issue is the number that starts the
-  last part of the branch name, as in `backlog/864` or `fix/127-probe`. It is done when it was closed as completed at least 24 hours ago, and the last commit
-  of each copy of the branch lies between the issue's creation and its closing. This is no merge proof: the commits are usually on no other branch. The
+  last part of the branch name, as in `backlog/864` or `fix/127-probe`. It is done when it was closed as completed at least 24 hours ago by someone with
+  write access to the repo, and the last commit of each copy of the branch lies between the issue's creation and its closing. This is no merge proof: the
+  commits are usually on no other branch. The
   recovery line in the report brings them back, but only for some weeks, until git drops commits that no branch holds.
   - A done branch that is only on `origin` goes too. Nothing checks whether a local branch of another name tracks it.
   - A worktree of a done branch with uncommitted files is **saved, then removed**. The save is a commit of its tracked and untracked files under
@@ -55,7 +56,8 @@ every deletion they name again right before it runs, exactly as it does for one 
     that ref.
   - A merged branch counts only when a worktree of it has uncommitted files; with clean worktrees it belongs to the `merged` question.
   - A branch is always kept when it has an open PR, has a copy on `origin` that an open PR uses as its base, is checked out here or in a locked worktree, has
-    a commit newer than the closing or older than the issue, has a process running in a worktree of it, or GitHub gave no answer.
+    a commit newer than the closing or older than the issue, has a process running in a worktree of it, or GitHub gave no answer, also about whether the
+    person who closed the issue has write access.
   - A branch with a worktree to save is also kept when a worktree of it was used in the last 24 hours, may hold a commit found nowhere else, is in the middle
     of a git operation, or has ignored files that count (below), unmerged files, a nested repository or submodule, an edit hidden from git, a file changed
     after the issue closed, or a secret, junk or too large file, or could not be checked. The report says which.

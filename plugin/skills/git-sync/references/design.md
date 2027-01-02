@@ -131,7 +131,8 @@ report never calls it merged. The issue is the number that is the last `/` segme
 `fix/127-probe`, `864`. It has no leading zero and at most nine digits. A segment that starts like a date (`2026-12-01-rerun`) names no issue, and neither does
 a number further in (`mongoose-9-upgrade`). A branch is in `issueDoneSet` when all of these hold:
 
-1. The number is an issue, not a pull request, and it is closed as completed; not planned and duplicate do not count.
+1. The number is an issue, not a pull request, and it is closed as completed, by a person with write access to the repo (R85); not planned and duplicate do
+   not count.
 2. It was closed at least 24 hours ago.
 3. The committer date of each present tip, local and remote, lies between the issue's creation and its closing, both ends included.
 4. The branch is not `protected`, GitHub answered whether it has an open PR, and no open PR uses its copy on `origin` as its base (R83).
@@ -140,7 +141,8 @@ a number further in (`mongoose-9-upgrade`). A branch is in `issueDoneSet` when a
 6. Its worktrees hold nothing back. No process runs in any of them, and whether one does could be told (R75). Where one is dirty, each of them, the clean ones
    too, is idle, an unstarted branch (R50) and its worktrees hold no commit found nowhere else, since the save keeps no reflog, and each dirty one can be saved.
 
-When the issue is closed as completed but line 2, 3 or 6 fails, the record's `reason` says which. A branch in the set goes with its worktrees and its copy on
+When the issue is closed as completed but its closer has no write access (line 1), or line 2, 3 or 6 fails, the record's `reason` says which. A branch in the
+set goes with its worktrees and its copy on
 `origin`, which stays in a downgraded repo (§6). It is in no question and not in the unattended preset (§7). A branch that fails a line stays under the other
 rules of this section, so the preset still removes an idle dirty worktree of a merged, started one, with no save (R37).
 
@@ -318,7 +320,8 @@ A `.nvmrc` that does not match the active node version is a report warning, neve
 2. `delete-local` of a `merged` branch re-proves M1–M7 at apply time; of a `superseded` one, re-proves M1–M3 or superseded on `origin/<trunk>`
    (`not-superseded-on-origin` otherwise); of a user-picked branch, re-checks that the tip still equals `expectTip`. Any failing skips the action. A
    `remove-worktree` of any worktree on a merged branch, dirty or clean, picked or unattended, carries the `merged` basis and re-proves the worktree's HEAD the
-   same way, on `origin/<trunk>` (R61). Every action on the `issue-done` basis confirms the issue and the open PR with GitHub again, and the commit date of the
+   same way, on `origin/<trunk>` (R61). Every action on the `issue-done` basis confirms the issue, its closer and the open PR with GitHub again, and the commit
+   date of the
    tip it acts on; without that it is skipped as `issue-not-confirmed` (R66). So does every removal on a branch with a saved one, on either basis (R77).
 3. `delete-remote` asks GitHub again, right before the push, whether an open PR uses the branch as its base. With one, or without an answer, the action is
    skipped (`base-of-open-pr`, `pr-base-unknown`), and `delete-local` of that branch is skipped the same way (R83). It also uses a lease on the expected remote
@@ -363,7 +366,8 @@ A result that is not a stop carries a `reason` code, which `report` words from t
 `trunk-moved` is a trunk that moved after the survey, while `tip-moved` is said of a branch only; `network-timeout` is an action not tried because an earlier
 network call timed out (R55); `dirty-tree` is `push-trunk` refusing after a held sync (R59); `verify-unfinished` is `push-trunk` refusing a verify that was cut
 short (R56); `issue-not-confirmed` is an action on the `issue-done` basis that GitHub did not confirm again: the issue was reopened or closed again too
-recently, the tip is outside its time, a PR is open, or there was no answer (R66). The saved removal adds `worktree-used-recently`; `not-saveable`, with the
+recently, or by somebody without write access (R85), the tip is outside its time, a PR is open, or there was no answer (R66). The saved removal adds
+`worktree-used-recently`; `not-saveable`, with the
 failed line of §5 as its `detail`; `save-failed`, a commit or ref that could not be written; `removal-skipped`, a branch copy kept because a removal on it did
 not run; and `local-branch-appeared` (R78). Every outcome of a removal after its ref was written, a skip and an error included, carries `saved: {ref, sha}`.
 Exit code 1 is not a stop: with `Usage:` on stderr it is a malformed call, and anything else is an engine failure the skill stops on (R33),
@@ -464,7 +468,8 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Committed (R54), on a start on the trunk with commits to pull: the pulled ones and an older unpushed one are not listed; the run's own is, by a sha that
   is on the trunk, also after a carry reset the trunk, after `rebase-conflict`, and when its change was already on origin.
   One dropped for a change that origin has reverted since is not marked as on origin, also when an identical block elsewhere in the file still holds it.
-- Issue done (R66): each line of §5 has a branch that fails only that line and is kept. 51 numbers are 2 calls, an unknown number leaves the answers beside it
+- Issue done (R66): each line of §5 has a branch that fails only that line and is kept, one whose issue an outsider closed included (R85). 51 numbers are 2
+  calls, an unknown number leaves the answers beside it
   whole, a failed group is not asked again, and a run without the flag makes no issue call and has none of the new keys. An issue reopened, a PR opened, a
   commit, a checkout or an ignored file added between `survey` and `apply`, or while `apply` waits for GitHub, keeps the branch, its worktree and its copy on
   `origin`. One nightly run with all three flags removes an abandoned branch's worktree once, and the run after it plans nothing.
@@ -859,6 +864,12 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   second because it would destroy the evidence and can be called alone. It ends the run, unlike a secret (R59), as the same tree in a plain merge conflict
   does. There is no rule on marker lines: it would refuse tests and documents that quote them, and a modify/delete conflict has none. Accepted limit: after a
   `git add`, `git reset` or `git restore --staged` on such a file the index no longer says "unmerged", so markers left in it pass.
+- R85 — only a closing by somebody with write access counts (2027-01-02, #1085; narrows R66). GitHub lets the author of an issue close it as completed with no
+  access to the repo, so an outsider could have a maintainer's unmerged branch deleted by filing and closing an issue with its number. The lookup reads the
+  actor of the last closing event and asks GitHub once per login and run for that person's permission: `admin` or `write`. Anybody who can write could
+  delete the branch on `origin` already. A bot, an app or a deleted account does not count, since an outsider can trigger some workflows. Where the permission
+  cannot be read there is no answer, and the branch stays. Accepted cost: GitHub refuses the question to a user without push access, so in such a repo no
+  branch is done any more, its local copies included.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

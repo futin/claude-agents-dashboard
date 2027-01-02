@@ -2064,11 +2064,14 @@ export function issueNumberOf(name) {
 
 // R66: up to ISSUE_GROUP issues in one call, one aliased field each. A number may be a PR's or nobody's, which `issueOrPullRequest` answers instead of failing
 // on. `gh` exits 1 when one number is unknown and still prints the rest, hence `anyExit`. The numbers come from `issueNumberOf`, so digits are all that `-F`,
-// which an `Int!` variable needs, can meet. `answer` holds per number what `issueAnswer` makes of its field.
+// which an `Int!` variable needs, can meet. `answer` holds per number what `issueAnswer` makes of its field. The last closing event names who closed the issue
+// (R85), since one can be reopened and closed again.
 const ISSUE_GROUP = 50
+const LAST_CLOSING = 'timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { stateReason actor { __typename login } } } }'
+const ISSUE_NODE = `state stateReason createdAt closedAt ${LAST_CLOSING}`
 function runGhIssueGroup(repo, numbers) {
   const variables = numbers.map((_, i) => `, $n${i}: Int!`).join('')
-  const fields = numbers.map((_, i) => `i${i}: issueOrPullRequest(number: $n${i}) { __typename ... on Issue { state stateReason createdAt closedAt } }`)
+  const fields = numbers.map((_, i) => `i${i}: issueOrPullRequest(number: $n${i}) { __typename ... on Issue { ${ISSUE_NODE} } }`)
   const query = `query($owner: String!, $name: String!${variables}) { repository(owner: $owner, name: $name) { ${fields.join(' ')} } }`
   const values = numbers.flatMap((number, i) => ['-F', `n${i}=${number}`])
   const args = ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', ...values, '-f', `query=${query}`]
@@ -2076,8 +2079,9 @@ function runGhIssueGroup(repo, numbers) {
   return runGhQuery(repo, args, read, { anyExit: true })
 }
 
-// One field of `runGhIssueGroup`: the times of an issue closed as completed, in epoch seconds like git's dates; null for anything else that is an answer, an
-// unknown number included; undefined for no answer, which is every other gap, and times that cannot be read.
+// One field of `runGhIssueGroup`: the times of an issue closed as completed, in epoch seconds like git's dates, and its `closer`, the login of the user who
+// closed it that way or null for none (a bot, a deleted account, no such event); null for anything else that is an answer, an unknown number included;
+// undefined for no answer, which is every other gap, and times that cannot be read.
 function issueAnswer(node, errors, field) {
   if (!node) {
     const unknown = Array.isArray(errors) && errors.some((err) => err?.type === 'NOT_FOUND' && err.path?.join('/') === `repository/${field}`)
@@ -2085,11 +2089,35 @@ function issueAnswer(node, errors, field) {
   }
   if (node.__typename !== 'Issue' || node.state !== 'CLOSED' || node.stateReason !== 'COMPLETED') return null
   const [createdAt, closedAt] = [node.createdAt, node.closedAt].map((iso) => Math.floor(Date.parse(iso) / 1000))
-  return Number.isFinite(createdAt) && Number.isFinite(closedAt) ? { createdAt, closedAt } : undefined
+  const events = node.timelineItems?.nodes
+  if (!Number.isFinite(createdAt) || !Number.isFinite(closedAt) || !Array.isArray(events)) return undefined
+  const byUser = events[0]?.stateReason === 'COMPLETED' && events[0].actor?.__typename === 'User'
+  return { createdAt, closedAt, closer: byUser ? events[0].actor.login : null }
 }
 
-// R66: what GitHub says about each issue of `numbers`: `{ createdAt, closedAt }` for one closed as completed, null for a number that is anything else. A number
-// with no answer has no key, and is not asked again. The limits are those of the PR lookup (R47), counted together with it.
+// R85: per root, the permission of each login asked about, null where it could not be read. Kept for the whole run, so `apply` asks once per login and not once
+// per branch, and a failed call is not repeated.
+const permissionsOf = new Map()
+
+// R85: may `login` write to the repo its issue is in? Undefined when GitHub did not say, as it does not to somebody without push access. `gh` fills in the
+// repo, the same one as for the issues. GitHub reports the role maintain as `write` and triage as `read`. Only the characters of a GitHub name reach the path.
+function mayWrite(repo, login) {
+  const known = permissionsOf.get(repo.root) ?? new Map()
+  permissionsOf.set(repo.root, known)
+  if (!known.has(login)) {
+    if (!/^[A-Za-z0-9_-]+$/.test(login) || !ghAnswers(repo)) return undefined
+    const args = ['api', `repos/{owner}/{repo}/collaborators/${login}/permission`]
+    const { status, answer } = runGhQuery(repo, args, ({ permission }) => (typeof permission === 'string' ? permission : null))
+    noteGhStatus(repo, status)
+    known.set(login, answer)
+  }
+  const permission = known.get(login)
+  return permission === null ? undefined : permission === 'admin' || permission === 'write'
+}
+
+// R66: what GitHub says about each issue of `numbers`: `{ createdAt, closedAt, byWriter }` for one closed as completed, null for a number that is anything
+// else. `byWriter` is whether a person with write access closed it (R85). A number with no answer, about its closer too, has no key, and is not asked again.
+// The limits are those of the PR lookup (R47), counted together with it.
 export function issueLookup(repo, numbers) {
   const answers = new Map()
   if (repo.remoteKind !== 'github') return answers
@@ -2101,6 +2129,13 @@ export function issueLookup(repo, numbers) {
     group.forEach((number, n) => {
       if (answer[n] !== undefined) answers.set(number, answer[n])
     })
+  }
+  for (const [number, closed] of answers) {
+    if (closed === null) continue
+    const { closer, ...times } = closed
+    const byWriter = closer === null ? false : mayWrite(repo, closer)
+    if (byWriter === undefined) answers.delete(number)
+    else answers.set(number, { ...times, byWriter })
   }
   return answers
 }
@@ -2926,10 +2961,12 @@ function carryOf(r, trunkAhead) {
 // How long an issue must have been closed before its branch may go: a session that has just closed it may still be finishing up in the worktree (R66).
 const ISSUE_REST_SECS = 86_400
 
-// R66: what keeps a branch although its issue is closed as completed, or null: the closing is too recent, or a tip is not work on that issue: made after the
-// closing, or before the issue existed, when the number matches by accident. `tipDates` are committer dates, since an amend and a rebase keep the author's.
-// All times are epoch seconds. A closing in the future is a clock behind GitHub's, and too recent as well.
-export function issueHold(number, { createdAt, closedAt }, tipDates, now) {
+// R66: what keeps a branch although its issue is closed as completed, or null: nobody with write access is known to have closed it (R85), the closing is too
+// recent, or a tip is not work on that issue: made after the closing, or before the issue existed, when the number matches by accident. `tipDates` are
+// committer dates, since an amend and a rebase keep the author's. All times are epoch seconds. A closing in the future is a clock behind GitHub's, and too
+// recent as well.
+export function issueHold(number, { createdAt, closedAt, byWriter }, tipDates, now) {
+  if (byWriter !== true) return `issue #${number} closed, but not by someone with write access`
   if (now - closedAt < ISSUE_REST_SECS) return `issue #${number} closed less than 24 hours ago`
   if (tipDates.some((date) => date > closedAt)) return `issue #${number} closed, but the branch has a later commit`
   if (tipDates.some((date) => date < createdAt)) return `issue #${number} closed, but the branch is older than the issue`
@@ -3888,8 +3925,9 @@ function supersededOnOrigin(r, sha) {
 }
 
 // R66: what GitHub says now about the branch of an action on the basis `issue-done`, or of a removal on a branch with a saved one, on any basis (R77): the
-// times of its issue while that is closed as completed and the branch has no open PR, else null, no answer included. Asked before the first action on a branch
-// and kept in `ctx` for its other ones. Each step asks before its live checks, not after them: the calls take seconds, in which somebody may commit to the
+// `issueLookup` answer for its issue while that is closed as completed and the branch has no open PR, else null, no answer included. Asked before the first
+// action on a branch and kept in `ctx` for its other ones. Each step asks before its live checks, not after them: the calls take seconds, in which somebody may
+// commit to the
 // branch or put a file into its worktree. Null for any other action.
 function issueNow(ctx, r, a) {
   const removal = a.kind === 'remove-worktree'
@@ -3903,8 +3941,8 @@ function issueNow(ctx, r, a) {
   return ctx.issuesNow.get(key)
 }
 
-// R66: may an action that rests on a done issue run, given what `issueNow` found? The commit it names is judged against those times again, since the issue may
-// have been reopened and closed a second time.
+// R66: may an action that rests on a done issue run, given what `issueNow` found? The closer and the commit it names are judged again, since the issue may have
+// been reopened and closed a second time.
 function issueConfirmed(r, a, closed) {
   if (closed === null) return false
   const shown = git(r.root, ['log', '-1', '--format=%ct', a.expectTip], { env: r.env })

@@ -43,10 +43,16 @@ export async function until(done, ms) {
   return true
 }
 
-// An issue closed as completed, as GitHub's GraphQL gives it: ISO times in whole seconds, counted back from now.
-export function issueNode({ closedDaysAgo = 3, createdDaysAgo = 60, stateReason = 'COMPLETED' } = {}) {
+// Who closes an issue in these tests: the default one may write to the repo, and the other one may not (`ghKnows`).
+export const MAINTAINER = { __typename: 'User', login: 'maintainer' }
+export const OUTSIDER = { __typename: 'User', login: 'outsider' }
+
+// An issue closed as completed, as GitHub's GraphQL gives it: ISO times in whole seconds, counted back from now. `closer` is the actor of its last closing,
+// null for a deleted account, and `closedAs` the reason in that event.
+export function issueNode({ closedDaysAgo = 3, createdDaysAgo = 60, stateReason = 'COMPLETED', closer = MAINTAINER, closedAs = stateReason } = {}) {
   const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString().replace(/\.\d+Z$/, 'Z')
-  return { __typename: 'Issue', state: 'CLOSED', stateReason, createdAt: ago(createdDaysAgo), closedAt: ago(closedDaysAgo) }
+  const timelineItems = { nodes: [{ stateReason: closedAs, actor: closer }] }
+  return { __typename: 'Issue', state: 'CLOSED', stateReason, createdAt: ago(createdDaysAgo), closedAt: ago(closedDaysAgo), timelineItems }
 }
 
 // The ways into a conflict that leave unmerged index entries and none of the files an operation in progress has (#1083). Each leaves `f.txt` unmerged in
@@ -253,12 +259,16 @@ export function world(t, { host = 'github.com' } = {}) {
   // `gh pr list` fail. Calls are logged as `stub` does.
   // A graphql call with an `n<i>=<number>` argument asks about issues instead: `issues` maps a number to its node (`issueNode`), or to `'gap'` for a null field
   // with no error. A number it does not know is a null field with a NOT_FOUND error, and then it exits 1 after printing, as `gh` does. `issueCall: 'exit'`
-  // prints nothing and exits 1.
+  // prints nothing and exits 1. The last closing event is in the answer only when the query asks for it.
+  // `gh api repos/{owner}/{repo}/collaborators/<login>/permission` is answered from `permissions`, login to permission; on a public repo everybody else has
+  // `read`. `permissionCall: 'exit'` makes it fail.
   // One with a `c<i>=<sha>` argument asks which PRs hold a commit: `commits` maps a sha to its PRs; one it does not know is a null field, as for a commit that
   // GitHub does not have. `commitCall: 'exit'` makes it fail.
   // Which open PRs use a branch as their base is answered from the same `prs`: a graphql call with `d<i>=<branch>` arguments for a group, `gh pr list --base`
   // for one. `graphql` and `prList` count for these as well, and `baseCall: 'exit'` makes only the base lookups fail, both ways.
-  function ghKnows(prs, { graphql = 'ok', prList = 'ok', issues = {}, issueCall = 'ok', commits = {}, commitCall = 'ok', baseCall = 'ok' } = {}) {
+  function ghKnows(prs, options = {}) {
+    const { graphql = 'ok', prList = 'ok', issues = {}, issueCall = 'ok', commits = {}, commitCall = 'ok', baseCall = 'ok' } = options
+    const { permissions = { [MAINTAINER.login]: 'admin' }, permissionCall = 'ok' } = options
     const body = [
       `#!${process.execPath}`,
       `const argv = process.argv.slice(2)`,
@@ -277,6 +287,9 @@ export function world(t, { host = 'github.com' } = {}) {
       `  if (${JSON.stringify(prList)} === 'exit' || (baseBroken && argv.includes('--base'))) process.exitCode = 1`,
       `  else if (argv.includes('--base')) say(onBase(argv[argv.indexOf('--base') + 1]))`,
       `  else say(prs.get(argv[argv.indexOf('--head') + 1]) ?? [])`,
+      `} else if (/^repos\\/\\{owner\\}\\/\\{repo\\}\\/collaborators\\/[^/]+\\/permission$/.test(argv[1])) {`,
+      `  if (${JSON.stringify(permissionCall)} === 'exit') process.exitCode = 1`,
+      `  else say({ permission: new Map(${JSON.stringify(Object.entries(permissions))}).get(argv[1].split('/')[4]) ?? 'read' })`,
       `} else if (argv[1] !== 'graphql') say([])`,
       `else if (bases.length > 0) {`,
       `  if (mode === 'exit' || baseBroken) process.exitCode = 1`,
@@ -291,7 +304,9 @@ export function world(t, { host = 'github.com' } = {}) {
       `} else if (numbers.length > 0) {`,
       `  if (${JSON.stringify(issueCall)} === 'exit') process.exitCode = 1`,
       `  else {`,
-      `    const known = (number) => (issues.get(number) === 'gap' ? null : (issues.get(number) ?? null))`,
+      `    const asksCloser = argv.some((arg) => arg.includes('timelineItems(last: 1, itemTypes: [CLOSED_EVENT])'))`,
+      `    const seen = (node) => (node.timelineItems && !asksCloser ? { ...node, timelineItems: undefined } : node)`,
+      `    const known = (number) => (issues.get(number) === 'gap' || !issues.has(number) ? null : seen(issues.get(number)))`,
       `    const errors = numbers.filter(([, , number]) => !issues.has(number)).map(([, n]) => ({ type: 'NOT_FOUND', path: ['repository', 'i' + n], message: 'planted' }))`,
       `    say({ data: { repository: Object.fromEntries(numbers.map(([, n, number]) => ['i' + n, known(number)])) }, ...(errors.length ? { errors } : {}) })`,
       `    if (errors.length) process.exitCode = 1`,
