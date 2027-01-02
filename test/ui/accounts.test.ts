@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { account, accountsOf, limits } from '../accounts-fixture.js';
 import { installDom, renderHook, settle, test, type Dom } from '../client-dom.js';
 import {
-  accountLine, accountTagOf, currentUsage, filterAccount, fullestLimits, limitsOf, limitsText, onAccount, pickedAccount, severalAccounts, signInNote, switchable
+  accountLine, accountTagOf, chipAccounts, currentUsage, filterAccount, fullerLimit, limitsOf, limitsText, onAccount, pickedAccount, severalAccounts, signInNote, switchable
 } from '../../client/src/lib/accounts.js';
 
 export async function run(): Promise<number> {
@@ -81,14 +81,6 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(currentUsage(live, now), live.usage);
     assert.strictEqual(currentUsage(account(1, { usage: null }), now), null);
   }));
-  tally(await test('the fullest limits take each window from whichever account has most of it used', () => {
-    const of = (...usages: (ReturnType<typeof reading> | null)[]) => fullestLimits(usages.map((usage, i) => account(i + 1, { usage })), now);
-    assert.deepStrictEqual(of(reading(42, 3), reading(1, 41)), { fiveHour: 42, week: 41 });
-    assert.deepStrictEqual(of(reading(100, 3, -HOUR), reading(12, 2)), { fiveHour: 12, week: 3 });
-    assert.deepStrictEqual(of(null, reading(1, 2)), { fiveHour: 1, week: 2 });
-    assert.strictEqual(of(null, null), null);
-    assert.strictEqual(of(), null);
-  }));
   const at = (...r: Parameters<typeof reading>) => account(1, { usage: reading(...r) });
   tally(await test('the limits text names only the windows that were read, a 0% one included', () => {
     assert.strictEqual(limitsText(at(42, null), now), '5h 42%');
@@ -108,11 +100,35 @@ export async function run(): Promise<number> {
   tally(await test('an unread window past its reset is still unread, not 0%', () => {
     assert.deepStrictEqual(limitsOf(at(null, 41, -HOUR), now), { fiveHour: null, week: 41 });
   }));
-  tally(await test('the fullest limits skip unread windows, and a window nobody read stays null', () => {
-    const of = (...pairs: [number | null, number | null][]) => fullestLimits(pairs.map(([five, week]) => at(five, week)), now);
-    assert.deepStrictEqual(of([42, null], [null, 41]), { fiveHour: 42, week: 41 });
-    assert.deepStrictEqual(of([42, null], [7, null]), { fiveHour: 42, week: null });
-    assert.strictEqual(of([null, null]), null);
+  tally(await test('an account\'s fuller limit: the higher window, the week on a tie, the only one read, and null when none was', () => {
+    assert.deepStrictEqual(fullerLimit(at(42, 3), now), { window: 'fiveHour', pct: 42 });
+    assert.deepStrictEqual(fullerLimit(at(6, 99), now), { window: 'week', pct: 99 });
+    assert.deepStrictEqual(fullerLimit(at(50, 50), now), { window: 'week', pct: 50 });
+    assert.deepStrictEqual(fullerLimit(at(0, 0), now), { window: 'week', pct: 0 });
+    assert.deepStrictEqual(fullerLimit(at(0, null), now), { window: 'fiveHour', pct: 0 });
+    assert.deepStrictEqual(fullerLimit(at(null, 41), now), { window: 'week', pct: 41 });
+    assert.deepStrictEqual(fullerLimit(at(100, 3, -HOUR), now), { window: 'week', pct: 3 }, 'a 5-hour window past its reset is empty again');
+    assert.strictEqual(fullerLimit(at(null, null), now), null);
+    assert.strictEqual(fullerLimit(account(1, { usage: null }), now), null);
+  }));
+  // Each pair is one account's 5-hour and weekly reading; the answer names accounts by number.
+  const chip = (narrow: boolean, ...pairs: [number | null, number | null][]) => {
+    const { shown, more } = chipAccounts(pairs.map(([five, week], i) => account(i + 1, { usage: reading(five, week) })), narrow, now);
+    return { shown: shown.map(s => [s.account.number, s.limit?.pct ?? null]), more };
+  };
+  tally(await test('the chip for all accounts: every account in list order with its own fuller limit, an unread one included', () => {
+    assert.deepStrictEqual(chip(false, [6, 99], [16, 32]), { shown: [[1, 99], [2, 32]], more: 0 });
+    assert.deepStrictEqual(chip(false, [16, 32], [null, null], [6, 99]), { shown: [[1, 32], [2, null], [3, 99]], more: 0 });
+    assert.deepStrictEqual(chip(false, [null, null], [null, null]), { shown: [], more: 0 }, 'nothing read, nothing to meter');
+    assert.deepStrictEqual(chipAccounts([], false, now), { shown: [], more: 0 });
+  }));
+  tally(await test('the chip on a phone: two accounts as they are, from three on the fullest and the one with most room, and how many are left out', () => {
+    assert.deepStrictEqual(chip(true, [16, 32], [6, 99]), { shown: [[1, 32], [2, 99]], more: 0 });
+    assert.deepStrictEqual(chip(true, [71, 44], [16, 32], [6, 99]), { shown: [[3, 99], [2, 32]], more: 1 });
+    assert.deepStrictEqual(chip(true, [null, null], [16, 32], [6, 99], [5, 50]), { shown: [[3, 99], [2, 32]], more: 2 }, 'an unread account is not the one with room');
+    assert.deepStrictEqual(chip(true, [null, null], [16, 32], [null, null]), { shown: [[2, 32], [1, null]], more: 1 });
+    assert.deepStrictEqual(chip(true, [10, 50], [20, 50], [30, 50]), { shown: [[1, 50], [3, 50]], more: 1 });
+    assert.deepStrictEqual(chip(true, [null, null], [null, null], [null, null]), { shown: [], more: 0 });
   }));
   tally(await test('the line under an account\'s name: its sign-in when that is the news, else plan and reading', () => {
     const readAtMs = now - 240_000;

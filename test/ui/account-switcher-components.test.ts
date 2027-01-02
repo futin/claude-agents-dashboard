@@ -15,7 +15,7 @@ export async function run(): Promise<number> {
   const { AccountsProvider, useAccounts } = await import('../../client/src/hooks/useAccounts.js');
   const { AccountSwitcher } = await import('../../client/src/components/AccountSwitcher.js');
   // Built here, not at import: `run-all.ts` imports every suite minutes before this one runs, and the readings are dated from now.
-  // The fullest 5-hour window and the fullest week are on different accounts, so a chip that shows one account's own pair is caught.
+  // The fullest 5-hour window and the fullest week are on different accounts, so a chip that mixes two accounts' windows into one pair is caught.
   const ONE = account(1, { usage: limits(42, 3) });
   const TWO = account(2, { name: 'Personal', badge: 'P', color: 'a3', plan: 'Max 5×', usage: limits(1, 95) });
   let p = 0, f = 0;
@@ -39,22 +39,43 @@ export async function run(): Promise<number> {
   const row = (m: Mounted, i: number): HTMLElement => [...m.container.querySelectorAll<HTMLElement>('.arow')][i];
 
   try {
-    tally(await test('the chip for all accounts: every avatar in its colour, and the fullest of each window', async () => {
+    tally(await test('the chip for all accounts: each avatar in its colour beside that account\'s own fuller limit', async () => {
       const m = await mount(accountsOf([ONE, TWO]));
       const chip = $(m.container, 'button.acct');
       assert.strictEqual($(chip, '.nm').textContent, 'All accounts');
       assert.strictEqual(chip.getAttribute('aria-label'), 'Account, All accounts');
-      const avatars = [...chip.querySelectorAll<HTMLElement>('.avs .av')];
-      assert.deepStrictEqual(avatars.map(a => [a.textContent, a.style.background]), [['T1', 'var(--a1)'], ['P', 'var(--a3)']]);
-      assert.deepStrictEqual(texts(chip, '.meters .mtop'), ['5H42%', 'WK95%']);
+      const groups = [...chip.querySelectorAll<HTMLElement>('.meters.each .am')];
+      assert.deepStrictEqual(groups.map(g => [$(g, '.av').textContent, $(g, '.av').style.background, $(g, '.mtop').textContent]),
+        [['T1', 'var(--a1)', '5H42%'], ['P', 'var(--a3)', 'WK95%']]);
       assert.deepStrictEqual([...chip.querySelectorAll('.mini i')].map(i => i.className), ['', 'high']);
-      assert.ok(chip.querySelector('.dotwarn') === null);
+      assert.ok(chip.querySelector('.avs') === null, 'the avatars are not drawn twice');
+      assert.ok(chip.querySelector('.more') === null && chip.querySelector('.dotwarn') === null);
       await m.unmount();
     }));
 
-    tally(await test('on a phone all accounts are one avatar with their number', async () => {
-      const m = await mount(accountsOf([ONE, TWO]), { narrow: true });
-      assert.ok(m.container.querySelector('.avs') === null);
+    tally(await test('an account with no reading keeps its place with a dash and an empty bar', async () => {
+      const m = await mount(accountsOf([ONE, account(2, { usage: null })]));
+      const second = [...m.container.querySelectorAll<HTMLElement>('.acct .am')][1];
+      assert.strictEqual($(second, '.av').textContent, 'T2');
+      assert.strictEqual($(second, '.mtop').textContent, '–');
+      assert.ok(second.querySelector('.mini') !== null && second.querySelector('.mini i') === null);
+      await m.unmount();
+    }));
+
+    tally(await test('on a phone: both accounts of two; of three the fullest, the one with most room, and a count of the rest', async () => {
+      const shownOn = async (accounts: Parameters<typeof accountsOf>[0]) => {
+        const m = await mount(accountsOf(accounts), { narrow: true });
+        const shown = [texts(m.container, '.acct .av'), texts(m.container, '.acct .mtop'), texts(m.container, '.acct .more')];
+        await m.unmount();
+        return shown;
+      };
+      assert.deepStrictEqual(await shownOn([ONE, TWO]), [['T1', 'P'], ['5H42%', 'WK95%'], []]);
+      assert.deepStrictEqual(await shownOn([ONE, TWO, account(3, { usage: limits(10, 20) })]), [['P', 'T3'], ['WK95%', 'WK20%'], ['+1']]);
+    }));
+
+    tally(await test('on a phone with nothing read, all accounts are one avatar with their number', async () => {
+      const m = await mount(accountsOf([1, 2].map(n => account(n, { usage: null }))), { narrow: true });
+      assert.ok(m.container.querySelector('.avs') === null && m.container.querySelector('.meters') === null);
       assert.deepStrictEqual(texts(m.container, '.acct .av'), ['2']);
       await m.unmount();
     }));
@@ -64,7 +85,7 @@ export async function run(): Promise<number> {
       const pop = await open(m);
       assert.deepStrictEqual([pop.getAttribute('role'), pop.getAttribute('aria-label')], ['dialog', 'Accounts']);
       assert.deepStrictEqual(texts(pop, '.arow b.n'), ['All accounts', 'Timify 1', 'Personal']);
-      assert.deepStrictEqual(texts(pop, '.arow small'), ['Chip shows the fullest', 'Team · read 4m ago', 'Max 5× · read 4m ago']);
+      assert.deepStrictEqual(texts(pop, '.arow small'), ['Chip shows each account\'s fuller limit', 'Team · read 4m ago', 'Max 5× · read 4m ago']);
       assert.deepStrictEqual([1, 2].map(i => texts(row(m, i), '.mm > span')), [['5h42%', 'wk3%'], ['5h1%', 'wk95%']]);
       assert.deepStrictEqual([0, 1, 2].map(i => row(m, i).getAttribute('aria-pressed')), ['true', 'false', 'false']);
       assert.strictEqual($(pop, '.scope').textContent, 'Applies to Sessions and Usage.');
@@ -115,6 +136,7 @@ export async function run(): Promise<number> {
       const m = await mount(accountsOf(off, { usageShown: false }));
       const pop = await open(m);
       assert.ok(m.container.querySelector('.meters') === null && pop.querySelector('.mm') === null);
+      assert.deepStrictEqual(texts(m.container, '.acct .avs .av'), ['T1', 'P']);
       assert.deepStrictEqual(texts(pop, '.arow small'), ['Shows every session', 'Team', 'Max 5×']);
       assert.strictEqual($(pop, '.scope').textContent, 'Applies to Sessions and Usage.');
       await click(row(m, 1));

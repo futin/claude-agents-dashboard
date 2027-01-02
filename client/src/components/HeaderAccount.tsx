@@ -250,12 +250,17 @@ export function ChipMeters({ meters }: { meters: readonly Meter[] }) {
   if (meters.length === 0) return null;
   return (
     <span className="meters">
-      {meters.map(({ short, pct }) => (
-        <span key={short} className="m">
-          <span className="mtop"><span>{short}</span><b>{pct}%</b></span>
-          <span className="mini"><i className={gaugeLevel(pct)} style={{ width: `${pct}%` }} /></span>
-        </span>
-      ))}
+      {meters.map(m => <ChipMeter key={m.short} {...m} />)}
+    </span>
+  );
+}
+
+/** One of the chip's small meters; a null `pct` is a limit nobody read, drawn as a dash over an empty bar so that it cannot pass for 0%. */
+export function ChipMeter({ short, pct }: { short: string; pct: number | null }) {
+  return (
+    <span className="m">
+      <span className="mtop"><span>{short}</span><b>{pct === null ? '–' : `${pct}%`}</b></span>
+      <span className="mini">{pct !== null && <i className={gaugeLevel(pct)} style={{ width: `${pct}%` }} />}</span>
     </span>
   );
 }
