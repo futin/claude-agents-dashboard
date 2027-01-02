@@ -53,15 +53,27 @@ curl -s localhost:4173/api/health
 false, check the **remote answers** switch (the Board card of the Sessions aside, or the Settings tab) and `REMOTE_ANSWER` in your
 config. The same probe carries `writeAccess` and `tokenRequired`, true when *this caller*
 would need the token (a curl on this machine never does), so you can see that a token file
-is expected without waiting for a 403. Then drive the hook itself (`IDLE_SECS=0` forces the away branch, 20s window):
+is expected without waiting for a 403.
+
+Then set Settings → **Away after** to `0` for the length of the test. You are at the keyboard while you run it, and once the dashboard sees that it
+[hands a held question back to the terminal](../subsystems/remote-answer.md#the-idle-sweep-coming-back-to-the-desk) within about 5s. The hook reads the same
+setting, so `0` switches the check off on both sides. Now drive the hook itself, with a 20s window:
 
 ```bash
-echo '{"session_id":"SID","tool_input":{"questions":[{"question":"Works?","header":"Test","options":[{"label":"Yes"},{"label":"No"}]}]}}' | CLAUDECODE=1 CLAUDE_DASHBOARD_IDLE_SECS=0 CLAUDE_DASHBOARD_ANSWER_TIMEOUT=20 bash ~/.claude/hooks/ask-remote.sh
+echo '{"session_id":"SID","tool_input":{"questions":[{"question":"Works?","header":"Test","options":[{"label":"Yes"},{"label":"No"}]}]}}' | CLAUDECODE=1 CLAUDE_DASHBOARD_ANSWER_TIMEOUT=20 bash ~/.claude/hooks/ask-remote.sh
 ```
 
 Swap `SID` for a real id from `GET /api/sessions`. Open that session's chat drawer, tap
 an option, and the command prints the `permissionDecision: "allow"` JSON with your pick
-under `updatedInput.answers`. Silence after 20s means a gate stopped it.
+under `updatedInput.answers`. If it prints nothing, the time it took says why:
+
+- **At once** — a gate stopped the hook before it asked the dashboard to hold the question. **Away after** still above `0` is one.
+- **After about 5s** — the dashboard released the question, because **Away after** is not `0`. An exported `CLAUDE_DASHBOARD_IDLE_SECS` can still let the hook
+  past its own check.
+- **After the full 20s** — the question was held and nobody answered it.
+
+Afterwards put **Away after** back to its earlier value (60 by default). Left at `0`, every question, plan and interactive turn end is held for the dashboard,
+at the desk too.
 
 ## Verification
 
