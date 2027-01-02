@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { world } from './world.mjs'
+import { conflictIn, MARKER_CONFLICTS, world } from './world.mjs'
 import { gitRaw, GitError, scanStaged } from '../tools/git-sync.mjs'
 
 // Resolved once, the same way world.mjs resolves the real git binary, so the wrapper below can
@@ -1152,4 +1152,76 @@ test('T3.65 a committed file edited like that is staged, not reported as a clean
   assert.deepEqual([result.json.staged, result.json.clean], [['f.txt'], false])
   assert.equal(w.git(w.a, 'show', ':f.txt'), 'bbbb')
   assert.equal(w.git(w.a, 'status', '--porcelain'), 'M  f.txt')
+})
+
+// #1083 (R84): `add -A` turns the three entries of an unresolved conflict into one that holds the file as it is on disk, markers included.
+for (const kind of [...MARKER_CONFLICTS, 'modify/delete stash pop']) {
+  test(`T3.66 unmerged-files: a conflicted ${kind} stops the scan and stays a conflict (R84)`, (t) => {
+    const w = world(t)
+    conflictIn(w, kind)
+    const unmerged = w.git(w.a, 'ls-files', '-u')
+    const counts = objectCounts(w)
+    const before = indexBytes(w)
+
+    const result = w.cli(w.a, ['stage-scan'])
+    assert.equal(indexBytes(w), before)
+    assert.equal(result.status, 2, result.stdout + result.stderr)
+    assert.equal(result.json.stop, 'unmerged-files')
+    assert.deepEqual(result.json.detail, { files: ['f.txt'] })
+    assert.equal(w.git(w.a, 'ls-files', '-u'), unmerged)
+    assert.deepEqual(strayIndexFiles(w), [])
+    assert.ok(!fs.existsSync(quarantineDir(w.a)))
+    assert.deepEqual(objectCounts(w), counts)
+  })
+}
+
+test('T3.67 unmerged files come before the secret scan: with an untracked .env beside one, the stop is unmerged-files (R84)', (t) => {
+  const w = world(t)
+  conflictIn(w, 'stash pop')
+  fs.writeFileSync(path.join(w.a, '.env'), 'X=1\n')
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.stop, 'unmerged-files')
+  assert.deepEqual(result.json.detail, { files: ['f.txt'] })
+})
+
+// Writes the entries of an unmerged file straight into the index: its base, ours and theirs, all one blob.
+function unmergeInIndex(w, names) {
+  const id = w.gitIn(w.a, 'x\n', 'hash-object', '-w', '--stdin')
+  w.gitIn(w.a, names.flatMap((name) => [1, 2, 3].map((stage) => `100644 ${id} ${stage}\t${name}\n`)).join(''), 'update-index', '--index-info')
+}
+
+test('T3.68 each unmerged file is listed once, also one with spaces in its name, and at most 50 with the rest counted (R84)', (t) => {
+  const two = world(t)
+  unmergeInIndex(two, [' a b.txt', 'c.txt'])
+  assert.deepEqual(two.cli(two.a, ['stage-scan']).json.detail, { files: [' a b.txt', 'c.txt'] })
+
+  const names = Array.from({ length: 51 }, (_, i) => `f${String(i).padStart(2, '0')}.txt`)
+  const many = world(t)
+  unmergeInIndex(many, names)
+  assert.deepEqual(many.cli(many.a, ['stage-scan']).json.detail, { files: names.slice(0, 50), more: 1 })
+
+  const fifty = world(t)
+  unmergeInIndex(fifty, names.slice(0, 50))
+  assert.deepEqual(fifty.cli(fifty.a, ['stage-scan']).json.detail, { files: names.slice(0, 50) })
+})
+
+test('T3.69 a conflict that was resolved and added scans clean (R84)', (t) => {
+  const w = world(t)
+  conflictIn(w, 'stash pop')
+  fs.writeFileSync(path.join(w.a, 'f.txt'), 'resolved\n')
+  w.git(w.a, 'add', 'f.txt')
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.ok, true, result.stdout + result.stderr)
+  assert.deepEqual(result.json.staged, ['f.txt'])
+})
+
+test('T3.70 text that quotes conflict markers is no conflict: a committed file that gains them and a new one both pass (R84)', (t) => {
+  const w = world(t)
+  const quoted = '<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n'
+  w.commit(w.a, { file: 'doc.md', content: 'doc\n', msg: 'add doc' })
+  fs.writeFileSync(path.join(w.a, 'doc.md'), `doc\n${quoted}`)
+  fs.writeFileSync(path.join(w.a, 'new.md'), quoted)
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.ok, true, result.stdout + result.stderr)
+  assert.deepEqual(result.json.staged, ['doc.md', 'new.md'])
 })

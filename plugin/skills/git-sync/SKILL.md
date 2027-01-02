@@ -80,8 +80,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 ## Procedure
 
 0. **Preflight.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" preflight`. It refuses a linked worktree, an operation in progress
-   (rebase, merge, cherry-pick, revert, bisect), a detached HEAD, a repo without `origin`, one whose trunk it cannot tell, and one whose trunk is checked
-   out in another worktree (`trunk-held`). Note `root`,
+   (rebase, merge, cherry-pick, revert, bisect), files with an unresolved conflict (`unmerged-files`), a detached HEAD, a repo without `origin`, one whose
+   trunk it cannot tell, and one whose trunk is checked out in another worktree (`trunk-held`). Note `root`,
    `stateDir`, `trunk`, `startBranch`, `downgraded` and `warnings`. A `downgraded` repo (not GitHub, or `git-sync.push=false`) never pushes the
    trunk and never touches a remote branch; say so in one line before going on.
 
@@ -89,6 +89,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    junk-shaped hit stops with `secret-or-junk-staged`, whose `detail.hits` name each path and reason (never the secret), secrets first. A junk directory
    such as `node_modules/` is one hit with a `files` count, and past 50 hits `detail.more` counts the rest. The scan runs on a copy of the
    index, so a hit leaves the index as it was, and so does a killed run. Deleting a secret or junk file is no hit.
+   Files with an unresolved conflict stop it with `unmerged-files`, the index again as it was. That ends the run: never resolve a conflict or `git add` a
+   file yourself.
    Large new files take long to stage: give the call an explicit long tool timeout.
    With `clean: true` there is nothing to commit; go to phase 2. Otherwise write one conventional-commit message (`type(scope): subject`, a short body
    only when the subject cannot carry the why) from its `staged` list and `stat` alone — never read the diff — ending with the session's attribution
@@ -231,6 +233,7 @@ For two others, relay their envelope directly and never run `report`.
 | `not-a-repo` | any | Relay the envelope; do not run `report`. Run from inside a git repo. |
 | `linked-worktree` | preflight, apply, finish | Relay the envelope; do not run `report`. Run from the repo's main tree, not a linked worktree. |
 | `in-progress-operation` | preflight | Finish or abort the rebase, merge, cherry-pick, revert or bisect named in `detail.marker`. |
+| `unmerged-files` | preflight, stage-scan | Resolve the conflict in each file of `detail.files` and run `git add` on it, or undo the operation that conflicted; then start again. After a conflicted `git stash pop` the stash is still there. The index is as it was. `detail.more` is how many files are not listed: say that number too. |
 | `detached-head` | preflight | Check out a branch. |
 | `no-origin` | preflight and later | Add an `origin` remote; this skill works only against `origin`. |
 | `no-trunk` | preflight and later | Set `origin/HEAD` (`git remote set-head origin -a`) or create `main`/`master`. |

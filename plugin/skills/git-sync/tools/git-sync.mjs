@@ -6,7 +6,7 @@
 // never talks to the user.
 //
 // Subcommands, in phase order (§4):
-//   preflight    0  refuse mid-rebase/merge/cherry-pick/bisect, detached HEAD, no origin, no trunk
+//   preflight    0  refuse mid-rebase/merge/cherry-pick/bisect, unmerged files, detached HEAD, no origin, no trunk
 //   stage-scan   1  stage everything, stop on secrets/junk, else leave staged for the model to commit
 //   sync         2  fetch --prune, checkout trunk, rebase it onto origin/<trunk>; on a dirty tree the fetch only (R59)
 //   survey       3  read-only branch/stash/worktree classification (§5) plus check discovery (§9)
@@ -501,6 +501,17 @@ function resetStateDir(ctx) {
   }
 }
 
+// R84: refuses an index with unresolved conflicts. Git keeps those only as entries with a stage above 0, which `git add -A` replaces with the file as it is
+// on disk, conflict markers included, and a `stash pop`, `merge --squash` or `checkout -m` leaves nothing else that says so. Each record is
+// `<mode> <id> <stage>` TAB `<path>` NUL, up to three for one path.
+function refuseUnmerged(ctx) {
+  const records = gitRaw(ctx.root, ['ls-files', '--unmerged', '-z'], { env: ctx.env }).split('\0').filter(Boolean)
+  const files = [...new Set(records.map((record) => record.slice(record.indexOf('\t') + 1)))]
+  if (files.length === 0) return
+  const more = files.length - MAX_LISTED_HITS
+  throw new Stop('unmerged-files', { files: files.slice(0, MAX_LISTED_HITS), ...(more > 0 ? { more } : {}) })
+}
+
 // Phase 0 (§4, §6). Refusals run in exactly this order — linked-worktree first because checking
 // out the trunk there later would fail against the main tree that already holds it; the two that
 // `repo()` folds together (no-origin, no-trunk) come last since they're what every later phase
@@ -514,6 +525,8 @@ function preflight(ctx) {
 
   const marker = IN_PROGRESS_MARKERS.find((name) => fs.existsSync(path.join(ctx.gitDir, name)))
   if (marker) throw new Stop('in-progress-operation', { root: ctx.root, marker })
+  // After the marker: a merge or rebase in conflict has unmerged files too, and its own stop says more.
+  refuseUnmerged(ctx)
 
   const startBranch = headBranch(ctx)
   if (startBranch === null) throw new Stop('detached-head', { root: ctx.root })
@@ -940,6 +953,8 @@ function copyIndex(index, copy) {
 // `blobSizes` gives.
 //
 // R64: what the add cannot change is judged before it and left out of it, and the refusal is the one a full add would give.
+//
+// R84: unmerged files are asked for here as well as in preflight, because this is the call that would hide them, and a conflict can arrive in between.
 function stageScan(ctx) {
   repoOf(ctx)
 
@@ -958,6 +973,7 @@ function stageScan(ctx) {
     if (fs.existsSync(index)) copyIndex(index, copy)
     const taken = fs.existsSync(copy) ? fs.readFileSync(copy) : null
     const scan = { ...ctx, env: { ...ctx.env, GIT_INDEX_FILE: copy, GIT_OBJECT_DIRECTORY: quarantine.dir } }
+    refuseUnmerged(scan)
     const early = judgeBeforeAdd(scan)
     addAll(scan, early.paths)
     const written = quarantine.list()
