@@ -40,7 +40,8 @@ failure, a cost or a session link.
   folds.
 - What it did. A run has *several steps* when `run.total` is over 1; only a `foreach` job has them, so the word is always `repos`. `failed` counts steps whose
   outcome is `failed` or `timeout`; names are `stepName`'s. First match wins:
-  1. the run's own error or the reason it is lost or refused (`runErrLine`), after its state: `failed: <error>`, `lost: <why>`, `not run: <why>`
+  1. the run's own error or the reason it is lost or refused (`runErrLine`), after its state: `failed: <error>`, `lost: <why>`, `not run: <why>`;
+     `lost` or `not run` alone when the log gives no reason
   2. several steps, some failed: `1 of 6 repos failed: memwatch`, the 6 being `run.total`; several names are joined with `, `; a stop after it adds `, then
      stopped`
   3. several steps and the run was stopped: `stopped after 3 of 6 repos`, the 3 being the ok and skipped steps, so the one it was stopped in does not count
