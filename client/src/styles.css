@@ -3579,10 +3579,17 @@ button.chip[aria-pressed="true"]{color:var(--ink);background:var(--strip-hi)}
 .rtn-log{--when:50px;--gap:10px}
 .rtn-log.daily{--when:82px}
 .rtn-lday{font-size:12px;font-weight:600;color:var(--ink);padding:10px 0 4px}
-.rtn-lrow{display:grid;grid-template-columns:8px var(--when) minmax(0,1fr) auto;gap:2px var(--gap);align-items:baseline;width:100%;margin:0;padding:8px 0;border:0;border-top:1px solid var(--hairline2);background:none;font-family:var(--font);color:var(--ink2);text-align:left}
+/* A wrapping row, as its step rows are: on a phone at a larger font scale the duration goes under the text once the text would get less than a word's width. */
+.rtn-lrow{display:flex;flex-wrap:wrap;gap:2px var(--gap);align-items:baseline;width:100%;margin:0;padding:8px 0;border:0;border-top:1px solid var(--hairline2);background:none;font-family:var(--font);color:var(--ink2);text-align:left}
 button.rtn-lrow{cursor:pointer}
-button.rtn-lrow:hover{background:var(--tile-hover)}
-.rtn-lrow>.rtn-dot{align-self:start;margin-top:6px}
+/* Mixed from the ink: in the dark themes --tile-hover is the fold's own paper. Daylight's --ink3 is too light to read on any fill that shows, so muted text
+   steps up with it. */
+button.rtn-lrow:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}
+button.rtn-lrow:hover :is(.rtn-more,.rtn-time small){color:var(--ink2)}
+.rtn-lrow>.rtn-dot{flex:0 0 8px;align-self:start;margin-top:6px}
+.rtn-lrow>.rtn-time{flex:0 0 var(--when);min-width:0}
+.rtn-lrow>.rtn-said{flex:1 1 72px;min-width:0}
+.rtn-lrow>.rtn-side{margin-left:auto}
 .rtn-time{font-size:14px;font-weight:600;color:var(--ink);white-space:nowrap}
 .rtn-time small{display:block;font-size:12px;font-weight:400;color:var(--ink3)}
 .rtn-said{font-size:13px;line-height:1.45;color:var(--ink);overflow-wrap:anywhere}
@@ -3596,14 +3603,21 @@ button.rtn-lrow:hover{background:var(--tile-hover)}
 /* A failed session link answers under its button here: the column is only as wide as the button, and beside it the text would push the other cells. */
 .rtn-side .rtn-muted{display:block;white-space:normal;overflow-wrap:break-word}
 .rtn-steps{padding:0 0 8px calc(var(--when) + 2*var(--gap) - 10px)}
-.rtn-steps>div{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:2px 10px;align-items:baseline;padding:5px 0;font-size:12px;overflow-wrap:anywhere}
+/* A wrapping row, not a grid: at a larger font scale a phone has no room for the name beside the cost and duration, and they then take a line of their own.
+   The name asks for its longest word, so the row wraps before a word breaks; the dot is out of the flow, so a name longer than the row still starts beside it. */
+.rtn-steps>div{position:relative;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;padding:5px 0 5px 18px;font-size:12px;overflow-wrap:anywhere}
+.rtn-steps>div>:first-child{position:absolute;top:5px;left:0}
+.rtn-steps>div>:nth-child(2){flex:1 1 auto;width:min-content;min-width:0;overflow-wrap:break-word}
+.rtn-steps .git-link{white-space:nowrap}
+.rtn-steps .rtn-side{margin-left:auto;min-width:0}
+.rtn-steps .rtn-side>:last-child{flex:0 1 auto;width:10px}
 .rtn-steps .rtn-dot{width:6px;height:6px;align-self:start;margin-top:6px}
-.rtn-steps p{grid-column:2/-1;margin:0;color:var(--ink3)}
+.rtn-steps p{flex:0 0 100%;margin:0;color:var(--ink3)}
 .rtn-foot{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center;margin-top:10px;font-size:12px;color:var(--ink3)}
 .rtn-file{margin-left:auto;overflow-wrap:anywhere}
 .rtn-file:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 /* A path has no spaces to wrap at, and a home folder's is wider than a phone. */
-.rtn-runs>.up-tip{max-width:min(420px,calc(100vw - 16px));overflow-wrap:anywhere}
+.rtn-runs>.up-tip{max-width:min(420px,calc(100vw / var(--font-scale,1) - 16px));overflow-wrap:anywhere}
 
 .rtn-day{padding:10px 14px 4px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink3);background:var(--strip-hi)}
 .rtn-runrow{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:10px 14px;border-top:1px solid var(--hairline);font-size:13px;color:var(--ink2)}
@@ -3711,6 +3725,11 @@ button.rtn-lrow:hover{background:var(--tile-hover)}
   .rtn-log{--when:72px;--gap:14px}
   .rtn-log.daily{--when:150px}
   .rtn-time small{display:inline}
+  /* No wrapping from here: the side cells are columns, and a long text must not send them to another line. */
+  .rtn-lrow{display:grid;grid-template-columns:8px var(--when) minmax(0,1fr) auto}
+  .rtn-steps>div{display:grid;grid-template-columns:minmax(0,1fr) auto}
+  .rtn-steps>div>:nth-child(2){width:auto}
+  .rtn-steps p{grid-column:1/-1}
   /* Every row's cells start from the same widths, so they line up; an empty one gives its room to a running line's `1m 20s so far`. */
   .rtn-side{width:256px;gap:8px}
   .rtn-side>:nth-child(1){flex:0 1 50px}

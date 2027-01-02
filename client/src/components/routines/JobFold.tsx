@@ -46,7 +46,8 @@ export default function JobFold({ row, ctl, runBtn }: { row: RoutineJobRow; ctl:
       {data && runs.length === 0 && <div className="rtn-muted">No runs in the last {ctl.days}d.</div>}
       {lines.length > 0 && (
         <div className={`rtn-log${lines.some(l => l.day !== null) ? ' daily' : ''}`}>
-          {/* Keyed by the oldest run: a newer repeat joins at the other end, and a remounted button would drop the keyboard focus. */}
+          {/* Keyed by the oldest run: a newer repeat joins at the other end, and a remounted button would drop the keyboard focus. Once that run falls out of the
+              loaded 16, the line does remount and loses it; what was opened survives. */}
           {lines.map(line => (
             <LogLine key={line.runs[line.runs.length - 1].id} line={line} {...lineOpen(choices, line)} row={row} ctl={ctl}
               onOpen={open => setChoices(c => chooseLine(c, line, open))} />
