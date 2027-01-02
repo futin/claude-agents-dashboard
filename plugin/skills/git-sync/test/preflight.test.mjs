@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { git } from '../tools/git-sync.mjs'
-import { world } from './world.mjs'
+import { conflictIn, MARKER_CONFLICTS, world } from './world.mjs'
 
 // Leaves `w.a` mid-rebase against `origin/main`: both sides add the same new file with different
 // content, so the replay conflicts ("both added") and `--merge` guarantees a `rebase-merge/` dir
@@ -428,4 +428,48 @@ test('T2.11b a tag named like the trunk, on the trunk with another worktree besi
   const result = w.cli(w.a, ['preflight'])
   assert.equal(result.json.ok, true, result.stdout + result.stderr)
   assert.equal(result.json.startBranch, 'main')
+})
+
+// #1083 (R84): git keeps an unresolved conflict only in the index, and these three leave no file that `in-progress-operation` looks for.
+for (const kind of MARKER_CONFLICTS) {
+  test(`T2.12 unmerged-files: a conflicted ${kind} stops preflight and names the file (R84)`, (t) => {
+    const w = world(t)
+    conflictIn(w, kind)
+    const result = w.cli(w.a, ['preflight'])
+    assert.equal(result.status, 2, result.stdout + result.stderr)
+    assert.equal(result.json.stop, 'unmerged-files')
+    assert.deepEqual(result.json.detail, { files: ['f.txt'] })
+  })
+}
+
+test('T2.12b unmerged-files leaves the earlier state files, and the report names the stop (R9, R84)', (t) => {
+  const w = world(t)
+  conflictIn(w, 'stash pop')
+  const ctx = w.ctx(w.a)
+  fs.mkdirSync(ctx.stateDir, { recursive: true })
+  const planContent = '{"earlier":true}\n'
+  fs.writeFileSync(path.join(ctx.stateDir, 'plan.json'), planContent)
+
+  assert.equal(w.cli(w.a, ['preflight']).json.stop, 'unmerged-files')
+  assert.equal(fs.readFileSync(path.join(ctx.stateDir, 'plan.json'), 'utf8'), planContent)
+  assert.match(w.cli(w.a, ['report']).json.markdown, /Stopped at preflight: unmerged-files.*f\.txt/)
+})
+
+test('T2.12c a conflicted stash pop that was resolved and added passes preflight (R84)', (t) => {
+  const w = world(t)
+  conflictIn(w, 'stash pop')
+  fs.writeFileSync(path.join(w.a, 'f.txt'), 'resolved\n')
+  w.git(w.a, 'add', 'f.txt')
+  const result = w.cli(w.a, ['preflight'])
+  assert.equal(result.json.ok, true, result.stdout + result.stderr)
+  assert.equal(result.json.dirty, true)
+})
+
+test('T2.12d a plain merge in conflict has unmerged files too and keeps its own stop (R84)', (t) => {
+  const w = world(t)
+  conflictingMerge(w)
+  assert.notEqual(w.git(w.a, 'ls-files', '-u'), '', 'setup: the merge left unmerged entries')
+  const result = w.cli(w.a, ['preflight'])
+  assert.equal(result.json.stop, 'in-progress-operation')
+  assert.equal(result.json.detail.marker, 'MERGE_HEAD')
 })

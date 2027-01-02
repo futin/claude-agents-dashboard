@@ -48,7 +48,7 @@ Run state lives in `<git-common-dir>/git-sync/` of the target repo — never com
 
 | # | Phase | Owner | Behaviour |
 | --- | --- | --- | --- |
-| 0 | Preflight | script | Refuse (`ok:false`, `stop`) when a rebase, merge, cherry-pick or bisect is in progress, HEAD is detached, there is no `origin` remote, the trunk cannot be determined, or another worktree has it checked out (`trunk-held`). Record the start branch and start HEAD SHA. |
+| 0 | Preflight | script | Refuse (`ok:false`, `stop`) when a rebase, merge, cherry-pick or bisect is in progress, a file has an unresolved conflict (`unmerged-files`, R84), HEAD is detached, there is no `origin` remote, the trunk cannot be determined, or another worktree has it checked out (`trunk-held`). Record the start branch and start HEAD SHA. |
 | 1 | Commit | script + model | Only when the tree is dirty. `stage-scan` stages everything and scans it (§8). A hit leaves the index as it was and nothing is committed (R59). Otherwise the model writes one conventional-commit message from the staged stat and commits on the current branch. |
 | 2 | Sync trunk | script | `fetch --prune origin`, since no phase reads another remote; check out the trunk; rebase it onto the fetched `origin/<trunk>` (never `git pull`), unless it already holds that. A conflict runs `rebase --abort` and stops; an abort that fails stops as `abort-failed`, and a rebase git refuses to start as `rebase-refused`. A rebase that did not keep what a merge commit holds is taken back and stops as `merge-not-kept` (R76). A trunk that cannot be checked out stops as `checkout-failed`. A fetch failure stops — classifying against a stale origin is unsafe. |
 | 3 | Survey | script | Classification (§5) plus detected checks (§9) and the push rules (§6). It changes no ref, worktree or index. With `--source github` it also checks the dirty worktrees of a done branch (§5) on a temporary copy of each index and an object quarantine, which it removes, and stores nothing. |
@@ -240,6 +240,9 @@ untouched, when it finds:
 - secret-shaped added lines: private-key headers, AWS access keys, GitHub tokens, Anthropic API keys;
 - junk paths: anything under `node_modules/`, `.venv/`, `venv/`, `__pycache__/`, `.DS_Store`, or any file over 10 MB.
 
+Before the add it asks the copy for unmerged entries and stops as `unmerged-files` when there are any: `git add -A` would stage a conflicted file as
+resolved, markers included (R84).
+
 The objects `git add` writes go into a quarantine, `<objects>/tmp_objdir-git-sync`, and are moved into the repo's object store only when the scan is clean
 (R52). So a refused file leaves no copy in `.git/objects`, and a refused secret cannot be read back by its blob id.
 
@@ -352,8 +355,8 @@ A `.nvmrc` that does not match the active node version is a report warning, neve
 Every subcommand prints JSON with `ok`. `ok:false` carries `stop` (a machine-readable reason) and `detail`; the skill stops at that phase and reports — it
 never works around a stop. One stop ends its phase and not the run: `secret-or-junk-staged` (R59). Named stops: `in-progress-operation`, `detached-head`,
 `no-origin`, `no-trunk`, `secret-or-junk-staged`, `fetch-failed`, `rebase-conflict`, `no-upstream`, plus `not-a-repo`, `linked-worktree`, `scan-failed`,
-`no-survey`, `bad-answers`, `no-plan`, `bad-plan`, `bad-state`, `trunk-held`, `checkout-failed`, `rebase-refused`, `abort-failed` and
-`merge-not-kept` (§15, §16). A rejected
+`no-survey`, `bad-answers`, `no-plan`, `bad-plan`, `bad-state`, `trunk-held`, `checkout-failed`, `rebase-refused`, `abort-failed`,
+`merge-not-kept` and `unmerged-files` (§15, §16). A rejected
 trunk push is reported with its `detail` and not retried; "re-run /git-sync" is suggested only when that `detail` is a non-fast-forward (the other machine
 pushed in between), since auth, a protected trunk or a missing `origin/<trunk>` would fail again.
 A result that is not a stop carries a `reason` code, which `report` words from the engine's `REASON_TEXT` (R24, R25). Some of them name one case each:
@@ -435,6 +438,8 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   size under a Git LFS filter passes; a committed one that was only touched is no hit; an 11 MB file is judged after the add; an untracked `node_modules/`
   gives the hits, the counts and the order of a full add, and one with a tracked file goes through it. When git refuses the narrowed add, the full one runs. A
   token is found in a file git calls binary, by NUL byte, `-diff`, `binary` or diff driver.
+- Unmerged files (R84): a conflicted `stash pop`, `merge --squash` and `checkout -m` stop `preflight` and `stage-scan` with the file named, as does a
+  modify/delete conflict, which has no markers, and the index keeps its bytes. A resolved and added file passes, and so does text that quotes markers.
 - Checks: discovery and install command per lockfile type, the order typecheck → lint → test, `CI=1` present in the child environment, the config override,
   install triggered by a lockfile change and skipped without one, an install that failed, timed out or was never reached run again by the next run and
   only until it succeeds (R53), `push-trunk` refused after a red verify and after a verify for a different SHA.
@@ -848,6 +853,12 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   same holds when the list cannot be read, `gh` absent included: without `gh`, merged branches still go when they are only local, and no branch with a copy on
   `origin` is deleted. The lookup is its own, against the slug of `origin`, because that is where the branch is deleted, and the branch's own lookups follow
   `gh`'s pick. `survey` asks in groups of 50, and per branch for a group with no answer, as in R62; `apply` asks once per deletion, right before the push.
+- R84 — an unresolved conflict stops the run (2027-01-02, #1083). A `stash pop`, `merge --squash` or `checkout -m` that conflicts leaves none of the files
+  that `in-progress-operation` looks for, and `git add -A` then staged the files with their markers, for a commit whose message is written without reading the
+  diff. `preflight` and `stage-scan` both ask the index for entries with a stage above 0: the first so that a refused run keeps the earlier state files, the
+  second because it would destroy the evidence and can be called alone. It ends the run, unlike a secret (R59), as the same tree in a plain merge conflict
+  does. There is no rule on marker lines: it would refuse tests and documents that quote them, and a modify/delete conflict has none. Accepted limit: after a
+  `git add`, `git reset` or `git restore --staged` on such a file the index no longer says "unmerged", so markers left in it pass.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
