@@ -43,7 +43,8 @@ failure, a cost or a session link.
   1. the run's own error or the reason it is lost or refused (`runErrLine`), after its state: `failed: <error>`, `lost: <why>`, `not run: <why>`;
      `lost` or `not run` alone when the log gives no reason
   2. several steps, some failed: `1 of 6 repos failed: memwatch`, the 6 being `run.total`; several names are joined with `, `; a stop after it adds `, then
-     stopped`
+     stopped`. A run whose state is `failed`, that was not stopped, has no error of its own and shows no failed or timed-out step (a `step-end` record is
+     missing) reads `failed`, in red with a red dot, whatever its number of steps.
   3. several steps and the run was stopped: `stopped after 3 of 6 repos`, the 3 being the ok and skipped steps, so the one it was stopped in does not count
   4. no step at all: `stopped` when it was, else `no steps ran`
   5. several steps, none failed: `12 repos ok`, counting only the ok ones, so 12 ok and 2 skipped read `12 repos ok, 2 skipped`; 1 ok and 5 skipped `1 repo ok,
@@ -51,7 +52,8 @@ failure, a cost or a session link.
   6. one step, not ok: its word and its reason, `failed: <error>`, `timeout: <error>`, `stopped: <error>` or `skipped: <why>`. The reason is `stepErrText`, else
      `exit <n>` for a non-zero exit; the word stands alone when there is none or it is the same word. Unless it was skipped, the step's repo follows in muted
      text, since no step row names it
-  7. one step, ok: its output line, else `<stepName> ok` with the model in muted text
+  7. one step, ok: its output line, else `<stepName> ok` with the model in muted text. A one-step run stopped after its step finished keeps its text, in
+     mustard, with `stopped` in muted text instead of the model.
 - Text wraps; it is never cut off with an ellipsis. A long URL may break anywhere.
 - A running run is the first line, above the first day heading: `Now` in the time column, its text, and the time so far as its duration (`1m 20s so far`). The
   text is `running · 3 of 12` (finished steps of `run.total`), for one step `running · <repo>`, or `running` when the step names none. It carries `by hand` and
@@ -66,7 +68,8 @@ may fold. Output is compared exactly, so a counter in the text (`20 min`, `40 mi
 a real change.
 
 **Opening a line.** A line opens when it has folded runs, or several steps of which at least one is recorded. A run with a failed step among several starts open
-and lists the steps that are not ok plus `5 more ok`; opened by hand, a line lists every step. That holds for a running or lost run too. Every other line starts closed.
+and lists the steps that are not ok plus `5 more ok`; opened by hand, a line lists every step. That holds for a running or lost run too. Every other line starts
+closed.
 
 A step row has its dot (ok green; failed and timeout red; stopped mustard; skipped grey; no outcome yet live while its run is running, else mustard), its name
 with the model in muted text, the session link, the cost and the duration, and under them its text: rule 6 for a step that is not ok, else its output, nothing

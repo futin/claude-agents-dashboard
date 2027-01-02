@@ -683,7 +683,12 @@ export function stepDot(step: RoutineStep, runState: RoutineRun['state']): LogDo
   }
 }
 
-/** What a run did, as its line says it; the first rule that matches wins (the run log spec, §The design). `total` over 1 is a run of several repos. */
+/** A failed run that no step explains (a damaged log lost a `step-end` record): it must not read as ok. A stop explains its own `failed`. */
+function unexplained(run: RoutineRun): boolean {
+  return run.state === 'failed' && !run.stopped && !run.steps.some(stepFailed);
+}
+
+/** What a run did, as its line says it; the first rule that matches wins. `total` over 1 is a run of several repos. */
 export function runSaid(run: RoutineRun): Said {
   const say = (text: string, tone: SaidTone = '', aside: string | null = null): Said => ({ text, tone, aside });
   if (run.state === 'running') return say(runningPill(run).text);
@@ -691,6 +696,7 @@ export function runSaid(run: RoutineRun): Said {
   const err = runErrLine(run);
   if (gone !== null) return say(err === null ? gone : `${gone}: ${err}`, 'warn');
   if (err !== null) return say(`failed: ${err}`, 'bad');
+  if (unexplained(run)) return say('failed', 'bad');
 
   const several = run.total > 1;
   const failed = run.steps.filter(stepFailed);
@@ -707,14 +713,16 @@ export function runSaid(run: RoutineRun): Said {
     if (ok === 0) return say(`${skipped} repos skipped`);
     return say(`${ok} repo${ok === 1 ? '' : 's'} ok${skipped > 0 ? `, ${skipped} skipped` : ''}`);
   }
-  return stepSaid(step, run.state) ?? say(`${stepName(step, run)} ok`, '', step.model);
+  const own = stepSaid(step, run.state) ?? say(`${stepName(step, run)} ok`, '', step.model);
+  // A stop can land after the step finished and before it settled: the text then has to name the state its mustard dot shows.
+  return run.stopped && own.tone === '' ? say(own.text, 'warn', 'stopped') : own;
 }
 
 /** A line's dot; the first match wins. A stopped run is mustard whether the log recorded it `ok` or `failed`, unless a step of it failed. */
 export function runDot(run: RoutineRun): LogDot {
   if (run.state === 'running') return 'live';
   if (run.state === 'lost' || run.state === 'refused') return 'lost';
-  if (run.error !== null || run.steps.some(stepFailed)) return 'bad';
+  if (run.error !== null || run.steps.some(stepFailed) || unexplained(run)) return 'bad';
   if (run.stopped) return 'lost';
   return run.steps.length > 0 && run.steps.every(s => s.outcome === 'skipped') ? 'off' : 'ok';
 }

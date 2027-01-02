@@ -120,6 +120,22 @@ export function run(): number {
     assert.deepStrictEqual(said({ steps: [step({ cwd: '/a/reports', model: 'claude-opus-5-6' })] }), plain('reports ok', 'claude-opus-5-6'));
   });
 
+  t('runSaid: a one-step run stopped after its step finished keeps its text, in mustard, with "stopped" instead of the model', () => {
+    const one = (over: Partial<RoutineStep>) => mkRun({ stopped: true, steps: [step({ cwd: '/a/reports', model: 'claude-opus-5-6', ...over })] });
+    assert.deepStrictEqual(runSaid(one({ tail: 'done' })), warn('done', 'stopped'));
+    assert.strictEqual(runDot(one({ tail: 'done' })), 'lost');
+    assert.deepStrictEqual(runSaid(one({})), warn('reports ok', 'stopped'));
+    assert.deepStrictEqual(runSaid(one({ outcome: 'skipped', why: 'remote run' })), warn('skipped: remote run', 'stopped'));
+  });
+
+  t('runSaid: a failed run that no step or error explains reads failed, never ok', () => {
+    const lostEnd = step({ repo: 'web', outcome: null });
+    for (const over of [{ total: 2, steps: [step({ repo: 'api' }), lostEnd] }, { steps: [lostEnd] }, { total: 2 }]) {
+      assert.deepStrictEqual(said({ state: 'failed', ...over }), bad('failed'));
+      assert.strictEqual(runDot(mkRun({ state: 'failed', ...over })), 'bad');
+    }
+  });
+
   t('runSaid: a running run reads its progress, its repo, or just running', () => {
     const steps = [...okSteps(3), step({ repo: 'api', outcome: null })];
     assert.deepStrictEqual(said({ state: 'running', total: 12, steps }), plain('running · 3 of 12'));
@@ -217,6 +233,19 @@ export function run(): number {
     assert.strictEqual(build(runs, { tz: 'UTC' }).lines.length, 1);
     assert.strictEqual(build(runs, { tz: 'Asia/Tokyo' }).lines.length, 2);
     assert.strictEqual(build(runs, { tz: 'UTC' }).lines[0].repeat, '2 runs since 14:30');
+  });
+
+  t('buildRunLines: the time, the day and the heading are read on the zone\'s clock', () => {
+    const now = new Date('2026-11-30T16:00:00Z');
+    const runs = [newer({ startedAt: '2026-11-30T15:30:00Z' }), older({ startedAt: '2026-11-30T14:30:00Z' })];
+    const read = (tz: string, list = runs) => buildRunLines(list, { now, tz, older: false }).lines.map(l => [l.clock, l.heading, l.day]);
+    assert.deepStrictEqual(read('UTC'), [['15:30', 'Today', null]]);
+    assert.deepStrictEqual(read('Asia/Tokyo'), [['00:30', null, 'Today'], ['23:30', null, 'Yesterday']]);
+    const apart = [runs[0], { ...runs[1], steps: [step({ tail: 'other' })] }];
+    assert.deepStrictEqual(read('UTC', apart), [['15:30', 'Today', null], ['14:30', null, null]]);
+    const earlier = [newer({ startedAt: '2026-11-27T15:30:00Z' })];
+    assert.deepStrictEqual(read('UTC', earlier), [['15:30', null, 'Fri 27 Nov']]);
+    assert.deepStrictEqual(read('Asia/Tokyo', earlier), [['00:30', null, 'Sat 28 Nov']]);
   });
 
   t('buildRunLines: 8 lines are drawn of 16 distinct runs', () => {
