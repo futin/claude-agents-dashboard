@@ -49,6 +49,54 @@ export function issueNode({ closedDaysAgo = 3, createdDaysAgo = 60, stateReason 
   return { __typename: 'Issue', state: 'CLOSED', stateReason, createdAt: ago(createdDaysAgo), closedAt: ago(closedDaysAgo) }
 }
 
+// The ways into a conflict that leave unmerged index entries and none of the files an operation in progress has (#1083). Each leaves `f.txt` unmerged in
+// `w.a`: two sides changed its one line, or in the last one changed it on one side and deleted it on the other.
+const sideChangesF = (w) => {
+  w.commit(w.a, { file: 'f.txt', content: 'base\n', msg: 'add f' })
+  w.git(w.a, 'checkout', '-q', '-b', 'side')
+  w.commit(w.a, { file: 'f.txt', content: 'side\n', msg: 'side edits f' })
+  w.git(w.a, 'checkout', '-q', 'main')
+}
+const stashAnEdit = (w) => {
+  w.commit(w.a, { file: 'f.txt', content: 'base\n', msg: 'add f' })
+  fs.writeFileSync(path.join(w.a, 'f.txt'), 'stashed\n')
+  w.git(w.a, 'stash')
+}
+const CONFLICTS = {
+  'stash pop': (w) => {
+    stashAnEdit(w)
+    w.commit(w.a, { file: 'f.txt', content: 'committed\n', msg: 'main edits f' })
+    return ['stash', 'pop']
+  },
+  'merge --squash': (w) => {
+    sideChangesF(w)
+    w.commit(w.a, { file: 'f.txt', content: 'main\n', msg: 'main edits f' })
+    return ['merge', '--squash', 'side']
+  },
+  'checkout -m': (w) => {
+    sideChangesF(w)
+    fs.writeFileSync(path.join(w.a, 'f.txt'), 'uncommitted\n')
+    return ['checkout', '-m', 'side']
+  },
+  'modify/delete stash pop': (w) => {
+    stashAnEdit(w)
+    w.git(w.a, 'rm', '-q', 'f.txt')
+    w.git(w.a, 'commit', '-q', '-m', 'main deletes f')
+    return ['stash', 'pop']
+  },
+}
+export const MARKER_CONFLICTS = ['stash pop', 'merge --squash', 'checkout -m']
+
+// Makes one of CONFLICTS in `w.a`, and proves that it is the state the tests are about.
+export function conflictIn(w, kind) {
+  const args = CONFLICTS[kind](w)
+  spawnSync(REAL_GIT, args, { cwd: w.a, env: w.env }) // the exit code of a conflict differs per command; the index says whether there is one
+  if (w.git(w.a, 'ls-files', '-u') === '') throw new Error(`conflictIn: git ${args.join(' ')} left no unmerged entry`)
+  const markers = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'BISECT_LOG', 'BISECT_START']
+  const found = markers.filter((name) => fs.existsSync(path.join(w.a, '.git', name)))
+  if (found.length > 0) throw new Error(`conflictIn: git ${args.join(' ')} left ${found.join(', ')}`)
+}
+
 function run(bin, args, opts) {
   const result = spawnSync(bin, args, { encoding: 'utf8', ...opts })
   if (result.status !== 0) {

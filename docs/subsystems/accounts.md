@@ -205,5 +205,5 @@ back. *Add account* makes a new folder even then; plans and file history of the 
     - client/src/lib/continueOn.ts
     - client/src/components/settings/AccountsCard.tsx
   kind: subsystem
-  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->

@@ -116,5 +116,5 @@ see [hooks-setup](hooks-setup.md#routine-runs).
     - scripts/ask-remote-hook.sh
     - .env.example
   kind: workflow
-  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->
