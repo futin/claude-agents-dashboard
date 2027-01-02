@@ -244,14 +244,15 @@ function figStopLoop() {
   let s = markup;
   s += box(216, 12, 170, 38, ['turn ends']);
   s += box(216, 84, 170, 38, ['the gate stack']);
-  s += box(24, 84, 150, 38, ['notify_fallback']);
+  s += box(-36, 84, 150, 38, ['notify_fallback']);
+  s += box(-36, 240, 150, 38, ['exit 0,', 'session stops']);
   s += box(216, 160, 170, 38, ['held ≤600s'], { stroke: 'var(--accent)' });
   s += box(216, 240, 170, 38, ['block the stop'], { stroke: 'var(--accent)' });
   s += box(440, 240, 156, 38, ['session stops']);
 
   s += arrow(id, 301, 50, 301, 82);
-  s += arrow(id, 214, 103, 176, 103);
-  s += note(196, 96, 'at desk / off / bg work', 'middle');
+  s += arrow(id, 214, 103, 116, 103);
+  s += note(39, 74, 'at desk / off / bg work', 'middle');
   s += arrow(id, 301, 122, 301, 158);
   s += note(384, 143, 'away + remoteAnswer on', 'start');
   s += arrow(id, 301, 198, 301, 238);
@@ -262,18 +263,17 @@ function figStopLoop() {
   s += note(518, 176, 'timeout / dismiss', 'middle');
   s += note(518, 192, '/ released', 'middle');
   // the loop back up
-  s += `<path d="M 216 259 q -80 0 -80 -60 q 0 -60 80 -180" fill="none" stroke="var(--accent)"
+  s += `<path d="M 216 259 q -60 0 -60 -60 q 0 -60 58 -168" fill="none" stroke="var(--accent)"
     stroke-width="1.5" marker-end="url(#${id})" stroke-dasharray="5 4"/>`;
-  s += note(96, 200, 'model continues', 'middle');
-  s += note(96, 216, '→ Stop fires again', 'middle');
-  s += arrow(id, 99, 122, 99, 236);
-  s += arrow(id, 174, 255, 214, 255, { dash: true });
+  s += note(148, 184, 'model continues', 'end');
+  s += note(148, 200, '→ Stop fires again', 'end');
+  s += arrow(id, 39, 122, 39, 238);
 
   const t = 'A blocking Stop hook loops: the model continues and Stop fires again, up to eight times';
   return {
     title: t,
     caption: 'The loop bound lives in the CLI (8 blocks), not in the script — which is why the script needs no counter.',
-    svg: `<svg viewBox="0 0 620 320" role="img" xmlns="http://www.w3.org/2000/svg">
+    svg: `<svg viewBox="-44 0 664 320" role="img" xmlns="http://www.w3.org/2000/svg">
       <title>${t}</title>${s}</svg>`
   };
 }

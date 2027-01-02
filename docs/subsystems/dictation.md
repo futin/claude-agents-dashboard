@@ -54,8 +54,9 @@ and users this machine is shared with count as tailnet; behind a public tunnel, 
 token as the minimum.
 
 `GET /api/health` publishes `transcribe`, whether the engine is there, to callers with no token, on purpose: a browser that still needs the token reads it
-without one, and would otherwise never show the mic. So the probe is the one spawn reachable without a token: one `whisper-cli -h` per server run, or at most one
-a minute while it fails, never `ffmpeg` or a per-clip run.
+without one, and would otherwise never show the mic. So a caller without a token can start the probe: one `whisper-cli -h` per server run, or at most one
+a minute while it fails, never `ffmpeg` or a per-clip run. It is not the only program an open read starts. The same request probes `claude --version` on the
+same terms (never with `CLAUDE_BIN` empty), and other reads run `git`, `gh`, `ps` and `lsof`.
 
 ## Accepted limits
 
@@ -94,5 +95,5 @@ a minute while it fails, never `ffmpeg` or a per-clip run.
     - client/src/components/ResumePanel.tsx
     - client/src/components/SpawnPanel.tsx
   kind: subsystem
-  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->

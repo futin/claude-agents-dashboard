@@ -149,8 +149,8 @@ edge case of it.
 Four things bound it, and none of them is new machinery — they're the same posture the
 rest of the app already takes, aimed at a bigger target:
 
-- **The remote-answer toggle covers it, like the other three session write paths.** With the status-plate switch off, or `REMOTE_ANSWER=false`, all three routes
-  answer 404. That is the app's only *runtime* kill switch (`CLAUDE_BIN` is restart-scoped), so a switch that excluded the widest write path would have been
+- **The remote-answer toggle covers it, like the other three session write paths.** With the status-plate switch off, or `REMOTE_ANSWER=false`, every `POST`
+  named here answers 404. That is the app's only *runtime* kill switch (`CLAUDE_BIN` is restart-scoped), so a switch that excluded the widest write path would have been
   worse than none: the user reaches for it when the posture changes (leaving the house, joining a café network) and infers coverage. It is *not* an auth
   boundary: it defaults to on, and anyone who can flip it off can flip it back on. `HealthResponse.spawnAvailable` stays a pure capability probe and is
   deliberately *not* ANDed with the toggle.
@@ -207,5 +207,5 @@ new reason:
     - server/lib/task-folder.ts
     - server/lib/archived.ts
   kind: subsystem
-  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->

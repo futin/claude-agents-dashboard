@@ -115,7 +115,8 @@ hook installed produces silence, not an error.
 | *5-hour limit reached* | no hook — `SHOW_USAGE` and **Record usage history** on | [push-delivery](../subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset) |
 | *5-hour limit reset* | no hook — same as above | [push-delivery](../subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset) |
 
-⚠️ **The question and plan events carry their own away-check**, independent of the
+⚠️ **The question and plan events need the remote answers switch on.** With it off their hooks exit before the POST, while the other events still push.
+**They also carry their own away-check**, independent of the
 *Only when I'm away* switch. Both hooks run an idle check before the POST that would reach
 the notifier, so at the keyboard they hand the question to the terminal dialog and the
 dashboard never learns there was anything to push about. (A question from a session this
@@ -170,9 +171,8 @@ Read the Test push result first; it distinguishes most of these.
   Test push result names the URL taps will use, or says outright that there isn't one.
 - **Works on home wifi, not on cellular** — `DASHBOARD_PUBLIC_URL` is a LAN address. Use
   the tailnet hostname, which is reachable from anywhere on the tailnet.
-- **Nothing for questions or plans, but *task finished* works** — either the matching hook
-  is not installed (see the table above), or you were at the keyboard and that hook's own
-  idle check left the dialog to the session's terminal or app instead. The second reason never applies to a question from a session the dashboard started.
+- **Nothing for questions or plans, but *task finished* works** — the matching hook is not installed (see the table above), **remote answers** is switched
+  off, or you were at the keyboard and that hook left the dialog to the terminal or app. The last never applies to a question from a dashboard-started session.
 - **Pushes for sessions you did not expect** — the policy is global, not per project. The
   three AND-layers (remote-answer on, away, auto-mode only) are the way to narrow it.
 - **The desk topic never rings, the phone always does** — read the Test push result: it names
@@ -207,5 +207,5 @@ dashboard's address. Assume a leaked topic reveals both.
     - .env.example
     - docker-compose.yml
   kind: workflow
-  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->

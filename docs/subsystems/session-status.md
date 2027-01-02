@@ -79,5 +79,5 @@ So when a main-chain `compact_boundary` is newer than every usage record, `token
     - server/lib/config.ts
     - server/lib/title-cache.ts
   kind: subsystem
-  verified: ecc8715bd13f0d75051afa114f75b44204c16785
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->

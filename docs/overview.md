@@ -14,9 +14,10 @@ opt-in features that need one ([remote answers](subsystems/remote-answer.md),
 [remote plan verdicts](subsystems/remote-plan.md), the
 [`Allow?` tab](subsystems/permission-notify.md), and the `Stop` hook that backs both the
 finished-turn [push](subsystems/push-notify.md) and
-[remote messages](subsystems/remote-message.md)). One hook ships alongside them but feeds
+[remote messages](subsystems/remote-message.md)). Two hooks ship alongside them but feed
 nothing here: `kill-guard.sh`, a `PreToolUse`/`Bash` guard that refuses unanchored
-`pkill`/`killall` and a `pgrep` feeding `kill` — see [hooks-setup](workflows/hooks-setup.md).
+`pkill`/`killall` and a `pgrep` feeding `kill`, and `merged-offer.sh`, which reads a session's PR state from the dashboard and has the session offer to
+clean up once that PR is merged — see [hooks-setup](workflows/hooks-setup.md).
 
 ## Data flow
 
@@ -36,8 +37,9 @@ view opens.
     `tick/*/last-decide.json` ([`tick-capped` push](subsystems/push-delivery.md#the-backlog-tick-event-tick-capped)) and `settings/headless.json` (plugin trim);
   - the markdown plan a session names in its commands, for the task list (`server/lib/tasks.ts`, `readPlanHeadings` in `server/lib/plan-progress.ts`).
     It can lie anywhere on disk;
-  - the git state of each pinned repo, by running `git` ([git-stats](subsystems/git-stats.md)), and the `.git` file of a session's folder, which names the
-    repo behind a worktree (`server/lib/worktree-repo.ts`).
+  - the git state of each pinned repo, by running `git` ([git-stats](subsystems/git-stats.md)), the `.git` file of a session's folder, which names the
+    repo behind a worktree (`server/lib/worktree-repo.ts`), and, for a [proposed task](subsystems/spawn.md#starting-a-proposed-task) from a worktree, whether
+    that repo has a ref of `origin` (`server/lib/task-folder.ts`).
 
   The exceptions, where it does write:
   - the answer POST endpoints, into RAM-only stores ([remote answers](subsystems/remote-answer.md));
@@ -48,7 +50,8 @@ view opens.
     note that the older files moved), written only while recording is on (off by default,
     [usage rates](subsystems/usage-rates.md#recording-files-and-the-opt-in)), and `.plugin-trim/` ([spawn options](subsystems/spawn-options.md#plugin-trim-trimplugins));
   - [spawning a `claude -p` process](subsystems/spawn.md), off by default (empty `CLAUDE_BIN`): the first exception outside the dashboard's own state, since
-    it writes a whole new session's transcript ([session surfaces](subsystems/session-surfaces.md) maps where that session can be continued);
+    it writes a whole new session's transcript ([session surfaces](subsystems/session-surfaces.md) maps where that session can be continued), and for a
+    proposed task that calls for one, a git worktree and its branch;
   - the empty `~/.claude/dashboard-refresh` working directory the [token refresh](subsystems/usage-limits.md#automatic-renewal-libtoken-refreshts) turn runs in;
   - [the Git fetch timer](subsystems/git-stats.md#the-fetch), off by default, only while Management › Git is open: remote-tracking refs and `FETCH_HEAD`,
     never a branch or a working tree;
@@ -118,5 +121,5 @@ module's header comment says what it does and the rules it keeps, and most clien
     - package.json
     - scripts/hook-common.sh
   kind: overview
-  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->

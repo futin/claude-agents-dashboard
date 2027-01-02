@@ -121,7 +121,8 @@ holds desktop-app sessions — terminal sessions and dashboard spawns are never 
 it. Its other fields are no better: `"effort"` and `"permissionMode"` are both
 already present in the 256 KB tail `transcript.ts` decodes anyway. As a
 *metadata* source, then, it is only a partial mirror of what the transcript
-already says. The one field it cannot mirror, `isArchived` (the app's "delete"), is read: see [session-scan](session-scan.md).
+already says. What the transcript cannot say, or says only later, is read: `isArchived` (the app's "delete", see [session-scan](session-scan.md)), and
+`spawnedFrom.taskId` with `createdAt`, which show that the app started a [proposed task](spawn.md#starting-a-proposed-task).
 
 ## The desktop app's `claude://` links — the way in that does exist
 
@@ -257,5 +258,5 @@ window opens at the desk too, because it has no terminal to type into. A *Close 
     - client/src/lib/holds.ts
     - client/src/components/ChatDrawer.tsx
   kind: subsystem
-  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->
