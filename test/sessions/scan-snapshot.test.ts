@@ -10,15 +10,15 @@ import path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 
 import { hangDrive } from '../hung-drive.js';
-import { PROJECT_DIR, testAsync, userRecord, withServer } from '../api-harness.js';
+import { PROJECT_DIR, testAsync, userRecord, withServer, type Harness } from '../api-harness.js';
 import { endSubagent, parkedParent, plantSubagents } from '../parked-parent.js';
 import { appSessionsRoot, desktopSweeps, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
 import { resetTaskCache, taskCacheStats } from '../../server/lib/tasks.js';
 import { POLL_LISTING_MAX_AGE_MS, resetProcProbeCache, scanSnapshot, sessionStatus, warmDefaultSessionTasks } from '../../server/lib/scan-snapshot.js';
 import { _agentsCacheSize, _resetAgentsCache } from '../../server/lib/agents-cache.js';
 import { listingWalkStats, resetListingCache } from '../../server/lib/transcript-listing.js';
-import { scanSessions, setProbeExec, subagentCheckStats, type ProbeExec } from '../../server/lib/scan.js';
-import { originCacheStats, resetOriginCache, resetTranscriptMemo, transcriptMemoStats } from '../../server/lib/transcript.js';
+import { scanCandidates, scanSessions, setProbeExec, subagentCheckStats, warmScanCandidates, type ProbeExec } from '../../server/lib/scan.js';
+import { originCacheStats, resetOriginCache, resetTranscriptMemo, setWarmSliceMs, transcriptMemoStats } from '../../server/lib/transcript.js';
 import { markHandOverFailed, resetHandOvers } from '../../server/lib/handover.js';
 import { getPending, pendingSessionIds, register as registerQuestion } from '../../server/lib/pending.js';
 import { getPendingPlan, planSessionIds, register as registerPlan } from '../../server/lib/plans.js';
@@ -206,10 +206,13 @@ export async function run(): Promise<number> {
     check(await testAsync(`a held ${kind} outside the row limit: the warm has read its cold transcript before the sweep reads it, and one poll dismisses it`, async () => {
       await withServer(ENV, async h => {
         const now = Date.now();
-        for (let i = 0; i < 4; i++) fs.utimesSync(h.plant(`near-${i}`), now / 1000, now / 1000 - i);
-        const later = new Date(now + 60_000).toISOString();
-        const far = h.plant('far', [{ ...(userRecord('far-u1', 'hello', '/x/alpha') as object), timestamp: later }]);
-        fs.utimesSync(far, now / 1000, now / 1000 - 600);
+        // Each file is as old as its message: `far` spoke after the wait is registered below, and the four others later still.
+        const spoke = (id: string, ms: number): void => {
+          const file = h.plant(id, [{ ...(userRecord(`${id}-u1`, 'hello', '/x/alpha') as object), timestamp: new Date(ms).toISOString() }]);
+          fs.utimesSync(file, ms / 1000, ms / 1000);
+        };
+        for (let i = 0; i < 4; i++) spoke(`near-${i}`, now + 120_000 - i * 1000);
+        spoke('far', now + 60_000);
         const cfg = { ...h.cfg, maxSessions: 1 };
         /** The tails one cold poll parses: in all, and in the warms. */
         const poll = async (): Promise<number[]> => {
@@ -510,6 +513,66 @@ export async function run(): Promise<number> {
     });
   }));
 
+  /** A session waiting on a question for 10 minutes, and nine idle ones Claude Code has just touched: a `cost-state` record, no turn run. */
+  const plantTouched = (h: Harness): void => {
+    const now = Date.now();
+    const spoke = (id: string, minutesAgo: number, touched: boolean, content: unknown): void => {
+      const file = h.plant(id, [
+        userRecord(`${id}-u1`, 'hello', h.home),
+        { type: 'assistant', cwd: h.home, timestamp: new Date(now - minutesAgo * 60_000).toISOString(), message: { role: 'assistant', content } },
+        ...(touched ? [{ type: 'cost-state', totalCostUSD: 1 }] : [])
+      ]);
+      const at = now / 1000 - (touched ? 1 : minutesAgo) * 60;
+      fs.utimesSync(file, at, at);
+    };
+    spoke('waiting', 10, false, [{ type: 'tool_use', id: 'q1', name: 'AskUserQuestion', input: { questions: [] } }]);
+    for (let i = 1; i <= 9; i++) spoke(`idle-${i}`, 120 + i * 60, true, [{ type: 'text', text: 'done' }]);
+  };
+
+  check(await testAsync('a cold poll with nine touched idle transcripts shows the waiting session, and the scan parses no tail', async () => {
+    await withServer(ENV, async h => {
+      plantTouched(h);
+      resetOriginCache();
+      resetTranscriptMemo();
+      const rows = (await scanSnapshot({ ...h.cfg, maxSessions: 5 })).sessions;
+      assert.deepStrictEqual(rows.map(s => s.id), ['waiting', 'idle-1', 'idle-2', 'idle-3', 'idle-4']);
+      assert.strictEqual(rows[0]!.status, 'question');
+      const tails = transcriptMemoStats();
+      assert.strictEqual(tails.scans, 10);
+      assert.equal(tails.warmScans, tails.scans, 'a tail was parsed by the synchronous scan');
+    });
+  }));
+
+  check(await testAsync('the ranking walk yields between files on a clock of its own, and picks what the synchronous walk picks', async () => {
+    await withServer(ENV, async h => {
+      plantTouched(h);
+      const cfg = { ...h.cfg, maxSessions: 5 };
+      const want = scanCandidates(cfg).candidates.map(t => t.id);
+      /** Event-loop turns that passed while the walk ran over files the memo holds, so nothing but a clock can make it wait. */
+      const turns = async (): Promise<number> => {
+        let seen = 0, running = true;
+        const count = (): void => { if (running) { seen++; setImmediate(count); } };
+        setImmediate(count);
+        try { assert.deepStrictEqual((await warmScanCandidates(cfg)).candidates.map(t => t.id), want); } finally { running = false; }
+        return seen;
+      };
+      await warmScanCandidates(cfg);
+      const realNow = performance.now;
+      try {
+        setWarmSliceMs(0);
+        assert.ok(await turns() >= 10, 'at a 0 ms slice every one of the ten files is followed by a yield');
+        // Each reading of the clock is 1 ms after the last, so the clock `warmTranscripts` starts per file never reaches 2 ms: only the walk's own does.
+        let ms = 0;
+        performance.now = () => ++ms;
+        setWarmSliceMs(2);
+        assert.ok(await turns() > 0, 'the walk held the loop for all ten files');
+      } finally {
+        performance.now = realNow;
+        setWarmSliceMs(null);
+      }
+    });
+  }));
+
   check(await testAsync('a cold poll walks the listing in slices, never in one synchronous walk (#721)', async () => {
     await withServer(ENV, async h => {
       h.plant('lw-1');
@@ -590,3 +653,5 @@ export async function run(): Promise<number> {
   console.log(`\nscanSnapshot: ${ok}/${total} passed`);
   return total - ok;
 }
+
+if (import.meta.url === `file://${process.argv[1]}`) process.exit((await run()) > 0 ? 1 : 0);

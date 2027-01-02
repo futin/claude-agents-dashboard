@@ -7,7 +7,7 @@ import path from 'node:path';
 import { dirCacheStats, resetDirCache } from '../../server/lib/dir-cache.js';
 import { copyTarget } from '../../server/lib/resume-target.js';
 import * as scan from '../../server/lib/scan.js';
-import { setWarmSliceMs } from '../../server/lib/transcript.js';
+import { resetTranscriptMemo, setWarmSliceMs, transcriptMemoStats } from '../../server/lib/transcript.js';
 import { DEFAULTS, parseEnv, toPosInt, loadConfig, isDockerContainer } from '../../server/lib/config.js';
 import { refreshCwd } from '../../server/lib/token-refresh.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
@@ -1064,7 +1064,7 @@ export async function run(): Promise<number> {
   })) p++; else f++;
 
   if (test('dropped sessions do not eat a maxSessions slot', () => {
-    // The candidate pool is sliced before parsing, so a filtered-out transcript
+    // The pool is cut before the rows are built, so a filtered-out transcript
     // used to cost a display slot: 2 phantoms + maxSessions 3 showed 1 row.
     // Pool over-fetches; the cap still holds at exactly maxSessions.
     const now = 1_700_000_000_000;
@@ -2363,6 +2363,103 @@ export async function run(): Promise<number> {
     const root = makeRoot([...renewals(home, now), { dirName: '-a-real', id: 'x1', mtimeMs: now - 60_000, records: [metaRec('/a/real', 'main'), usageRec(1000)] }]);
     scan.scanCandidates(okCfg, { root, now, homeDir: home, skipProcScan: true, account: 'A', accountOf: e => { asked.push(e.sessionId); return 'A'; } });
     assert.deepStrictEqual(asked, ['x1']);
+  })) p++; else f++;
+
+  /* ------------------------------------------ #1084: the pool ranks by newest message, never by file mtime */
+  const rankNow = 1_700_000_000_000;
+  const MIN = 60_000;
+  const rankCfg = { maxSessions: 5, activeWindowMin: 5, lookbackHours: 48, showAnalytics: false };
+  const costState = { type: 'cost-state', totalCostUSD: 1 };
+  /**
+   * A session whose newest message is `saidMin` minutes old. With `touchedMin` Claude Code appended a `cost-state` record that long ago, with no turn run, so
+   * the file is newer than anything said in it. `cwd: null` leaves the head without one; `owner` stamps the account.
+   */
+  const said = (id: string, saidMin: number, o: { touchedMin?: number; cwd?: string | null; rec?: object; owner?: string; dirName?: string } = {}): Spec => {
+    const cwd = o.cwd === undefined ? '/a/alpha' : o.cwd;
+    return {
+      dirName: o.dirName ?? '-a-alpha', id, mtimeMs: rankNow - (o.touchedMin ?? saidMin) * MIN,
+      records: [
+        ...(o.owner ? [{ type: 'session-owner', accountUuid: o.owner }] : []),
+        ...(cwd ? [metaRec(cwd, 'main')] : []),
+        at(o.rec ?? assistantDone(), new Date(rankNow - saidMin * MIN).toISOString()),
+        ...(o.touchedMin === undefined ? [] : [costState])
+      ]
+    };
+  };
+  const nine = (make: (i: number) => Spec): Spec[] => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(make);
+  const rankOpts = (specs: Spec[], over: Partial<scan.ScanOptions> = {}): scan.ScanOptions =>
+    ({ root: makeRoot(specs), now: rankNow, liveCwds: null, ...over });
+  const rowIds = (specs: Spec[], over: Partial<scan.ScanOptions> = {}, cfg = rankCfg): string[] =>
+    scan.scanSessions(cfg, rankOpts(specs, over)).sessions.map(s => s.id);
+  const poolIds = (specs: Spec[], over: Partial<scan.ScanOptions> = {}, cfg = rankCfg): string[] =>
+    scan.scanCandidates(cfg, rankOpts(specs, over)).candidates.map(t => t.id);
+
+  if (test('scanSessions: nine idle transcripts touched at once do not push a session waiting on a question off the board', () => {
+    const opts = rankOpts([said('waiting', 10, { rec: assistantQuestion() }), ...nine(i => said(`idle${i}`, 120 + i * 60))]);
+    const want = ['waiting', 'idle1', 'idle2', 'idle3', 'idle4'];
+    assert.deepStrictEqual(scan.scanSessions(rankCfg, opts).sessions.map(s => s.id), want, 'precondition: before the touch');
+    for (let i = 1; i <= 9; i++) {
+      const file = path.join(opts.root!, '-a-alpha', `idle${i}.jsonl`);
+      fs.appendFileSync(file, '\n' + JSON.stringify(costState));
+      fs.utimesSync(file, (rankNow - MIN) / 1000, (rankNow - MIN) / 1000);
+    }
+    const after = scan.scanSessions(rankCfg, opts).sessions;
+    assert.deepStrictEqual(after.map(s => s.id), want);
+    assert.strictEqual(after[0]!.status, 'question');
+  })) p++; else f++;
+
+  if (test('scanSessions with nothing touched: the newest five, from exactly maxSessions*2 tails of 30 transcripts', () => {
+    const opts = rankOpts(Array.from({ length: 30 }, (_, i) => said(`s${i + 1}`, (i + 1) * 10)));
+    resetTranscriptMemo();
+    assert.deepStrictEqual(scan.scanSessions(rankCfg, opts).sessions.map(s => s.id), ['s1', 's2', 's3', 's4', 's5']);
+    assert.strictEqual(transcriptMemoStats().scans, 10);
+  })) p++; else f++;
+
+  if (test('scanCandidates: a touched transcript whose message is older than ten others is not in the pool', () => {
+    const ten = Array.from({ length: 10 }, (_, i) => said(`s${i + 1}`, (i + 1) * 10));
+    assert.deepStrictEqual(poolIds([said('touched', 600, { touchedMin: 1 }), ...ten]), ten.map(s => s.id));
+  })) p++; else f++;
+
+  if (test('scanSessions: two sessions whose message order is the reverse of their mtime order come back in message order', () => {
+    assert.deepStrictEqual(rowIds([said('touched', 120, { touchedMin: 1 }), said('spoke', 60)]), ['spoke', 'touched']);
+  })) p++; else f++;
+
+  if (test('scanSessions: a transcript with no message time still ranks by its mtime', () => {
+    const bare: Spec = { dirName: '-a-alpha', id: 'bare', mtimeMs: rankNow - 30 * MIN, records: [metaRec('/a/alpha', 'main'), usageRec(1000)] };
+    assert.deepStrictEqual(rowIds([said('touched', 40, { touchedMin: 1 }), bare, said('newer', 20)]), ['newer', 'bare', 'touched']);
+  })) p++; else f++;
+
+  if (test('scanSessions project filter: nine touched sessions of the wanted project do not push out its waiting one', () => {
+    const specs = [
+      said('waiting', 10, { rec: assistantQuestion() }), ...nine(i => said(`idle${i}`, 120 + i * 60, { touchedMin: 1 })), said('other', 5, { cwd: '/b/beta' })
+    ];
+    assert.deepStrictEqual(rowIds(specs, { projects: new Set(['alpha']) }), ['waiting', 'idle1', 'idle2', 'idle3', 'idle4']);
+  })) p++; else f++;
+
+  if (test('scanSessions project filter: nor do nine touched files with no cwd in the head, which only the parsed row names', () => {
+    const specs = [said('waiting', 10, { rec: assistantQuestion() }), ...nine(i => said(`idle${i}`, 120 + i * 60, { touchedMin: 1, cwd: null }))];
+    assert.deepStrictEqual(rowIds(specs, { projects: new Set(['alpha']) }), ['waiting', 'idle1', 'idle2', 'idle3', 'idle4']);
+  })) p++; else f++;
+
+  if (test('scanSessions account filter: nine touched sessions of the account do not push out its waiting one', () => {
+    const specs = [
+      said('waiting', 10, { rec: assistantQuestion(), owner: 'B' }), ...nine(i => said(`idle${i}`, 120 + i * 60, { touchedMin: 1, owner: 'B' })),
+      said('other', 5, { owner: 'A' })
+    ];
+    assert.deepStrictEqual(rowIds(specs, { account: 'B', accountOf: e => e.owner }), ['waiting', 'idle1', 'idle2', 'idle3', 'idle4']);
+  })) p++; else f++;
+
+  if (test('scanCandidates with an account filter asks no file of a closed pool for its account', () => {
+    const asked: string[] = [];
+    // alpha's pool of two closes at a2; the unknown pool stays open to u1, so the walk goes on past a3 and a4 without reading them.
+    const specs = [
+      said('a1', 1, { owner: 'A' }), said('a2', 2, { owner: 'A' }), said('a3', 3, { owner: 'A' }), said('a4', 4, { owner: 'A' }),
+      said('u1', 5, { owner: 'A', cwd: null })
+    ];
+    const pool = poolIds(specs, { account: 'A', accountOf: e => { asked.push(e.sessionId); return e.owner; }, projects: new Set(['alpha']) },
+      { ...rankCfg, maxSessions: 1 });
+    assert.deepStrictEqual(pool, ['a1', 'a2', 'u1']);
+    assert.deepStrictEqual(asked, ['a1', 'a2', 'u1']);
   })) p++; else f++;
 
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');

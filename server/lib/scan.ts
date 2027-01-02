@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-import { inSlices, launchCwd, readTranscript, sliceClock } from './transcript.js';
+import { inSlices, launchCwd, readTranscript, sliceClock, warmTranscripts } from './transcript.js';
 import type { ParsedTranscript } from './transcript.js';
 import { readAgentsCached } from './agents-cache.js';
 import { cachedEntries, entriesIfRead } from './dir-cache.js';
@@ -928,6 +928,7 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
   // conversational message's timestamp; fall back to mtime only if absent. The row's
   // `updatedMs` (the Last column) reads the same value: Claude Code also appends `cost-state`
   // records to several idle transcripts at once, which made them all read the same "Last".
+  // `candidateWalk` ranks the rows by it too, or those touches push a waiting session off the board (#1084).
   const lastMsgMs = messageMsOf(parsed);
   const activityMs = lastActivityMs(ref, parsed);
   const recent = opts.now - activityMs <= opts.activeWindowMin * 60 * 1000;
@@ -1072,7 +1073,7 @@ function pickerProjectOf(cwd: string, claudeRoots: readonly string[]): string | 
 
 /** The rows a scan may render, before any is parsed: see {@link scanCandidates}. */
 export interface ScanCandidates {
-  /** The candidate pool, newest first: every ref the row loop may parse, at most `maxSessions * 2` per pool. */
+  /** The candidate pool, newest activity first ({@link lastActivityMs}): every ref the row loop may parse, at most `maxSessions * 2` per pool. */
   candidates: TranscriptRef[];
   /**
    * Project of every transcript in the lookback but the token renewals', from the cached head read alone; null = unknown until the row is parsed, '' = no
@@ -1086,8 +1087,9 @@ export interface ScanCandidates {
 }
 
 /**
- * Every transcript the scan considers, before the pool is cut: archived ids dropped, the lookback window applied, one ref per id, newest first. The
- * project pre-filter in {@link scanCandidates} reads one head per ref here, so the sessions poll warms those heads over exactly this list first (#721).
+ * Every transcript the scan considers, before the pool is cut: archived ids dropped, the lookback window applied, one ref per id, newest mtime first. That
+ * order is the bound that tells {@link candidateWalk} when to stop reading, not the ranking: an mtime moves with no turn run. The walk's project pre-filter
+ * reads one head per ref here, so the sessions poll warms those heads over exactly this list first (#721).
  */
 export function lookbackRefs(config: Partial<Config>, options: ScanOptions = {}): TranscriptRef[] {
   const cfg = config || {};
@@ -1107,26 +1109,22 @@ export function lookbackRefs(config: Partial<Config>, options: ScanOptions = {})
     .sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
+/** One pool of {@link candidateWalk}: its refs, newest activity first. `nth` is a ref's place in the walk, which settles equal activities. */
+type RankedPool = { ref: TranscriptRef; activityMs: number; nth: number }[];
+
 /**
- * The candidate pool {@link scanSessions} parses rows from, from the same inputs it reads: archived ids dropped, the lookback window applied, one ref per
- * id, newest first, then `maxSessions * 2` of them — or, under a project filter, that many matching and that many still-unknown refs. An account filter
- * drops the other accounts' refs before either cut. Only a parsed tail names the account, so that one reads tails until the pool is full. Exported so the
- * sessions poll (`scan-snapshot.ts`) can warm the task folds of exactly these files before the synchronous scan runs (#721). It is the pool, not the
- * rows: the row loop skips refs that parse to nothing and stops at `maxSessions`, so a warm over it may fold up to twice the rows shown.
+ * The selection behind {@link scanCandidates}, as a walk: it yields each ref whose tail it needs and is sent back the parsed transcript, or null when it could
+ * not be read. So the synchronous scan and the poll's sliced warm ({@link warmScanCandidates}) ask for the same tails, one reading inline and one in slices.
+ *
+ * A pool holds its `maxSessions * 2` refs with the newest {@link lastActivityMs}. The refs come newest mtime first, and a message is written no later than the
+ * append that carries it, so a file's activity is never after its mtime: a full pool whose oldest activity is at or after the next ref's mtime is closed, for
+ * nothing further down can beat it. With no file touched since its last message that reads about one tail per slot; each touched file costs one more.
  */
-export function scanCandidates(config: Partial<Config>, options: ScanOptions = {}): ScanCandidates {
+function* candidateWalk(config: Partial<Config>, options: ScanOptions): Generator<TranscriptRef, ScanCandidates, ParsedTranscript | null> {
   const cfg = config || {};
   const maxSessions = (cfg.maxSessions ?? 0) > 0 ? (cfg.maxSessions as number) : 5;
   const now = Number.isFinite(options.now) ? (options.now as number) : Date.now();
   const inLookback = lookbackRefs(config, { ...options, now });
-
-  // Candidate POOL, not the display count: the two skips below (no messages,
-  // slash-command-only) can only be decided after parsing, so a slice of exactly
-  // maxSessions let a dropped transcript cost a display slot — two `/login`
-  // phantoms on a maxSessions=5 config showed 3 rows. Over-fetch, then hold the
-  // real cap in the loop. Costs extra readTranscript calls only when phantoms
-  // exist; with none, the loop breaks at maxSessions like before.
-  // Archived first, so a deleted session doesn't eat a pool slot either (`lookbackRefs`).
 
   // Project of every transcript in the lookback from the cached head read alone (`launchCwd`), never the tail parse: this runs over all of them each
   // poll, ~226 at a 7-day lookback (2026-10-21). null = the head holds no cwd yet, so the project is unknown until the row is parsed. The dashboard's own
@@ -1142,26 +1140,68 @@ export function scanCandidates(config: Partial<Config>, options: ScanOptions = {
     projectOf.set(t, cwd ? pickerProjectOf(cwd, claudeRoots) ?? '' : null);
   }
   const wanted = options.projects && options.projects.size ? options.projects : null;
+
+  // Candidate POOL, not the display count: the two skips in `sessionFromRef` (no messages,
+  // slash-command-only) can only be decided after parsing, so a slice of exactly
+  // maxSessions let a dropped transcript cost a display slot — two `/login`
+  // phantoms on a maxSessions=5 config showed 3 rows. Over-fetch, then hold the
+  // real cap in the row loop.
+  // Archived first, so a deleted session doesn't eat a pool slot either (`lookbackRefs`).
+  const poolSize = maxSessions * 2;
   // Under a filter, matching and still-unknown transcripts each get a pool of their own: unknowns sharing one pool could fill it ahead of every
   // match, leaving a filtered board short of rows while matching transcripts exist. An unknown stays a candidate because the parsed row settles it.
+  const matched: RankedPool = [], unknown: RankedPool = [];
+  const pools = wanted ? [matched, unknown] : [matched];
+  const closedTo = (pool: RankedPool, ref: TranscriptRef): boolean => pool.length >= poolSize && pool[pool.length - 1]!.activityMs >= ref.mtimeMs;
   const { accountOf, account } = options;
-  const onAccount = (t: TranscriptRef): boolean => {
-    if (!accountOf || !account) return true;
-    const parsed = readTranscript(t.file);
-    return parsed !== null && accountOf(accountEvidence(t, parsed)) === account;
-  };
-  const poolSize = maxSessions * 2;
-  const candidates: TranscriptRef[] = [];
-  let matched = 0, unknown = 0;
-  // In insertion order, so newest first.
-  for (const [t, project] of projectOf) {
-    if (matched >= poolSize && (!wanted || unknown >= poolSize)) break;
-    const p = wanted ? project : '';
-    if (p === null) { if (unknown < poolSize && onAccount(t)) { unknown++; candidates.push(t); } }
-    else if ((!wanted || wanted.has(p)) && matched < poolSize && onAccount(t)) { matched++; candidates.push(t); }
+  let nth = 0;
+  for (const [ref, project] of projectOf) {
+    if (pools.every(pool => closedTo(pool, ref))) break;
+    if (wanted && project !== null && !wanted.has(project)) continue;
+    const pool = wanted && project === null ? unknown : matched;
+    if (closedTo(pool, ref)) continue;
+    const parsed = yield ref;
+    if (!parsed) continue;
+    if (accountOf && account && accountOf(accountEvidence(ref, parsed)) !== account) continue;
+    const activityMs = lastActivityMs(ref, parsed);
+    const below = pool.findIndex(c => c.activityMs < activityMs);
+    pool.splice(below < 0 ? pool.length : below, 0, { ref, activityMs, nth: nth++ });
+    if (pool.length > poolSize) pool.pop();
   }
 
+  const candidates = [...matched, ...unknown].sort((a, b) => b.activityMs - a.activityMs || a.nth - b.nth).map(c => c.ref);
   return { candidates, projectOf, wanted, maxSessions, now };
+}
+
+/**
+ * The candidate pool {@link scanSessions} parses rows from, from the same inputs it reads: archived ids dropped, the lookback window applied, one ref per
+ * id, then the `maxSessions * 2` with the newest message, newest first — or, under a project filter, that many matching and that many still-unknown refs. An
+ * account filter drops the other accounts' refs before either cut. It is the pool, not the rows: the row loop skips refs that parse to nothing and stops at
+ * `maxSessions`, so a warm over it may fold up to twice the rows shown.
+ */
+export function scanCandidates(config: Partial<Config>, options: ScanOptions = {}): ScanCandidates {
+  const walk = candidateWalk(config, options);
+  let step = walk.next();
+  while (!step.done) step = walk.next(readTranscript(step.value.file));
+  return step.value;
+}
+
+/**
+ * {@link scanCandidates} with each tail it asks for warmed in slices first, so the sessions poll (`scan-snapshot.ts`) can warm the task folds of exactly these
+ * files and the synchronous scan then ranks from the tail memo (#721). The clock is the walk's own: `warmTranscripts` starts a new one on every call, so calls
+ * with one file each would never yield on theirs.
+ */
+export async function warmScanCandidates(config: Partial<Config>, options: ScanOptions = {}): Promise<ScanCandidates> {
+  const tick = sliceClock();
+  const walk = candidateWalk(config, options);
+  let step = walk.next();
+  while (!step.done) {
+    const { file } = step.value;
+    await warmTranscripts([file]);
+    step = walk.next(readTranscript(file));
+    await tick();
+  }
+  return step.value;
 }
 
 /** Build the ranked session snapshot. */
