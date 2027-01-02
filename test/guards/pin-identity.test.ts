@@ -21,6 +21,7 @@ const ALLOWED: { file: string; fn: string; why: string }[] = [
   { file: 'shared/routine-file.ts', fn: 'matchPin', why: 'the one lookup of a file entry; it reports a shared name as ambiguous' },
   { file: 'shared/routine-file.ts', fn: 'fileEntry', why: 'it looks for a second pin of the name, to write the dirName when there is one' },
   { file: 'client/src/lib/routines.ts', fn: 'pinStep', why: 'the fallback for a step whose folder is no pin, while the name is unique in the list; `pinFailed` starts no run from it' },
+  { file: 'client/src/lib/routines.ts', fn: 'repeats', why: 'it looks nothing up: it compares two steps in the same place of two runs, and their folders with them' },
   { file: WRAPPER, fn: 'pickOnly', why: 'the `--only` lookup: dirName first, and a name that means two pins is refused' },
 ];
 

@@ -295,7 +295,7 @@ export async function run(): Promise<number> {
       assert.strictEqual(await visit(['r1', 'r2', 'r3']), 1, 'coming back does not jump to it again');
     }));
 
-    tally(await test('Runs list and job fold: no Show more when every match is on the page; the fold asks for limit=3 and draws the server\'s median (#1007)', async () => {
+    tally(await test('Runs list and job fold: no Show more when every match is on the page; the fold asks for limit=16 and draws the server\'s median (#1007)', async () => {
       const stats = { ...routineRuns.stats, medianMs: 90_000 };
       dom.onFetch(() => ({ stats, matched: 1, runs: [ROW.last] }));
       const query = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
@@ -306,7 +306,7 @@ export async function run(): Promise<number> {
 
       const fold = await render(h(JobFold, { row: ROW, ctl: mkCtl([]), runBtn: null }));
       await act(async () => { await new Promise(r => setTimeout(r, 20)); });
-      assert.strictEqual(dom.calls.at(-1)?.url, '/api/routines/runs?days=7&limit=3&job=j');
+      assert.strictEqual(dom.calls.at(-1)?.url, '/api/routines/runs?days=7&limit=16&job=j');
       assert.match(fold.container.textContent ?? '', /1m 30s median/);
       await fold.unmount();
     }));

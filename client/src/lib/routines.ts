@@ -474,32 +474,6 @@ export function isFanOut(run: RoutineRun): boolean {
   return run.total > 1 || run.steps.some(s => s.repo !== null);
 }
 
-/** The fold's kicker over one run: `Yesterday 22:00 · by schedule · late · 12 repos · 11m 4s · $0.84`, or `Now · by hand · 1 repo · 20s so far`. */
-export function runKicker(run: RoutineRun, now: Date, tz?: string): string {
-  const t = Date.parse(run.startedAt);
-  let when = '—';
-  if (run.state === 'running') when = 'Now';
-  else if (Number.isFinite(t)) {
-    const d = new Date(t);
-    const back = dayDiff(d, now, tz);
-    const w = wall(d, tz);
-    const day = back <= 0 ? 'Today' : back === 1 ? 'Yesterday' : `${MONTHS[w.month]} ${w.day}`;
-    when = `${day} ${clock2(d, tz)}`;
-  }
-  const cost = runCost(run);
-  const took = run.state === 'running'
-    ? Number.isFinite(t) ? `${formatStat(now.getTime() - t, 'ms')} so far` : ''
-    : run.ms !== null ? formatStat(run.ms, 'ms') : '';
-  return [
-    when,
-    run.trigger === 'manual' ? 'by hand' : 'by schedule',
-    run.late ? 'late' : '',
-    isFanOut(run) ? `${run.total} repo${run.total === 1 ? '' : 's'}` : '',
-    took,
-    cost !== null ? `$${cost.toFixed(2)}` : ''
-  ].filter(Boolean).join(' · ');
-}
-
 /** One step's pill. A failure reads its exit code when it has a non-zero one; a step with no outcome is in flight, or lost with its run. */
 export function stepPill(step: RoutineStep, runState: RoutineRun['state']): Pill {
   switch (step.outcome) {
@@ -756,12 +730,15 @@ function mayFold(run: RoutineRun): boolean {
     && run.steps.every(s => s.outcome === 'ok' && s.sessionId === null && s.costUsd === null);
 }
 
-/** Whether `older` repeats `newer`: both may fold, on one day of `tz`'s clock, with the same repos giving exactly the same output. */
+/**
+ * Whether `older` repeats `newer`: both may fold, on one day of `tz`'s clock, with the same repos giving exactly the same output. Two repos can share a name,
+ * so the folder counts too.
+ */
 function repeats(newer: RoutineRun, older: RoutineRun, tz?: string): boolean {
   const a = startOf(newer), b = startOf(older);
   return a !== null && b !== null && dayKey(a, tz) === dayKey(b, tz) && mayFold(newer) && mayFold(older)
     && newer.steps.length === older.steps.length
-    && newer.steps.every((s, i) => s.repo === older.steps[i].repo && s.tail === older.steps[i].tail);
+    && newer.steps.every((s, i) => s.repo === older.steps[i].repo && s.cwd === older.steps[i].cwd && s.tail === older.steps[i].tail);
 }
 
 function logDay(d: Date, now: Date, tz?: string): string {

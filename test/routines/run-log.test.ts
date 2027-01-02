@@ -205,6 +205,7 @@ export function run(): number {
     ['a cost of 0', both(() => ({ steps: withStep({ costUsd: 0 }) }))],
     ['a different output in the second step', [newer(), older({ steps: withStep({ tail: 'main at 3c' }) })]],
     ['the repos swapped', [newer(), older({ steps: pair().map((s, i) => ({ ...s, repo: i === 0 ? 'web' : 'api' })) })]],
+    ['the same repo name in another folder', [newer({ steps: withStep({ cwd: '/w/web' }) }), older({ steps: withStep({ cwd: '/o/web' }) })]],
     ['one step fewer', [newer(), older({ steps: pair().slice(0, 1) })]],
     ['one step more', [newer({ steps: pair().slice(0, 1) }), older()]],
     ['no steps', both(() => ({ steps: [] }))],
