@@ -31,8 +31,8 @@ A transcript with **no** app record — a terminal `claude` run, a dashboard spa
 mirror.
 
 Only the sessions list and the project lists filter. These readers deliberately keep seeing archived transcripts: `analytics.ts` (a kaizen entry must still
-resolve its transcript), the id lookups behind the transcript and chat panels (a panel already open would 404 for no gain), and the usage ledger (token history
-is not rewritten by a delete).
+resolve its transcript), the id lookups behind the transcript and chat panels (a panel already open would 404 for no gain), links from a chat to another session
+(archiving only takes it off the app's list), and the usage ledger (token history is not rewritten by a delete).
 
 **The account filter reads tails, and the tail memo has room for them.** `?account=` narrows the pool before the row cap, as `?project=` does: of the 50 newest
 rows here 43 were on one account and 7 on the other (2026-12-23). Only a parsed tail says [which account](accounts.md#which-account-a-session-belongs-to) a
@@ -72,5 +72,5 @@ instead of skipping them (#662). A directory's mtime does move when an entry is 
     - server/lib/scan.ts
     - server/lib/archived.ts
   kind: subsystem
-  verified: ecc8715bd13f0d75051afa114f75b44204c16785
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->

@@ -154,5 +154,5 @@ longer silent: the server warns at start and names the bad value (`toPermissionM
     - client/src/components/SessionsView.tsx
     - client/src/lib/spawnOptions.ts
   kind: subsystem
-  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->

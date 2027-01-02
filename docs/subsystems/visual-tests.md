@@ -82,5 +82,5 @@ Dark-theme contrast is off: those themes are due for a redesign, and recording t
     - test/visual/tiers.ts
     - test/visual/fixtures/index.ts
   kind: subsystem
-  verified: ecc8715bd13f0d75051afa114f75b44204c16785
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->

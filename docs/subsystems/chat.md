@@ -44,7 +44,7 @@ the start, so it is read too. That field is undocumented: without it a start in 
 | Panel | When, and what it offers |
 |---|---|
 | open | title, brief (with "read all"), folder line, **start session**, **do it here** (only with a composer on screen; fills it, sends nothing), **hide** |
-| blocked | the reason in place of **start session**; **hide** still works |
+| blocked | the reason in place of **start session**; **hide** still works, but is refused while remote answers are off or the store cannot be read |
 | started | one line, `started` or `started in the app`, **open chat** when the session is known; gone once the user has typed here since, or after seven days |
 | several | one open task (the newest, until the user opens another), the rest one line each with **start** |
 | refused, or failed later | the reason, in the open panel or under the task's line; the task opens for it unless the user has another one open |
@@ -187,5 +187,5 @@ this figure does not.
     - client/src/hooks/useTaskProposals.ts
     - client/src/lib/taskProposals.ts
   kind: subsystem
-  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->

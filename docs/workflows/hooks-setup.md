@@ -8,9 +8,7 @@ the recommended way in: those recipes are the explanation, this is the button.
 pnpm hooks:install
 ```
 
-Idempotent — re-run it after a `git pull`, after adding a hook, or when you are not sure
-what state you are in. It prints one line per link and per settings entry, saying `ok` for
-everything already correct.
+Idempotent — re-run it after a `git pull`, after adding a hook, or when unsure. It prints one line per link and settings entry, `ok` when already correct.
 
 ```bash
 pnpm hooks:install --dry-run     # print the plan, write nothing
@@ -18,16 +16,13 @@ pnpm hooks:install --uninstall   # remove this checkout's links and entries
 pnpm hooks:install --force       # replace a real file sitting on a link path
 ```
 
-pnpm passes the flags through to `scripts/install-hooks.sh`, and a `--` before them is accepted too.
-
 ## What it does
 
 **Eight symlinks** into `~/.claude/hooks/` — links, never copies, so `git pull` updates the
 hooks in place: each `scripts/<name>-hook.sh` is installed as `<name>.sh` (all eight are named in the table below).
 
-`scripts/hook-common.sh` is not linked: every hook but `kill-guard-hook.sh` sources it from beside its own real path (one `readlink` of the installed link),
-so it needs no link of its own and `--uninstall` has nothing more to remove. A checkout that predates it makes those seven exit 0, like a missing hook. `kill-guard-hook.sh`
-does not use it and stays self-contained.
+`scripts/hook-common.sh` is not linked: every hook but the self-contained `kill-guard-hook.sh` sources it from beside its own real path. Where it is missing,
+those seven exit 0, like a missing hook.
 
 **Ten entries** in `~/.claude/settings.json` (why the 630s timeouts are load-bearing: [remote-answer](../subsystems/remote-answer.md#invariants)):
 
@@ -51,28 +46,19 @@ Ten entries, eight scripts: `permission-notify.sh` is registered twice on purpos
 ([remote-plan](../subsystems/remote-plan.md#once-per-session)). An install from before that second row needs one re-run of `pnpm hooks:install` to add
 it; without it the banner still prints on the first prompt, but a compacted session loses it until the mode flips.
 
-`stop-failure.sh` answers `StopFailure`, which the CLI fires **instead of** `Stop` when an API error ends a turn: it posts the error kind so the phone gets
-`Turn failed — <kind>` rather than silence ([push-delivery](../subsystems/push-delivery.md#what-a-push-contains)). The CLI ignores its output, so 10 s covers its
-one capped POST. A CLI older than 2.1.308 has no `StopFailure` event and ignores the entry.
+`stop-failure.sh` answers `StopFailure`, which the CLI fires **instead of** `Stop` when an API error ends a turn
+([push-delivery](../subsystems/push-delivery.md#what-a-push-contains)). A CLI older than 2.1.308 has no such event and ignores the entry.
 
 ### The odd one out: `kill-guard.sh`
 
 Most other hooks here exist to get something to your phone. This one exists to keep the
-dashboard alive. It refuses a Bash call that runs `pkill` or `killall` — unless it is a
-`pkill` whose every pattern is anchored to an absolute path inside the session's own
-directory, the one shape that cannot match a process outside this working tree. The
-exemption is `pkill`-only; `killall` is refused in every form, since it kills every
-process of that name by definition. Its refusal names the two shapes that are allowed
-instead — a pid you recorded, or `pkill -f "$PWD/…"`. `$PWD` counts as the session's directory only when no `cd`, `pushd` or `popd` comes earlier in the
-same command (a literal path under it is allowed either way), and a pattern with a `|` inside it is refused, since `-f` reads an extended regex and
-`"$PWD/x|vite"` matches every vite on the machine. The name is judged under every spelling and
-behind every wrapper the script's header lists; `… | xargs pkill -f` is refused even when anchored, since `xargs` appends its own patterns. A `pgrep` in a command that also runs `kill` — `kill $(pgrep -f vite)`, `pgrep -f vite | xargs kill` — is the same match one step removed, so it is
-judged by `pkill`'s rules: refused unless anchored. The check is per command, not per pipe, so a `pgrep` beside a `kill` it does not feed is refused too. What still gets through by design — a command held in a variable, a script file, `find … -exec`, a wrapper option it does not list — is in that
-header's *Known limits*.
+dashboard alive. It refuses a Bash call that runs `pkill` or `killall`, or a `pgrep` beside a `kill`, unless the match is anchored to an absolute path inside
+the session's own directory, the one shape that cannot match a process outside this working tree; `killall` has no such form and is always refused. The refusal
+names the two shapes that are allowed: a pid you recorded, or `pkill -f "$PWD/…"`. Every spelling, wrapper and exception is in the script's header, and so is
+what still gets through by design (*Known limits*).
 
-It is in this installer because of 2026-09-06: an unattended session in a sibling repo ended its own preview servers by pattern, and the pattern took this
-dashboard down with them for 6.5 hours. backlog-manager's watchdog resumes a dead run through `POST /api/spawn`, so it needs the dashboard that was down.
-The same session killed its own API by pid one line later, so a written rule was not what was missing; a refusal was.
+It is in this installer because of 2026-09-06: an unattended session in a sibling repo ended its own preview servers by pattern, and took this dashboard down
+with them for 6.5 hours. The same session killed its own API by pid one line later, so a written rule was not what was missing; a refusal was.
 
 `CLAUDE_KILL_GUARD=off` in a session's environment disables it — an env var rather than a
 flag file, so that switching it off stays something a human did on purpose rather than
@@ -138,32 +124,18 @@ Stop event*; that belongs behind a command someone chose to run, not behind `git
   `REFUSED` line and exit 1, in every mode (`--dry-run` and `--uninstall` included). The check runs before any link is made or removed, so a refused run
   changes nothing: no link, no entry, no backup. Fix the file (`jq . ~/.claude/settings.json` shows where it breaks) and re-run.
 - **Your token.** `~/.claude/hooks/dashboard-token` (`$CLAUDE_CONFIG_DIR/hooks/` when that variable is set — the hooks read the same path) is written
-  only if it does not exist
-  *and* this checkout's `.env` has an `ANSWER_TOKEN` to copy. With no token anywhere it says
+  only if it does not exist *and* this checkout's `.env` has an `ANSWER_TOKEN` to copy. With no token anywhere it says
   `no token file needed`: the hooks reach the dashboard on loopback, which the write gate
   always trusts. It is never read from or written to the repo. It is written `0600` from birth — into a temp file beside it, then renamed over the
   target, so an older `0644` file is replaced rather than refilled — and a write that cannot finish private stops the run with a `FAILED` line and
   leaves no new token file behind (an existing one stays as it was). A token file that is a symlink — one whose target is missing included — is never replaced, `--force` or not.
 
-  A token file that already exists is now *compared* to `.env` rather than assumed correct:
-  identical is `ok`, different is a `warn` that leaves the file alone and points at
-  `--force`, and an `.env` with no token leaves it alone as before. Neither value is
-  printed, not even a prefix. A per-machine token that deliberately differs is legitimate,
-  so nothing is overwritten without `--force`; before this, presence alone reported `ok`
-  forever and a wrong token file was never questioned by a re-run.
+  A token file that already exists is *compared* to `.env`: identical is `ok`, different is a `warn` that leaves the file alone and points at `--force`, since
+  a per-machine token that deliberately differs is legitimate. Neither value is printed, not even a prefix.
 
-  `.env` is read by `scripts/env-value.ts`, which calls the server's own `parseEnv` — so the
-  installer and the server can no longer disagree about what the token is. That needs
-  `node_modules/.bin/tsx`, so run `pnpm install` first; without it the installer says so
-  outright instead of reporting "no ANSWER_TOKEN" for a token that exists. Same for a reader
-  that runs but fails: node exits `1` for a crash and `env-value.ts` exits `1` for "unset", so
-  the installer requires the `unset` line on stderr before it will say there is no token, and
-  reports anything else as a read failure that judges nothing.
-
-  It also mirrors `loadConfig`'s **precedence**: an `ANSWER_TOKEN` exported in your shell beats
-  the one in `.env`, exactly as it would for the server. Every line the installer prints names
-  whichever source actually won — "the ANSWER_TOKEN exported in this shell" or "this checkout's
-  `.env` ANSWER_TOKEN" — so a `warn` never sends you to edit a `.env` that already matches.
+  `.env` is read through the server's own parser (`scripts/env-value.ts`), which needs `node_modules/.bin/tsx`, so run `pnpm install` first. An `ANSWER_TOKEN`
+  exported in your shell beats the one in `.env`, as it does for the server, and every line printed names the source that won. A read that fails is reported as
+  that, never as "no token".
 
 ## Autopilot runs
 
@@ -187,10 +159,9 @@ Seven of the eight hooks, `ask-remote.sh`, `plan-remote.sh`, `permission-notify.
 `merged-offer.sh`, exit at once, before any health probe
 or POST, when `CLAUDE_DASHBOARD_ROUTINE` is set in the environment. `plugin/lib/run-routine.mjs` stamps `CLAUDE_DASHBOARD_ROUTINE=<job>` on every step it
 launches, and the claude steps also run with `AskUserQuestion` disallowed. An unattended step must never be held for `answerSecs`, never push "finished" (the
-routine's own failure push is the only one), and never be told by `remote-decision.sh` to "ask in prose" and end its turn doing nothing. The guard sits right after
-the `CLAUDECODE` check (in `stop-notify.sh`, beside the `CLAUDE_DASHBOARD_REFRESH` exit), and an empty value does not trip it. Nothing to configure. `test/hooks/hooks-routine-marker.test.ts` pins it; the design is in
-[routines](../subsystems/routines.md).
-The same guard also honours `CLAUDE_DASHBOARD_SCHEDULE`, the marker a wrapper installed before Schedules became Routines still stamps.
+routine's own failure push is the only one), and never be told by `remote-decision.sh` to "ask in prose" and end its turn doing nothing. An empty value does not
+trip it. Nothing to configure; the design is in [routines](../subsystems/routines.md). The same guard also honours `CLAUDE_DASHBOARD_SCHEDULE`, the
+marker a wrapper installed before Schedules became Routines still stamps.
 
 ## After installing
 
@@ -200,7 +171,9 @@ Three things the installer cannot do for you:
    container or points at a non-loopback `CLAUDE_DASHBOARD_URL`, or a LAN client must write.
    See [remote-access](../subsystems/remote-access.md).
 2. **Check remote answering is on** in the dashboard. It is on by default (`REMOTE_ANSWER` defaults to `true`); `REMOTE_ANSWER=false` in `.env`, or the
-   **remote answers** switch (the Board card of the Sessions aside, or the Settings tab), switches it off, and every hook checks it before doing anything ([remote-answer](../subsystems/remote-answer.md)).
+   **remote answers** switch (the Board card of the Sessions aside, or the Settings tab), switches it off. Four hooks check it: with it off `ask-remote.sh` and
+   `plan-remote.sh` leave the dialog to the session, `remote-decision.sh` tells the model that it is off, and `stop-notify.sh` sends a plain push instead of
+   holding the turn. The permission and failed-turn pushes, the cleanup offer and the kill guard go on ([remote-answer](../subsystems/remote-answer.md)).
 3. **Point the hooks at the right port** if you are not serving on `127.0.0.1:4173` —
    export `CLAUDE_DASHBOARD_URL`. A hook that cannot reach the dashboard exits 0 within its
    1s probe, so the failure mode is "nothing happens", which is hard to tell from "not
@@ -238,5 +211,5 @@ you discover it as silence.
     - scripts/merged-offer-hook.sh
     - package.json
   kind: workflow
-  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->
