@@ -4,17 +4,17 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 
 import type { AccountInfo, AccountsResponse } from '../../../shared/types';
 import { useAccounts } from '../hooks/useAccounts';
-import { accountFill, accountLine, currentUsage, fullestLimits, limitsOf, pickedAccount, signInNote, type AccountLimits } from '../lib/accounts';
+import { accountFill, accountLine, chipAccounts, currentUsage, limitsOf, pickedAccount, signInNote, type AccountLimits, type ChipAccount } from '../lib/accounts';
 import type { Section } from '../lib/sections';
 import { serverNow } from '../lib/serverClock';
 import { gaugeLevel, usageBars } from '../lib/usageGauge';
 import Chevron from './Chevron';
-import { ChipMeters, UsageBar, type Meter } from './HeaderAccount';
+import { ChipMeter, ChipMeters, UsageBar, type Meter } from './HeaderAccount';
 import { useDismiss } from './Popover';
 
 export function AccountSwitcher({ data, narrow, onGo }: {
   data: AccountsResponse;
-  /** The phone bar, which has no room for one avatar per account. */
+  /** The phone bar, which has room for two accounts at most. */
   narrow: boolean;
   onGo: (s: Section) => void;
 }) {
@@ -28,7 +28,8 @@ export function AccountSwitcher({ data, narrow, onGo }: {
   const { accounts, usageShown } = data;
   const account = pickedAccount(data, picked);
   const main = accounts.find(a => a.accountUuid === data.defaultAccountUuid);
-  const limits = account ? limitsOf(account, nowMs) : fullestLimits(accounts, nowMs);
+  const all = chipAccounts(accounts, narrow, nowMs);
+  const metered = all.shown.length > 0;
   const usage = account && currentUsage(account, nowMs);
   // With all accounts shown, the one new sessions run on is the one whose sign-in matters.
   const meant = account ?? main;
@@ -41,18 +42,19 @@ export function AccountSwitcher({ data, narrow, onGo }: {
     <div className="acct-anchor" ref={anchor}>
       <button type="button" className="acct" aria-haspopup="dialog" aria-expanded={open} aria-label={`Account, ${name}${trouble}`} onClick={() => setOpen(v => !v)}>
         {account ? <Avatar account={account} />
+          : metered ? null
           : narrow ? <Count n={accounts.length} />
           : <span className="avs">{accounts.map(a => <Avatar key={a.accountUuid} account={a} />)}</span>}
         <span className="nm">{name}</span>
         {warning && <span className="dotwarn" aria-hidden="true" />}
-        <ChipMeters meters={metersOf(limits, '5H', 'WK')} />
+        {account ? <ChipMeters meters={metersOf(limitsOf(account, nowMs), '5H', 'WK')} /> : metered && <EachMeter {...all} />}
         <Chevron className="cv" />
       </button>
       {open && (
         <div className="acct-pop" role="dialog" aria-label="Accounts">
           <div className="alist">
             <Row on={!account} avatar={<Count n={accounts.length} />} name="All accounts"
-              line={fullestLimits(accounts, nowMs) ? 'Chip shows the fullest' : 'Shows every session'} limits={null} onPick={() => pick(null)} />
+              line={metered ? "Chip shows each account's fuller limit" : 'Shows every session'} limits={null} onPick={() => pick(null)} />
             {accounts.map(a => (
               <Row key={a.accountUuid} on={a === account} avatar={<Avatar account={a} />} name={a.name} line={accountLine(a, usageShown, nowMs)}
                 limits={limitsOf(a, nowMs)} onPick={() => pick(a.accountUuid)} />
@@ -78,6 +80,20 @@ export function AccountSwitcher({ data, narrow, onGo }: {
 
 function metersOf(l: AccountLimits | null, fiveHour: string, week: string): Meter[] {
   return [{ short: fiveHour, pct: l?.fiveHour ?? null }, { short: week, pct: l?.week ?? null }].filter((m): m is Meter => m.pct !== null);
+}
+
+function EachMeter({ shown, more }: { shown: ChipAccount[]; more: number }) {
+  return (
+    <span className="meters each">
+      {shown.map(({ account, limit }) => (
+        <span key={account.accountUuid} className="am">
+          <Avatar account={account} />
+          <ChipMeter short={limit ? (limit.window === 'week' ? 'WK' : '5H') : ''} pct={limit?.pct ?? null} />
+        </span>
+      ))}
+      {more > 0 && <span className="more">+{more}</span>}
+    </span>
+  );
 }
 
 export function Avatar({ account }: { account: AccountInfo }) {

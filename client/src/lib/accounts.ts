@@ -91,15 +91,29 @@ export function limitsOf(a: AccountInfo, nowMs: number): AccountLimits | null {
   return l.fiveHour === null && l.week === null ? null : l;
 }
 
-/** The highest of each window over all accounts, which may come from two different ones; null when none was read. */
-export function fullestLimits(accounts: readonly AccountInfo[], nowMs: number): AccountLimits | null {
-  const read = accounts.map(a => limitsOf(a, nowMs)).filter(l => l !== null);
-  if (read.length === 0) return null;
-  const max = (pcts: (number | null)[]): number | null => {
-    const known = pcts.filter(p => p !== null);
-    return known.length ? Math.max(...known) : null;
-  };
-  return { fiveHour: max(read.map(l => l.fiveHour)), week: max(read.map(l => l.week)) };
+export interface FullerLimit { window: keyof AccountLimits; pct: number }
+
+/** The window that stops this account first: the one with more of it used, the week on a tie because it takes longer to reset. Null when neither was read. */
+export function fullerLimit(a: AccountInfo, nowMs: number): FullerLimit | null {
+  const l = limitsOf(a, nowMs);
+  if (!l) return null;
+  return l.week === null || (l.fiveHour !== null && l.fiveHour > l.week) ? { window: 'fiveHour', pct: l.fiveHour! } : { window: 'week', pct: l.week };
+}
+
+export interface ChipAccount { account: AccountInfo; limit: FullerLimit | null }
+
+/**
+ * What the header chip meters while all accounts are shown: each account by its own fuller limit, never one window of one beside another window of another.
+ * The phone bar has room for two, so from three accounts on it gets the fullest and the one with most room, and `more` counts the rest. Empty when nothing
+ * was read.
+ */
+export function chipAccounts(accounts: readonly AccountInfo[], narrow: boolean, nowMs: number): { shown: ChipAccount[]; more: number } {
+  const all = accounts.map(account => ({ account, limit: fullerLimit(account, nowMs) }));
+  const read = all.filter(a => a.limit).sort((x, y) => y.limit!.pct - x.limit!.pct);
+  if (read.length === 0) return { shown: [], more: 0 };
+  if (!narrow || all.length < 3) return { shown: all, more: 0 };
+  const other = read.length > 1 ? read[read.length - 1] : all.find(a => !a.limit)!;
+  return { shown: [read[0], other], more: all.length - 2 };
 }
 
 /** The small line under an account's name in the header's list. */

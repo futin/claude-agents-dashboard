@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>All accounts chip</title>
+<meta name="claude:search" content="Mockup comparing what a dashboard header chip shows when all accounts are selected: the current mixed limits and three variants with one meter group per account, at desktop and phone widths, in light and dark.">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Tokens copied from client/src/styles.css: daylight and graphite. */
+:root{color-scheme:light;--board:#f4f4f3;--steel:#ededec;--strip:#fff;--hairline:#eaeae8;--ink:#131313;--ink2:#525252;--ink3:#6b6b6b;--red:#aa3927;--green-solid:#7dc242;--amber-solid:#c4761f;--a1:#2f5fd0;--a2:#7a4bc2;--a3:#0f7780;--font:'Hanken Grotesk',-apple-system,sans-serif}
+.dark{color-scheme:dark;color:var(--ink);--board:#111214;--steel:#191b1e;--strip:#1f2124;--hairline:#33363b;--ink:#e4e5e7;--ink2:#a6a9ae;--ink3:#6d7176;--red:#dd5f4c;--green-solid:#5ac98a;--amber-solid:#e6a445;--a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--board);color:var(--ink);font:16px/1.5 var(--font);overflow-x:clip}
+main{max-width:1120px;margin:0 auto;padding:36px 16px 56px}
+h1{font-size:34px;line-height:1.1;margin:0 0 8px}h2{font-size:21px;line-height:1.2;margin:0 0 4px}
+p{margin:0;max-width:68ch;color:var(--ink2)}
+section{margin-top:36px;padding-top:24px;border-top:1px solid var(--hairline)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:18px;margin-top:16px;align-items:start}
+figure{margin:0;overflow-x:auto}.topstrip{min-width:max-content}figcaption{font-size:13px;color:var(--ink2);margin-bottom:6px}
+.topstrip{display:flex;align-items:center;justify-content:flex-end;height:50px;padding:0 24px;background:var(--strip);border-radius:8px}
+.mnav{display:flex;align-items:center;gap:12px;height:60px;width:375px;padding:0 14px;background:var(--strip);border-radius:8px}
+.brand{display:flex;flex-direction:column;gap:3px;line-height:1}.brand small{font-size:10px;text-transform:uppercase;letter-spacing:.16em;color:var(--ink3)}.brand b{display:flex;align-items:center;gap:6px;font-size:17px;font-weight:600;letter-spacing:-.03em}.brand b i{font-style:normal;color:var(--green-solid)}.brand b u{flex:none;width:8px;height:17px;border-radius:1px;background:var(--green-solid)}
+.burger{flex:none;width:44px;height:44px;display:grid;place-content:center;gap:5px}.burger i{width:18px;height:1.5px;background:var(--ink)}
+/* The app's own chip rules. */
+.acct{display:flex;align-items:center;gap:10px;height:36px;padding:0 5px;border-radius:999px;flex:none}
+.mnav .acct{margin-left:auto}
+.av{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:999px;background:var(--ink);color:var(--strip);font-size:11px;font-weight:700}
+.avs{display:flex}.avs .av{box-shadow:0 0 0 2px var(--strip)}.avs .av+.av{margin-left:-8px}
+.nm{font-size:12.5px;font-weight:600;line-height:1;white-space:nowrap}.mnav .nm{display:none}
+.meters{display:flex;gap:11px;padding-left:11px;border-left:1px solid var(--hairline)}
+.m{display:grid;gap:2.5px;width:52px}.mnav .m{width:46px}.mnav .meters{gap:9px}
+.mtop{display:flex;align-items:baseline;justify-content:space-between;line-height:1.5}
+.mtop span{font-size:9.5px;color:var(--ink3);letter-spacing:.04em}.mtop b{font-size:11px;font-weight:700}
+.mini{position:relative;height:3.5px;border-radius:999px;background:var(--steel);overflow:hidden}
+.mini i{position:absolute;inset:0 auto 0 0;border-radius:999px;background:var(--green-solid)}.mini i.mid{background:var(--amber-solid)}.mini i.high{background:var(--red)}
+.cv{flex:none;width:9px;height:9px;color:var(--ink3);fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+/* New: one group per account. */
+.meters.each{gap:14px}.mnav .meters.each{gap:8px;padding-left:0;border-left:0}.mnav .each .m{width:40px}
+.am{display:flex;align-items:center;gap:7px}.am .av{width:22px;height:22px;font-size:10px}.mnav .am{gap:4px}.mnav .am .av{width:20px;height:20px}
+.am .pair{display:flex;gap:9px}
+.more{align-self:center;font-size:11px;font-weight:600;color:var(--ink2)}
+</style></head><body><main>
+<h1>What the chip shows for All accounts</h1>
+<p>Sample readings: P is at 6% / 99%, S at 16% / 32%. The third account, T, is at 71% / 44%. Sizes, colours and class names are the app's own.</p>
+<div id="out"></div>
+</main>
+<script>{
+const P={b:'P',c:'a1',h:6,w:99},S={b:'S',c:'a2',h:16,w:32},T={b:'T',c:'a3',h:71,w:44};
+const lvl=p=>p>=90?'high':p>=60?'mid':'';
+const m=(l,p)=>`<span class="m"><span class="mtop"><span>${l}</span><b>${p}%</b></span><span class="mini"><i class="${lvl(p)}" style="width:${p}%"></i></span></span>`;
+const av=a=>`<span class="av" style="background:var(--${a.c})">${a.b}</span>`;
+const avs=l=>`<span class="avs">${l.map(av).join('')}</span>`;
+const top=a=>a.h>a.w?m('5H',a.h):m('WK',a.w);
+const full=a=>Math.max(a.h,a.w);
+const cv='<svg class="cv" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3"/></svg>';
+const name='<span class="nm">All accounts</span>';
+const each=(l,f,rest)=>`<span class="meters each">${l.map(a=>`<span class="am">${av(a)}${f(a)}</span>`).join('')}${rest?`<span class="more">+${rest}</span>`:''}</span>`;
+const two=l=>{if(l.length<3)return[l,0];const s=[...l].sort((x,y)=>full(y)-full(x));return[[s[0],s.at(-1)],l.length-2]};
+const pair=a=>`<span class="pair">${m('5H',a.h)}${m('WK',a.w)}</span>`;
+const V=[
+['Now','16% is S and 99% is P. Nothing says so, and no account has that pair.',(l,n)=>(n?`<span class="av">${l.length}</span>`:avs(l)+name)+`<span class="meters">${m('5H',Math.max(...l.map(a=>a.h)))}${m('WK',Math.max(...l.map(a=>a.w)))}</span>`],
+['A. One meter each, with the name (recommended)','Each account shows its fuller limit beside its avatar. The name still says which filter is on. On a phone with three or more, the fullest and the one with most room stay, and +1 counts the rest.',(l,n)=>n?each(...(([x,r])=>[x,top,r])(two(l))):name+each(l,top)],
+['B. One meter each, no name','The narrowest. But it no longer says that All accounts is the current filter.',(l,n)=>n?each(...(([x,r])=>[x,top,r])(two(l))):each(l,top).replace('class="meters each"','class="meters each" style="border:0;padding:0"')],
+['C. Both limits each','Nothing is hidden, but it repeats the open list, and it does not fit a phone.',(l,n)=>(n?'':name)+each(l,pair)]];
+const desk=(h,c='')=>`<div class="topstrip ${c}"><span class="acct">${h}${cv}</span></div>`;
+const phone=h=>`<div class="mnav"><span class="brand"><small>Claude</small><b><i>›</i>dashboard<u></u></b></span><span class="acct">${h}${cv}</span><span class="burger"><i></i><i></i><i></i></span></div>`;
+const fig=(c,h)=>`<figure><figcaption>${c}</figcaption>${h}</figure>`;
+document.getElementById('out').innerHTML=V.map(([t,d,f])=>`<section><h2>${t}</h2><p>${d}</p><div class="grid">${fig('Desktop, two accounts',desk(f([P,S],0)))}${fig('Desktop, dark',desk(f([P,S],0),'dark'))}${fig('Desktop, three accounts',desk(f([P,S,T],0)))}${fig('Phone, two accounts',phone(f([P,S],1)))}${fig('Phone, three accounts',phone(f([P,S,T],1)))}</div></section>`).join('');
+}</script></body></html>
