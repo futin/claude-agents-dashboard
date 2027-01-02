@@ -56,6 +56,7 @@ Restart the owner before `pnpm plugin:sync`: the other way round, the old instal
 | `pins.json` | `[{dirName, name, path, listed}]` in pin order, what `foreach:` resolves against | the owner, on start and when pins change |
 | `owner.json` | `{pid, bootId, cwd, port, at}`, the owner claim | the owner |
 | `notified.json` | `{seen: {<run id>: <ms>}, floor?}`, the runs already pushed, pruned at 7 days | the owner |
+| `tick-capped.json` | the [`tick-capped`](push-delivery.md#the-backlog-tick-event-tick-capped) episodes already pushed | the owner |
 | `cron.env` | the baked environment, WSL only (0600) | reconcile |
 
 `ROUTINES_STATE_ROOT` moves the whole state root; it is a verification seam, see [Test seams](#test-seams).
@@ -249,5 +250,5 @@ The write routes are gate-only writes ([who may write](remote-access.md#who-may-
     - client/src/lib/routines.ts
     - client/src/lib/deepLink.ts
   kind: subsystem
-  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->

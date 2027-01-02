@@ -517,31 +517,32 @@ export function cancel(sessionId: string, questionId: string): void {
 <p>The strangest of the five, because it turns a lifecycle hook into a conversation.</p>
 <blockquote><p>Mental model: a <code>Stop</code> hook that <strong>blocks</strong> does not end the turn — the model reads the reason and keeps working. When it next finishes, <code>Stop</code> fires again. That is a loop, and the loop is the feature.</p></blockquote>
 <h3 id="stop-loop--1-the-loop">1. The loop</h3>
-<div class="diagram"><svg viewBox="0 0 620 320" role="img" xmlns="http://www.w3.org/2000/svg">
+<div class="diagram"><svg viewBox="-44 0 664 320" role="img" xmlns="http://www.w3.org/2000/svg">
       <title>A blocking Stop hook loops: the model continues and Stop fires again, up to eight times</title><defs><marker id="ar-stoploop" viewBox="0 0 10 10" refX="9" refY="5"
       markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--line)"/></marker></defs><rect x="216" y="12" width="170" height="38" rx="6" fill="var(--panel)" stroke="var(--line)" stroke-width="1.5"/>
     <g fill="var(--fg)" font-size="12" text-anchor="middle"
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="301" y="35">turn ends</text></g><rect x="216" y="84" width="170" height="38" rx="6" fill="var(--panel)" stroke="var(--line)" stroke-width="1.5"/>
     <g fill="var(--fg)" font-size="12" text-anchor="middle"
-       font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="301" y="107">the gate stack</text></g><rect x="24" y="84" width="150" height="38" rx="6" fill="var(--panel)" stroke="var(--line)" stroke-width="1.5"/>
+       font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="301" y="107">the gate stack</text></g><rect x="-36" y="84" width="150" height="38" rx="6" fill="var(--panel)" stroke="var(--line)" stroke-width="1.5"/>
     <g fill="var(--fg)" font-size="12" text-anchor="middle"
-       font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="99" y="107">notify_fallback</text></g><rect x="216" y="160" width="170" height="38" rx="6" fill="var(--panel)" stroke="var(--accent)" stroke-width="1.5"/>
+       font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="39" y="107">notify_fallback</text></g><rect x="-36" y="240" width="150" height="38" rx="6" fill="var(--panel)" stroke="var(--line)" stroke-width="1.5"/>
+    <g fill="var(--fg)" font-size="12" text-anchor="middle"
+       font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="39" y="255.5">exit 0,</text><text x="39" y="270.5">session stops</text></g><rect x="216" y="160" width="170" height="38" rx="6" fill="var(--panel)" stroke="var(--accent)" stroke-width="1.5"/>
     <g fill="var(--fg)" font-size="12" text-anchor="middle"
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="301" y="183">held ≤600s</text></g><rect x="216" y="240" width="170" height="38" rx="6" fill="var(--panel)" stroke="var(--accent)" stroke-width="1.5"/>
     <g fill="var(--fg)" font-size="12" text-anchor="middle"
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="301" y="263">block the stop</text></g><rect x="440" y="240" width="156" height="38" rx="6" fill="var(--panel)" stroke="var(--line)" stroke-width="1.5"/>
     <g fill="var(--fg)" font-size="12" text-anchor="middle"
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="518" y="263">session stops</text></g><line x1="301" y1="50" x2="301" y2="82" stroke="var(--line)"
-    stroke-width="1.5" marker-end="url(#ar-stoploop)"/><line x1="214" y1="103" x2="176" y2="103" stroke="var(--line)"
-    stroke-width="1.5" marker-end="url(#ar-stoploop)"/><text x="196" y="96" fill="var(--muted)" font-size="11" text-anchor="middle">at desk / off / bg work</text><line x1="301" y1="122" x2="301" y2="158" stroke="var(--line)"
+    stroke-width="1.5" marker-end="url(#ar-stoploop)"/><line x1="214" y1="103" x2="116" y2="103" stroke="var(--line)"
+    stroke-width="1.5" marker-end="url(#ar-stoploop)"/><text x="39" y="74" fill="var(--muted)" font-size="11" text-anchor="middle">at desk / off / bg work</text><line x1="301" y1="122" x2="301" y2="158" stroke="var(--line)"
     stroke-width="1.5" marker-end="url(#ar-stoploop)"/><text x="384" y="143" fill="var(--muted)" font-size="11" text-anchor="start">away + remoteAnswer on</text><line x1="301" y1="198" x2="301" y2="238" stroke="var(--line)"
     stroke-width="1.5" marker-end="url(#ar-stoploop)"/><text x="384" y="222" fill="var(--muted)" font-size="11" text-anchor="start">you type a follow-up</text><line x1="386" y1="259" x2="438" y2="259" stroke="var(--line)"
     stroke-width="1.5" marker-end="url(#ar-stoploop)"/><text x="412" y="300" fill="var(--muted)" font-size="11" text-anchor="middle">CLI 8-block cap</text><line x1="386" y1="180" x2="438" y2="180" stroke="var(--line)"
-    stroke-width="1.5" marker-end="url(#ar-stoploop)" stroke-dasharray="4 3"/><text x="518" y="176" fill="var(--muted)" font-size="11" text-anchor="middle">timeout / dismiss</text><text x="518" y="192" fill="var(--muted)" font-size="11" text-anchor="middle">/ released</text><path d="M 216 259 q -80 0 -80 -60 q 0 -60 80 -180" fill="none" stroke="var(--accent)"
-    stroke-width="1.5" marker-end="url(#ar-stoploop)" stroke-dasharray="5 4"/><text x="96" y="200" fill="var(--muted)" font-size="11" text-anchor="middle">model continues</text><text x="96" y="216" fill="var(--muted)" font-size="11" text-anchor="middle">→ Stop fires again</text><line x1="99" y1="122" x2="99" y2="236" stroke="var(--line)"
-    stroke-width="1.5" marker-end="url(#ar-stoploop)"/><line x1="174" y1="255" x2="214" y2="255" stroke="var(--line)"
-    stroke-width="1.5" marker-end="url(#ar-stoploop)" stroke-dasharray="4 3"/></svg></div><p class="caption">The loop bound lives in the CLI (8 blocks), not in the script — which is why the script needs no counter.</p>
+    stroke-width="1.5" marker-end="url(#ar-stoploop)" stroke-dasharray="4 3"/><text x="518" y="176" fill="var(--muted)" font-size="11" text-anchor="middle">timeout / dismiss</text><text x="518" y="192" fill="var(--muted)" font-size="11" text-anchor="middle">/ released</text><path d="M 216 259 q -60 0 -60 -60 q 0 -60 58 -168" fill="none" stroke="var(--accent)"
+    stroke-width="1.5" marker-end="url(#ar-stoploop)" stroke-dasharray="5 4"/><text x="148" y="184" fill="var(--muted)" font-size="11" text-anchor="end">model continues</text><text x="148" y="200" fill="var(--muted)" font-size="11" text-anchor="end">→ Stop fires again</text><line x1="39" y1="122" x2="39" y2="238" stroke="var(--line)"
+    stroke-width="1.5" marker-end="url(#ar-stoploop)"/></svg></div><p class="caption">The loop bound lives in the CLI (8 blocks), not in the script — which is why the script needs no counter.</p>
 <h3 id="stop-loop--2-stop_hook_active-was-demoted-from-a-guard-to-a-payload-field">2. <code>stop_hook_active</code> was demoted from a guard to a payload field</h3>
 <p>Conventionally a <code>Stop</code> hook checks <code>stop_hook_active</code> and bails, to avoid an infinite loop. This one can't:</p>
 <pre><code># scripts/stop-notify-hook.sh:17-21

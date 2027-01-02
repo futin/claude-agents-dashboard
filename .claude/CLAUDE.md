@@ -2,7 +2,7 @@
 
 Live monitor for parallel Claude Code sessions: reads `~/.claude/projects/*/*.jsonl` transcripts off disk — the monitor itself needs no daemon and
 no hooks — and shows project, git branch, model, context usage and current tool activity per session. Polls every 3s. The hook scripts
-`pnpm hooks:install` adds are optional: they power the push notifications, remote answers and the kill guard.
+`pnpm hooks:install` adds are optional: they power the push notifications, remote answers, the kill guard and the cleanup offer after a merged PR.
 
 ## Orientation
 
@@ -195,5 +195,5 @@ filling them with nothing.
     - shared/gitUpstream.ts
     - package.json
   kind: index
-  verified: e999257e2149af2f44da80a1ed1ccc6fa0566e5b
+  verified: cf875bf277efd53d7b6e77a15f9720d8106ce331
 -->
