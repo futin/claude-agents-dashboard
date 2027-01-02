@@ -43,9 +43,9 @@ const ALLOWED: Record<string, Record<string, { uses: number; why: string }>> = {
   'server/lib/account-of.ts': { readTranscript: { uses: 1, why: 'one file per call: the original of a copy' } },
   'server/lib/scan.ts': {
     readTranscript: {
-      uses: 4,
-      why: 'the row and the account filter, whose tails the poll warms first; a subagent verdict, which warmSubagentVerdicts fills first; '
-        + 'and lastMessageMs, one file per open question or plan, which the sweep warms first',
+      uses: 5,
+      why: 'the row and scanCandidates, whose tails the poll warms first; warmScanCandidates, one file from the memo warmTranscripts has just filled; '
+        + 'a subagent verdict, which warmSubagentVerdicts fills first; and lastMessageMs, one file per open question or plan, which the sweep warms first',
     },
     readAgentsCached: { uses: 1, why: 'the row\'s running check, whose fold the poll and the row route warm first' },
   },

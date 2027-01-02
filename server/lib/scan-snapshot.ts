@@ -14,7 +14,8 @@ import { pendingSessionIds, sweepDecided as sweepDecidedPending } from './pendin
 import { permissionWaits } from './permissions.js';
 import { planSessionIds, sweepDecided as sweepDecidedPlans } from './plans.js';
 import {
-  findTranscript, lastMessageMs, lookbackRefs, parentsWithFreshSubagents, probeProcesses, projectsRoot, scanCandidates, scanSessions, warmSubagentVerdicts
+  findTranscript, lastMessageMs, lookbackRefs, parentsWithFreshSubagents, probeProcesses, projectsRoot, scanSessions, warmScanCandidates,
+  warmSubagentVerdicts
 } from './scan.js';
 import type { ProcProbe, ScanOptions, TranscriptRef } from './scan.js';
 import { buildSessionRowAsync } from './session-row.js';
@@ -105,19 +106,18 @@ export async function warmDefaultSessionTasks(config: Config): Promise<void> {
 }
 
 /**
- * Everything the synchronous scan would otherwise read cold, read first in slices (#721): the lookback's heads (`scanCandidates`' project pre-filter),
- * then the candidate pool's task folds and tails (`scanSessions`' rows), then the agent fold of each candidate with a fresh subagent file (#790) and those
- * parents' subagent verdicts (#891) — what `subagentRunning` would otherwise fold and parse synchronously. The scan after it then reads only what was
- * appended since. An account filter picks its pool by the tails themselves, so under one the whole lookback's tails go first. Answers which of the
- * candidates' folders stand, for the scan's `folderStands`.
+ * Everything the synchronous scan would otherwise read cold, read first in slices (#721): the lookback's heads (`scanCandidates`' project pre-filter), then
+ * the tails its ranking asks for (`warmScanCandidates`: the pool's, plus one per file touched or on another account ahead of it), then the candidate pool's
+ * task folds and, for a file appended meanwhile, its tail again (`scanSessions`' rows), then the agent fold of each candidate with a fresh subagent file
+ * (#790) and those parents' subagent verdicts (#891) — what `subagentRunning` would otherwise fold and parse synchronously. The scan after it then reads
+ * only what was appended since. Answers which of the candidates' folders stand, for the scan's `folderStands`.
  */
 async function warmPoll(config: Config, options: ScanOptions): Promise<(cwd: string) => boolean> {
   const lookback = lookbackRefs(config, options);
   await warmLaunchCwds(lookback);
-  // Before `scanCandidates`, whose project filter names each one by its repo.
+  // Before the candidate walk, whose project filter names each one by its repo.
   await warmRepoNames(lookback.flatMap(t => launchCwd(t.file, t.size) ?? []));
-  if (options.account && options.accountOf) await warmTranscripts(lookback.map(t => t.file));
-  const candidates = scanCandidates(config, options).candidates;
+  const { candidates } = await warmScanCandidates(config, options);
   const files = candidates.map(t => t.file);
   await warmSessionTasks(files);
   await warmTranscripts(files);

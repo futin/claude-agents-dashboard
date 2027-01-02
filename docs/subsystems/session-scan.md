@@ -34,10 +34,17 @@ Only the sessions list and the project lists filter. These readers deliberately 
 resolve its transcript), the id lookups behind the transcript and chat panels (a panel already open would 404 for no gain), links from a chat to another session
 (archiving only takes it off the app's list), and the usage ledger (token history is not rewritten by a delete).
 
+**Rows are ranked by newest message, not by file mtime** (#1084). Claude Code appends records with no time of their own (`cost-state`, `mode`,
+`custom-title`) to idle transcripts, several in one second, and ranked by mtime those pushed a session waiting for an answer past `maxSessions`. A message is
+written no later than the append that carries it, so the mtime is still the bound that ends the reading: newest mtime first, `candidateWalk` stops once the
+pool is full and its oldest message is no older than the next file's mtime. Untouched, that reads about one tail per pool slot; each touched file costs one
+more. `maxSessions` stays a hard cap: a session that waits while that many others had later messages has no row.
+
 **The account filter reads tails, and the tail memo has room for them.** `?account=` narrows the pool before the row cap, as `?project=` does: of the 50 newest
 rows here 43 were on one account and 7 on the other (2026-12-23). Only a parsed tail says [which account](accounts.md#which-account-a-session-belongs-to) a
-transcript is on. The memo holds more files than a week's lookback has here (1,024 against 220, 2026-12-23), so only the first such poll after a restart waits
-for them. `projects` stays the whole lookback's, so the project facet offers the same names under every account.
+transcript is on, so the walk above goes on past the other accounts' files until the pool is full, through the whole lookback when the account has too few
+sessions. The memo holds more files than a week's lookback has here (1,024 against 220, 2026-12-23), so only the first such poll after a restart waits for
+them. `projects` stays the whole lookback's, so the project facet offers the same names under every account.
 
 **One row per session id, not per file.** Records are filed under the project dir derived from the cwd at write time, so a session that `cd`s into a git
 worktree keeps its id and starts a *second* `.jsonl` in a second project dir. The row and every id lookup take the newest file (`newestPerId`); analytics and

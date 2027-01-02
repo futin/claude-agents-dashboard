@@ -789,8 +789,9 @@ const RECORD_CACHES = [titles, identities, boundaries];
 
 /**
  * Fill the tail memo for `files` the way {@link readTranscript} would, one file at a time with yields between slices (#721). The sessions poll runs it
- * over the candidate pool before `scanSessions`, whose rows then hit the memo instead of each parsing a 256 KB tail in the same turn. What lies below the
- * tail of a cold file is walked in slices first ({@link warmRecordCaches}, #948), or that one read would search the whole file in its turn, three times.
+ * over each tail the ranking asks for (`warmScanCandidates`) and over the candidate pool before `scanSessions`, whose ranking and rows then hit the memo
+ * instead of each parsing a 256 KB tail in the same turn. What lies below the tail of a cold file is walked in slices first ({@link warmRecordCaches},
+ * #948), or that one read would search the whole file in its turn, three times.
  * The first read of a transcript also reads its project's settings, on the user's own drive, so that drive is asked first ({@link hearProject}).
  */
 export async function warmTranscripts(files: readonly string[]): Promise<void> {
