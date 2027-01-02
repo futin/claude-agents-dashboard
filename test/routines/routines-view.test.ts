@@ -7,7 +7,7 @@ import fs from 'node:fs';
 
 import {
   busyAdd, busyRemove, canRunAgain, chipClass, costDelta, createPollSeq, focusRunNote, foldRuns, foreachLine, formatStat, groupRunsByDay, isFanOut, jobErrorText, jobErrorsText, jobTemplate, jobsSubtitle, launchdLabel, nameProblem,
-  readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobFansOut, jobPins, pinFailed, pinOutcome, runAgainOnly, stepErrLine, runErrLine, runKicker, runPill, runRowErr, runRowNote, runsQueryString, setRepos,
+  readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobFansOut, jobPins, pinFailed, pinOutcome, runAgainOnly, stepErrLine, runErrLine, runPill, runRowErr, runRowNote, runsQueryString, setRepos,
   pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepErrText, stepNote, stepOutLine, stepName, stepPill, stepTook, successRate, topTokenShare, withLate, writeFailureText
 } from '../../client/src/lib/routines.js';
 import { nextSessionRow } from '../../client/src/lib/chatRow.js';
@@ -505,13 +505,7 @@ export function run(): number {
     assert.strictEqual(topTokenShare([]), null);
   });
 
-  t('runKicker: a finished fan-out, a late one, a by-hand run in flight, a plain run', () => {
-    const fan = mkRun({ startedAt: at(4, 18, 22), ms: 664_000, total: 12, steps: [step({ repo: 'a', costUsd: 0.5 }), step({ repo: 'b', costUsd: 0.34 })] });
-    assert.strictEqual(runKicker(fan, NOW), 'Yesterday 22:00 · by schedule · 12 repos · 11m 4s · $0.84');
-    assert.strictEqual(runKicker({ ...fan, startedAt: at(4, 17, 22), late: true }, NOW), 'Apr 17 22:00 · by schedule · late · 12 repos · 11m 4s · $0.84');
-    const live = mkRun({ state: 'running', trigger: 'manual', startedAt: at(4, 19, 11, 59), ms: null, total: 1, steps: [step({ repo: 'lookout', outcome: null })] });
-    assert.strictEqual(runKicker(live, NOW), 'Now · by hand · 1 repo · 1m so far');
-    assert.strictEqual(runKicker(mkRun({ startedAt: at(4, 19, 6) }), NOW), 'Today 06:00 · by schedule · 38s');
+  t('isFanOut: one planned step that names no repo does not', () => {
     assert.strictEqual(isFanOut(mkRun()), false);
   });
 
@@ -597,7 +591,7 @@ export function run(): number {
     assert.strictEqual(reconcilePreview({ error: 'reconcile failed' }), null);
   });
 
-  t('chipClass: the running tone never takes `.rtn-run`, the fold row grid it once collided with', () => {
+  t('chipClass: each tone\'s classes; red and running are the two Routines adds', () => {
     assert.strictEqual(chipClass('run'), 'git-chip rtn-runner');
     assert.strictEqual(chipClass('red'), 'git-chip rtn-red');
     assert.strictEqual(chipClass('green'), 'git-chip green');
@@ -907,12 +901,10 @@ export function run(): number {
     assert.deepStrictEqual(groupRunsByDay(runs, now, 'UTC').map(g => [g.label, g.runs.map(r => r.id)]), [['Today · Mon 30', ['b', 'a']]]);
   })) p++; else f++;
 
-  if (test('runClock and runKicker in a named zone read the host clock', () => {
+  if (test('runClock in a named zone reads the host clock', () => {
     const run = mkRun({ startedAt: '2026-11-30T14:05:00Z' });
     assert.strictEqual(runClock(run, 'Asia/Tokyo'), '23:05');
     assert.strictEqual(runClock(run, 'UTC'), '14:05');
-    assert.strictEqual(runKicker(run, new Date('2026-11-30T16:30:00Z'), 'Asia/Tokyo'), 'Yesterday 23:05 · by schedule · 38s');
-    assert.strictEqual(runKicker(run, new Date('2026-11-30T16:30:00Z'), 'UTC'), 'Today 14:05 · by schedule · 38s');
   })) p++; else f++;
 
   if (test('fanChip: a pinned job counts the listed pins; a list counts itself', () => {
