@@ -16,6 +16,7 @@ import type { PinRow, RoutineJob } from '../../shared/types.js';
 import { writeFileAtomic } from './atomic-write.js';
 import type { Config } from './config.js';
 import { readReadyPinRows } from './pin-rows.js';
+import { readFault } from './read-fault.js';
 import { routineDirs, routineStateRoot } from './routine-config.js';
 import { readPinnedProjects } from './settings.js';
 
@@ -32,14 +33,24 @@ function assertSafeName(name: string): void {
 
 export interface StoredJob { name: string; text: string; job: RoutineJob | null; errors: JobError[]; mtimeMs: number }
 
-/** Every `*.md` file in `dir`, sorted by name; a file that does not parse stays in the list with its errors. A missing folder is an empty list. */
-export function readJobs(dir: string, machine: 'mac' | 'wsl'): StoredJob[] {
+/** What {@link readJobFolder} found. `unread` names the jobs whose file is there but could not be read, `fault` is why the folder itself could not be listed. */
+export interface JobFolder { jobs: StoredJob[]; unread: string[]; fault: string | null }
+
+/**
+ * Every `*.md` file in `dir`, sorted by name; a file that does not parse stays in the list with its errors. A missing folder is an empty one. For a caller that
+ * acts on a job's absence: a read that failed says nothing about the file (`read-fault.ts`), so it is told apart from a file that is not there (#1105).
+ */
+export function readJobFolder(dir: string, machine: 'mac' | 'wsl'): JobFolder {
   let entries: string[];
-  try { entries = fs.readdirSync(dir); } catch { return []; }
+  try { entries = fs.readdirSync(dir); } catch (e) {
+    return { jobs: [], unread: [], fault: readFault(e) === 'failed' ? (e as Error).message : null };
+  }
   const jobs: StoredJob[] = [];
+  const unread: string[] = [];
   for (const file of entries.sort()) {
     if (!file.endsWith('.md') || file.startsWith('.')) continue;
     const full = path.join(dir, file);
+    const name = file.slice(0, -3);
     let text: string;
     let mtimeMs: number;
     try {
@@ -47,12 +58,19 @@ export function readJobs(dir: string, machine: 'mac' | 'wsl'): StoredJob[] {
       if (!st.isFile()) continue;
       text = fs.readFileSync(full, 'utf8');
       mtimeMs = st.mtimeMs;
-    } catch { continue; }
-    const name = file.slice(0, -3);
+    } catch (e) {
+      if (readFault(e) === 'failed') unread.push(name);
+      continue;
+    }
     const { job, errors } = parseJob(name, text, machine);
     jobs.push({ name, text, job, errors, mtimeMs });
   }
-  return jobs;
+  return { jobs, unread, fault: null };
+}
+
+/** The jobs of {@link readJobFolder} alone, for a caller that only shows or looks up what could be read. */
+export function readJobs(dir: string, machine: 'mac' | 'wsl'): StoredJob[] {
+  return readJobFolder(dir, machine).jobs;
 }
 
 /**

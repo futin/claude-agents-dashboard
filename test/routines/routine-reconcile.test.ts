@@ -21,6 +21,7 @@ import type { Probe } from '../../server/lib/routine-store.js';
 import { parseJob } from '../../shared/routine-file.js';
 import type { RoutineJob } from '../../shared/types.js';
 import { PLUGIN_ID as SYNC_PLUGIN_ID } from '../../scripts/sync-plugin.js';
+import { enoent, failListings, failReads, failStats } from '../fs-bytes.js';
 
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
   try { await fn(); console.log('  ✓ ' + name); return true; }
@@ -397,6 +398,141 @@ export async function run(): Promise<number> {
       w.write('pull-pins', SHELL());
       fs.rmSync(path.join(w.dir, 'pull-pins.md'));
       assert.deepStrictEqual(actions(await planReconcile(w.cfg)), ['pull-pins:remove:file gone']);
+    });
+  }));
+
+  /** An update of the installed `pull-pins` is pending too, so a case shows that a hold is not "nothing to do anyway". */
+  const LATER = SHELL().replace('0 7 * * 1-5', '30 7 * * 1-5');
+  const touched = (w: World): string[] => w.fake.verbs().filter((v) => /bootout|bootstrap|crontab -$/.test(v));
+
+  check(await test('mac: a routines folder that cannot be listed → failed, every installed job left alone; listed again → in-sync (#1105)', async () => {
+    await withWorld({}, async (w) => {
+      await installed(w);
+      w.fake.calls = [];
+      const broken = failListings((p) => p === w.dir);
+      try {
+        const r = await applyReconcile(w.cfg);
+        assert.ok(broken.failures() > 0);
+        assert.deepStrictEqual(actions(r), []);
+        assert.strictEqual(r.state, 'failed');
+        assert.match(r.error ?? '', /^cannot read the routines folder: EMFILE/);
+      } finally { broken.restore(); }
+      assert.deepStrictEqual(touched(w), []);
+      assert.ok(fs.existsSync(w.plist('pull-pins')));
+      assert.strictEqual((await applyReconcile(w.cfg)).state, 'in-sync');
+    });
+  }));
+
+  check(await test('wsl: a routines folder that cannot be listed → failed, the crontab is not written (#1105)', async () => {
+    await withWorld({ routineMachine: 'wsl' }, async (w) => {
+      w.write('pull-pins', SHELL());
+      await applyReconcile(w.cfg);
+      const before = w.fake.crontab;
+      w.fake.calls = [];
+      const broken = failListings((p) => p === w.dir);
+      try { assert.strictEqual((await applyReconcile(w.cfg)).state, 'failed'); } finally { broken.restore(); }
+      assert.deepStrictEqual(touched(w), []);
+      assert.strictEqual(w.fake.crontab, before);
+    });
+  }));
+
+  check(await test('mac: one job file that cannot be read keeps its job, another job is still updated, and the state says which file (#1105)', async () => {
+    await withWorld({}, async (w) => {
+      w.write('nightly', SHELL());
+      await installed(w);
+      w.write('nightly', LATER);
+      w.fake.calls = [];
+      const broken = failReads((p) => p === path.join(w.dir, 'pull-pins.md'));
+      try {
+        assert.deepStrictEqual(actions(await planReconcile(w.cfg)), ['nightly:update:changed', 'pull-pins:pending:file unreadable']);
+        const r = await applyReconcile(w.cfg);
+        assert.ok(broken.failures() > 0);
+        assert.deepStrictEqual(actions(r), ['pull-pins:pending:file unreadable']);
+        assert.strictEqual(r.state, 'failed');
+        assert.strictEqual(r.error, 'cannot read: pull-pins.md');
+      } finally { broken.restore(); }
+      assert.ok(w.fake.loaded.has(`${LABEL_PREFIX}pull-pins`));
+      assert.ok(fs.existsSync(w.plist('pull-pins')));
+      assert.ok(!w.fake.calls.some((c) => c.args[0] === 'bootout' && c.args[1].endsWith('pull-pins')));
+      assert.strictEqual((await applyReconcile(w.cfg)).state, 'in-sync');
+    });
+  }));
+
+  check(await test('wsl: one job file that cannot be read keeps its crontab line while another line is added (#1105)', async () => {
+    await withWorld({ routineMachine: 'wsl' }, async (w) => {
+      w.write('pull-pins', SHELL());
+      await applyReconcile(w.cfg);
+      const line = (w.fake.crontab ?? '').split('\n').find((l) => l.includes("'pull-pins'"));
+      assert.ok(line);
+      w.write('nightly', SHELL());
+      const broken = failReads((p) => p === path.join(w.dir, 'pull-pins.md'));
+      try { assert.deepStrictEqual(actions(await applyReconcile(w.cfg)), ['pull-pins:pending:file unreadable']); } finally { broken.restore(); }
+      const lines = (w.fake.crontab ?? '').split('\n');
+      assert.ok(lines.includes(line), w.fake.crontab ?? '');
+      assert.ok(lines.some((l) => l.includes("'nightly'")));
+      assert.strictEqual((await applyReconcile(w.cfg)).state, 'in-sync');
+    });
+  }));
+
+  check(await test('a job file that cannot be read and was never installed: no change, but the state is failed (#1105)', async () => {
+    await withWorld({}, async (w) => {
+      w.write('pull-pins', SHELL());
+      const broken = failStats((p) => p === path.join(w.dir, 'pull-pins.md'));
+      try {
+        const r = await planReconcile(w.cfg);
+        assert.deepStrictEqual(actions(r), []);
+        assert.deepStrictEqual([r.state, r.error], ['failed', 'cannot read: pull-pins.md']);
+      } finally { broken.restore(); }
+    });
+  }));
+
+  check(await test('mirror: a job file deleted between the listing and the read is gone → remove (#1105)', async () => {
+    await withWorld({}, async (w) => {
+      await installed(w);
+      const gone = failReads((p) => p === path.join(w.dir, 'pull-pins.md'), 0, Infinity, enoent);
+      try { assert.deepStrictEqual(actions(await planReconcile(w.cfg)), ['pull-pins:remove:file gone']); } finally { gone.restore(); }
+    });
+  }));
+
+  check(await test('mac: an old-label job whose file cannot be read is not booted out, since nothing would replace it (#1105)', async () => {
+    await withWorld({}, async (w) => {
+      fs.mkdirSync(w.agents, { recursive: true });
+      const old = path.join(w.agents, `${LEGACY_LABEL_PREFIX}pull-pins.plist`);
+      fs.writeFileSync(old, '<plist/>');
+      w.fake.loaded.add(`${LEGACY_LABEL_PREFIX}pull-pins`);
+      w.write('pull-pins', SHELL());
+      const broken = failReads((p) => p === path.join(w.dir, 'pull-pins.md'));
+      try { assert.deepStrictEqual(actions(await applyReconcile(w.cfg)), ['pull-pins:pending:file unreadable']); } finally { broken.restore(); }
+      assert.ok(fs.existsSync(old));
+      assert.ok(w.fake.loaded.has(`${LEGACY_LABEL_PREFIX}pull-pins`));
+    });
+  }));
+
+  check(await test('mac: a lock file that cannot be read counts as running → pending, no bootout; mirror: no lock file updates (#1105)', async () => {
+    await withWorld({}, async (w) => {
+      await installed(w);
+      w.write('pull-pins', LATER);
+      w.fake.calls = [];
+      const broken = failReads((p) => p.endsWith(path.join('locks', 'pull-pins.lock')));
+      try { assert.deepStrictEqual(actions(await applyReconcile(w.cfg)), ['pull-pins:pending:running']); } finally { broken.restore(); }
+      assert.deepStrictEqual(touched(w), []);
+      assert.strictEqual((await applyReconcile(w.cfg)).state, 'in-sync');
+    });
+  }));
+
+  check(await test('mac: LaunchAgents or a plist that cannot be read → failed, not reinstalled over a job that may be running (#1105)', async () => {
+    await withWorld({}, async (w) => {
+      await installed(w);
+      w.fake.calls = [];
+      for (const [what, fail] of [['LaunchAgents', () => failListings((p) => p === w.agents)], ['plist', () => failReads((p) => p === w.plist('pull-pins'))]] as const) {
+        const broken = fail();
+        try {
+          const r = await applyReconcile(w.cfg);
+          assert.deepStrictEqual([r.state, actions(r)], ['failed', []], what);
+          assert.match(r.error ?? '', /^cannot read .*: EMFILE/, what);
+        } finally { broken.restore(); }
+      }
+      assert.deepStrictEqual(touched(w), []);
     });
   }));
 

@@ -101,7 +101,7 @@ import type { JobError, PinSnapshot } from '../shared/routine-file.js';
 import { foldForPush, ownerStatus, runsReader } from './lib/routine-boot.js';
 import { machineName, routineDirs } from './lib/routine-config.js';
 import { computeStats } from './lib/routine-log.js';
-import { applyReconcile, lastReconcile, planReconcile, planReconcileCached, scheduled } from './lib/routine-reconcile.js';
+import { applyReconcile, lastReconcile, planReconcile, planReconcileCached, scheduled, UNREAD } from './lib/routine-reconcile.js';
 import { runJob, stopJob } from './lib/routine-run.js';
 import { RoutineStoreError, deleteJob, isOwner, readJobs, writeJob, writePinsSnapshot } from './lib/routine-store.js';
 import type { StoredJob } from './lib/routine-store.js';
@@ -2242,7 +2242,7 @@ export function installedFrom(report: ReconcileReport, name: string, desired: bo
   const change = report.changes.find(c => c.name === name);
   if (!change) return desired;
   if (change.action === 'install') return false;
-  if (change.action === 'pending') return change.why === 'running';
+  if (change.action === 'pending') return change.why === 'running' || change.why === UNREAD;
   return true;
 }
 
