@@ -54,7 +54,7 @@ failure, a cost or a session link.
 - Text wraps; it is never cut off with an ellipsis. A long URL may break anywhere.
 - A running run is the first line, above the first day heading: `Now` in the time column, its text, and the time so far as its duration (`1m 20s so far`). The
   text is `running · 3 of 12` (finished steps of `run.total`), for one step `running · <repo>`, or `running` when the step names none. It carries `by hand` and
-  `late` like any line, opens when it has several steps, starts closed, never folds, and counts as one of the 16 runs and one of the 8 lines. Until the answer
+  `late` like any line, opens when it has several steps, never folds, and counts as one of the 16 runs and one of the 8 lines. Until the answer
   holds it too, it is added to `matched`.
 
 **Folding repeats.** A run joins the line above it only when all of these hold for both runs: same calendar day; state ok and not stopped; at least one step,
@@ -65,7 +65,7 @@ may fold. Output is compared exactly, so a counter in the text (`20 min`, `40 mi
 a real change.
 
 **Opening a line.** A line opens when it has folded runs, or several steps of which at least one is recorded. A run with a failed step among several starts open
-and lists the steps that are not ok plus `5 more ok`; opened by hand, a line lists every step. Every other line starts closed, a lost or stopped one too.
+and lists the steps that are not ok plus `5 more ok`; opened by hand, a line lists every step. That holds for a running or lost run too. Every other line starts closed.
 
 A step row has its dot (ok green; failed and timeout red; stopped mustard; skipped grey; no outcome yet live while its run is running, else mustard), its name
 with the model in muted text, the session link, the cost and the duration, and under them its text: rule 6 for a step that is not ok, else its output, nothing

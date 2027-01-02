@@ -107,7 +107,8 @@ Test values below use the clock of `routines-view.test.ts`: now is Sunday 2026-0
   `runTotal`: matched 5, no live run → 5; live run among the fetched → 5; live run not among them → 6.
 
   `lineOpen` / `chooseLine`: no choice → a failed run with several steps is open and not chosen, a lost one, an ok one, one stopped inside a step,
-  and a failed one with an error and no steps closed. Closing the failed line holds. Open a
+  and a failed one with an error and no steps closed;
+  a running one of 12 with a failed step open. Closing the failed line holds. Open a
   line of runs `[c, b, a]`; the next poll's line `[d, c, b]` is open and chosen. `chooseLine` does not change the map it was given.
 
 - [ ] **Step 2: Run `npx tsx test/routines/run-log.test.ts`.** Expected: fails on the missing exports.
