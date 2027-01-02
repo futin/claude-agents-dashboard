@@ -12,13 +12,14 @@ import { FIXTURE_SESSION_ID } from './fixtures/index.js';
 import { gitSessions } from './fixtures/git-sessions.js';
 import { GONE_FOLDER_ID, goneSessions } from './fixtures/gone-sessions.js';
 import { pinsWithGone } from './fixtures/pins.js';
+import { foldedRuns } from './fixtures/routines.js';
 import { expect, test } from './harness.js';
 import { isReady, openSwitcher, stage, type StageOpts } from './stage.js';
 import { DAYLIGHT_TIERS } from './tiers.js';
 import { newAccount, SECOND_ACCOUNT, twoAccounts } from './fixtures/two-accounts.js';
 
 interface ShotCase extends StageOpts {
-  kind: 'shot' | 'detail' | 'triage' | 'git-matrix' | 'git-inspector' | 'git-branches' | 'projects-tiles' | 'projects-columns' | 'projects-lists' | 'routines-runs' | 'releases' | 'accounts' | 'accounts-list' | 'accounts-spawn' | 'accounts-switcher' | 'accounts-picked' | 'accounts-new' | 'gone-list' | 'gone-split' | 'gone-detail';
+  kind: 'shot' | 'detail' | 'triage' | 'git-matrix' | 'git-inspector' | 'git-branches' | 'projects-tiles' | 'projects-columns' | 'projects-lists' | 'routines-runs' | 'routines-fold' | 'releases' | 'accounts' | 'accounts-list' | 'accounts-spawn' | 'accounts-switcher' | 'accounts-picked' | 'accounts-new' | 'gone-list' | 'gone-split' | 'gone-detail';
   /** Per-pixel colour tolerance overriding the config's `0`; `maxDiffPixels` stays `0`, so a pixel that really changes colour still fails the shot. */
   threshold?: number;
   /** Selectors painted over before the comparison, for a native control whose glyphs Chromium places a pixel apart at random. */
@@ -86,6 +87,14 @@ const GONE = {
   contentWidth: 'fixed' as const,
   fixtures: { '/api/sessions': goneSessions }
 };
+const FOLD = {
+  section: 'routines' as Section,
+  theme: 'daylight' as ThemeId,
+  contentWidth: 'fixed' as const,
+  fixtures: { '/api/routines/runs': foldedRuns },
+  kind: 'routines-fold' as const,
+  threshold: AA_NOISE
+};
 const ACCOUNTS = { theme: 'daylight' as ThemeId, contentWidth: 'fixed' as const, fixtures: twoAccounts };
 
 const CASES: ShotCase[] = [
@@ -116,6 +125,9 @@ const CASES: ShotCase[] = [
   // Routines' default page (Jobs) is what the matrix above shows; Runs is the rail's other sub-item.
   { section: 'routines', theme: 'daylight', width: 375, contentWidth: 'fixed', routinesTab: 'runs', kind: 'routines-runs', threshold: AA_NOISE, mask: ['.rtn-select'] },
   { section: 'routines', theme: 'daylight', width: 1280, contentWidth: 'fixed', routinesTab: 'runs', kind: 'routines-runs', threshold: AA_NOISE },
+  // A job row folded open: its run log, with a fold, a failure that opens by itself and a URL with no place to break. No other shot draws an open row.
+  { ...FOLD, width: 375 },
+  { ...FOLD, width: 1280 },
   // What's new, opened from the version chip: full screen on the phone (reached through the menu, whose last row the chip is), the 400px panel from `md`.
   { section: 'sessions', theme: 'daylight', width: 375, contentWidth: 'fixed', kind: 'releases' },
   { section: 'sessions', theme: 'daylight', width: 1280, contentWidth: 'fixed', kind: 'releases' },
@@ -144,11 +156,11 @@ const viewportOnly = (c: ShotCase): boolean =>
   ['releases', 'accounts-spawn', 'accounts-switcher'].includes(c.kind) || (c.kind === 'accounts-picked' && c.section === 'sessions');
 
 /**
- * 12 per view × 7 views + 2 drawer details + 2 triage + 4 gone folders + 5 git layouts + 3 projects layouts + 2 routines runs + 2 What's new drawers + 14 with several
+ * 12 per view × 7 views + 2 drawer details + 2 triage + 4 gone folders + 5 git layouts + 3 projects layouts + 2 routines runs + 2 open routine rows + 2 What's new drawers + 14 with several
  * accounts. A changed `SECTIONS` fails here until the
  * matrix (and its baselines) are reconsidered.
  */
-const EXPECTED_SHOTS = 118;
+const EXPECTED_SHOTS = 120;
 
 /** Click the version chip — through the phone menu below `md`, where the rail is folded away — and wait until the drawer is drawn and settled. */
 async function openReleases(page: Page): Promise<void> {
@@ -157,6 +169,17 @@ async function openReleases(page: Page): Promise<void> {
   await page.locator('.rel-chip .uk-chip').click();
   await expect(page.locator('.uk-drawer')).toBeVisible();
   await expect.poll(() => isReady(page), { timeout: 5000, message: 'the releases drawer never settled' }).toBe(true);
+}
+
+/** Open `nightly-sync`'s row and wait for its runs. Sideways overflow is asserted here, as a full-page shot does not show a `.main` that scrolls sideways. */
+async function openFold(page: Page): Promise<void> {
+  await page.locator('.rtn-name', { hasText: 'nightly-sync' }).click();
+  await expect(page.locator('.rtn-log')).toBeVisible();
+  // Off the row, so the shot has no hover state.
+  await page.mouse.move(0, 0);
+  await expect.poll(() => isReady(page), { timeout: 5000, message: 'the opened row never settled' }).toBe(true);
+  const over = await page.evaluate(() => [document.documentElement, document.querySelector('.main')!].map((el) => el.scrollWidth - el.clientWidth));
+  expect(over, 'sideways overflow of the document and of .main').toEqual([0, 0]);
 }
 
 const title = (c: ShotCase): string => `${c.section} · ${c.theme} · ${c.width} · ${c.kind}`;
@@ -169,6 +192,7 @@ for (const c of CASES) {
   test(title(c), async ({ page }) => {
     await stage(page, c);
     if (c.kind === 'releases') await openReleases(page);
+    if (c.kind === 'routines-fold') await openFold(page);
     if (c.kind === 'accounts-spawn') {
       await page.locator('.newbtn').click();
       await expect(page.locator('.spawn')).toBeVisible();

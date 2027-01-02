@@ -105,6 +105,21 @@ the owner deletes a rotated archive past that.
 Secrets in `why`, `tail` and `error` are redacted in the fold; the file on disk keeps them ([routines](routines.md#security)). The wrapper logs at most the last
 8,192 characters of a tail. When that cut falls inside its only line the fold shows no `tail`, since a secret there may have lost the name that marks it (#1009).
 
+## The log on a job's row
+
+A row folded open on Routines › Jobs draws the job's newest runs, one line each (`JobFold.tsx`; the line rules are in `client/src/lib/routines.ts`).
+Neighbouring lines that repeat each other fold into the newest, under one rule: folding never hides a failure, a cost or a session link.
+
+- A run joins the line above only when both are on the same calendar day of the host's zone, are `ok` and not stopped, have at least one step with every step
+  `ok`, and match step for step on repo, folder (two pins can share a name) and output (`tail`).
+- Never folded: a running, failed, lost or refused run, a stopped one, one with a skipped step, one with a step that has a session or a cost, and one whose
+  start time cannot be read. Output is compared exactly, so a counter in it keeps lines apart: guessing which digits matter could hide a real change.
+- The fold asks for 16 runs (`FOLD_RUNS`) and draws at most 8 lines (`FOLD_LINES`). It asks for no more because the answer is fetched again on every poll: 40
+  runs of an hourly job over 12 repos were 176 KB (2027-01-02), which puts 16 at about 70 KB, against 13 KB for 3 runs. Where a repeat reaches the oldest
+  loaded run and older ones exist, its count reads `3+`.
+- What the user opened or closed is kept per run id, for every run the line holds, and a line takes the choice of its newest run that has one. So it survives
+  the next poll, also when a newer repeat joins the line or the oldest loaded run drops out of it.
+
 ## Notifications
 
 `routine-failed` is the fifth push event, next to the four session ones in [push-delivery](push-delivery.md#the-fifth-event-routine-failed). It sits under the
@@ -144,6 +159,7 @@ the pid in the lock file, after the same command-line check the wrapper uses.
     - server/lib/notify.ts
     - client/src/components/routines/RunNowPopover.tsx
     - client/src/components/routines/RunsList.tsx
+    - client/src/components/routines/JobFold.tsx
     - client/src/lib/routines.ts
     - shared/routine-file.ts
   kind: subsystem

@@ -6,6 +6,7 @@
  * - prune-branches: a `shell` job, paused.
  * - weekly-report: a `claude` job running now.
  * The runs list carries one of each run state (running, ok, failed, lost, refused), newest first.
+ * `foldedRuns` is a second answer to the runs request, for the shots of a row folded open.
  */
 import type { RoutineJob, RoutineJobRow, RoutineRun, RoutineRunsResponse, RoutineStats, RoutineStep, RoutinesResponse } from '../../../shared/types.js';
 
@@ -213,4 +214,78 @@ export const routineRuns: RoutineRunsResponse = {
     ],
     prev: { costUsd: 31.4, runs: 88 }
   }
+};
+
+/** The repos the opened row's fan-out runs cover. Only the two pinned ones have a pin's folder, which is what offers `run again`. */
+const FOLD_REPOS = [PROJECTS.aurora.name, PROJECTS.harbor.name, 'atlas-docs', 'lumen-cli', 'orbit-gateway', 'pixel-site'];
+
+const nightly = (n: number, startAgo: number, over: Partial<RoutineRun>): RoutineRun =>
+  run({
+    id: `b1f0c2d3-01${String(n).padStart(2, '0')}-4a00-8000-000000000000`, job: 'nightly-sync', startedAt: agoIso(startAgo), state: 'ok', ...over
+  });
+
+/** A step that ran no claude, so it has no cost and no session: what lets its run fold. */
+const shellStep = (index: number, repo: string, startAgo: number, tail: string, over: Partial<RoutineStep> = {}): RoutineStep =>
+  step({
+    index, repo, cwd: `${HOME}/code/${repo}`, startedAt: agoIso(startAgo), endedAt: agoIso(startAgo - 6 * SEC), outcome: 'ok', ms: 6 * SEC, exit: 0, tail, ...over
+  });
+
+/** Same repos, folders and output as its neighbours: only the time, the duration and who started it differ. */
+const repeat = (n: number, startAgo: number, took: number, trigger: RoutineRun['trigger']): RoutineRun =>
+  nightly(n, startAgo, {
+    endedAt: agoIso(startAgo - took), ms: took, trigger, ok: 3, total: 3,
+    steps: FOLD_REPOS.slice(0, 3).map((repo, i) => shellStep(i, repo, startAgo - i * 6 * SEC, 'Already up to date.'))
+  });
+
+/** One URL and nothing to break it at, which the phone has to wrap anyway. */
+const LONG_URL = 'https://ci.example.test/aurora-api/pipelines/nightly-sync/runs/20260928-2200/artifacts/reports/dependency-audit-summary-full.html';
+
+/**
+ * The runs of the opened `nightly-sync` row, newest first, holding what the log draws differently. Several share a day in the shots' zone (UTC), so it has day
+ * headings, and `matched` counts runs the answer leaves out, so the fold at the end reads `3+` and the foot links to them all.
+ */
+export const foldedRuns: RoutineRunsResponse = {
+  runs: [
+    // Today 13:00, late.
+    nightly(1, HOUR, {
+      endedAt: agoIso(HOUR - 7 * MIN), ms: 7 * MIN, late: true, ok: 2, skipped: 1, total: 3,
+      steps: [
+        claudeStep(0, PROJECTS.aurora.name, HOUR - 4 * MIN, 4 * MIN, 'ok', { sessionId: SESSION_IDS.question }),
+        claudeStep(1, PROJECTS.harbor.name, HOUR - 7 * MIN, 3 * MIN, 'ok', { sessionId: SESSION_IDS.incomplete }),
+        step({ index: 2, repo: 'atlas-docs', startedAt: agoIso(HOUR - 7 * MIN), outcome: 'skipped', why: 'not pinned on this machine' })
+      ]
+    }),
+    // Today 11:00: one paid step with a session and no output, started by hand.
+    nightly(2, 3 * HOUR, {
+      endedAt: agoIso(3 * HOUR - 5 * MIN - 8 * SEC), ms: 5 * MIN + 8 * SEC, trigger: 'manual', ok: 1,
+      steps: [claudeStep(0, PROJECTS.aurora.name, 3 * HOUR - 5 * MIN - 8 * SEC, 5 * MIN + 8 * SEC, 'ok', { sessionId: SESSION_IDS.working })]
+    }),
+    // Today 10:00: the one step was skipped.
+    nightly(3, 4 * HOUR, {
+      endedAt: agoIso(4 * HOUR - SEC), ms: SEC, skipped: 1,
+      steps: [shellStep(0, PROJECTS.harbor.name, 4 * HOUR, '', { outcome: 'skipped', tail: null, why: 'held: five-hour usage is above 80%' })]
+    }),
+    // Yesterday 22:00: one of six failed, so the line starts open.
+    nightly(4, 16 * HOUR, {
+      endedAt: agoIso(16 * HOUR - 24 * MIN), ms: 24 * MIN, state: 'failed', ok: 5, failed: 1, total: 6,
+      steps: FOLD_REPOS.map((repo, i) => claudeStep(i, repo, 16 * HOUR - (i + 1) * 4 * MIN, 4 * MIN, i === 1 ? 'failed' : 'ok', {
+        sessionId: i === 1 ? SESSION_IDS.idle : null,
+        ...(i === 1 && { why: 'main not synced, 2 uncommitted paths left in the tree (notes/todo.md, scripts/local.sh)' })
+      }))
+    }),
+    // Yesterday 03:00, lost.
+    nightlyLost,
+    // Mon 28 Sep 22:00.
+    nightly(5, DAY + 16 * HOUR, {
+      endedAt: agoIso(DAY + 16 * HOUR - 6 * SEC), ms: 6 * SEC, ok: 1,
+      steps: [shellStep(0, PROJECTS.aurora.name, DAY + 16 * HOUR, LONG_URL)]
+    }),
+    // Mon 28 Sep 12:00, 11:00 and 10:44: one line.
+    repeat(6, 2 * DAY + 2 * HOUR, 23 * SEC, 'schedule'),
+    repeat(7, 2 * DAY + 3 * HOUR, 19 * SEC, 'manual'),
+    repeat(8, 2 * DAY + 3 * HOUR + 16 * MIN, 21 * SEC, 'schedule')
+  ],
+  matched: 19,
+  // The page's stats band asks the same pathname, so this answer feeds it too.
+  stats: routineRuns.stats
 };
