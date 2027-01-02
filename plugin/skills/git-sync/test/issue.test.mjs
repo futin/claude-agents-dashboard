@@ -6,10 +6,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { repo, ghStatus, issueNumberOf, issueLookup, issueHold, rounds, buildPlan, Stop } from '../tools/git-sync.mjs'
-import { world, issueNode } from './world.mjs'
+import { world, issueNode, OUTSIDER } from './world.mjs'
 
 const isIssueCall = (call) => call.name === 'gh' && call.argv[1] === 'graphql' && call.argv.some((arg) => /^n\d+=/.test(arg))
 const issueCalls = (w) => w.calls().filter(isIssueCall)
+// The logins `calls` asks the permission of, one per call (R85).
+const askedLogins = (calls) => calls.map((call) => /^repos\/\{owner\}\/\{repo\}\/collaborators\/(.+)\/permission$/.exec(call.argv[1])?.[1]).filter(Boolean)
 const askedNumbers = (call) => call.argv.map((arg) => /^n\d+=(\d+)$/.exec(arg)).filter(Boolean).map((m) => Number(m[1]))
 const at = (w, name) => path.join(w.root, 'wt', name)
 const survey = (w, ...flags) => phase(w, 'survey', ...flags)
@@ -66,12 +68,13 @@ test('IS2 one call for a mixed group: only a completed issue is an object, "not 
 
   const answers = issueLookup(repo(w.a, { env: w.env }), range(864, 8))
   assert.deepEqual([...answers], [
-    [864, { createdAt: Date.UTC(2026, 10, 1, 8) / 1000, closedAt: Date.UTC(2026, 11, 1, 10, 0, 30) / 1000 }],
+    [864, { createdAt: Date.UTC(2026, 10, 1, 8) / 1000, closedAt: Date.UTC(2026, 11, 1, 10, 0, 30) / 1000, byWriter: true }],
     [865, null], [866, null], [867, null], [868, null], [869, null],
   ])
 
   const calls = w.calls()
-  assert.equal(calls.length, 1)
+  assert.equal(calls.length, 2, 'the group, and the permission of its one closer')
+  assert.deepEqual(askedLogins(calls), ['maintainer'])
   const [{ argv }] = calls
   for (const arg of ['n0=864', 'owner={owner}', 'name={repo}']) assert.equal(argv[argv.indexOf(arg) - 1], '-F', arg)
 })
@@ -119,14 +122,15 @@ test('IS5 nothing starts for a remote that is not GitHub or once gh was found ab
   assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), Array(3).fill('api graphql'))
 })
 
+const STRANGER = (n) => `issue #${n} closed, but not by someone with write access`
 const FRESH = (n) => `issue #${n} closed less than 24 hours ago`
 const LATE = (n) => `issue #${n} closed, but the branch has a later commit`
 const EARLY = (n) => `issue #${n} closed, but the branch is older than the issue`
 const IGNORED = (n) => `issue #${n} closed, but its worktree has ignored files`
 const EDITED = (n) => `issue #${n} closed, but its worktree has a file changed after the issue closed`
 
-test('IS6 issueHold: a day after the closing, both ends of the issue included, the first reason that applies', () => {
-  const closed = { createdAt: 500000, closedAt: 1000000 }
+test('IS6 issueHold: closed by a writer, a day after the closing, both ends of the issue included, the first reason that applies', () => {
+  const closed = { createdAt: 500000, closedAt: 1000000, byWriter: true }
   const cases = [
     [1086400, [1000000], null], [1086400, [500000], null], [1086400, [1000001], LATE(7)], [1086400, [499999], EARLY(7)],
     [1086400, [600000, 1000001], LATE(7)], [1086400, [499999, 1000001], LATE(7)],
@@ -134,6 +138,10 @@ test('IS6 issueHold: a day after the closing, both ends of the issue included, t
     [999000, [600000], FRESH(7)], // a clock behind GitHub's
   ]
   for (const [now, dates, want] of cases) assert.equal(issueHold(7, closed, dates, now), want, `${now} ${dates}`)
+  // R85: only an exact yes counts, and it comes first.
+  for (const byWriter of [false, undefined, 'write']) {
+    for (const [now, dates] of cases) assert.equal(issueHold(7, { ...closed, byWriter }, dates, now), STRANGER(7), `${byWriter} ${now} ${dates}`)
+  }
 })
 
 test('IS7 survey --source github: only a branch that passes every line is done, a kept one says why, and no flag adds nothing', (t) => {
@@ -376,7 +384,7 @@ test('IS15 apply refuses a plan whose issue-done action lacks what it is checked
 })
 
 test('IS16 the whole way: worktree, origin copy and branch go, each with its recovery line, for one issue call and one PR call per branch', (t) => {
-  // The copy on origin costs one call more: is an open PR based on it (R83)?
+  // The copy on origin costs one call more: is an open PR based on it (R83)? The closer of both issues costs one for the whole phase (R85).
   const w = world(t)
   const { git, a } = w
   plant(w, { 'backlog/864': 10, 'backlog/865': 10 })
@@ -397,7 +405,8 @@ test('IS16 the whole way: worktree, origin copy and branch go, each with its rec
   ])
   const calls = w.calls().slice(before)
   assert.deepEqual(calls.filter(isIssueCall).map(askedNumbers), [[864], [865]])
-  const prCalls = calls.filter((call) => !isIssueCall(call))
+  assert.deepEqual(askedLogins(calls), ['maintainer'])
+  const prCalls = calls.filter((call) => !isIssueCall(call) && askedLogins([call]).length === 0)
   assert.deepEqual(prCalls.map((call) => call.argv.slice(0, 2)), [['pr', 'list'], ['pr', 'list'], ['pr', 'list']])
   assert.deepEqual(prCalls.filter((call) => call.argv.includes('--base')).map((call) => call.argv[call.argv.indexOf('--base') + 1]), ['backlog/864'])
   assert.equal(fs.existsSync(tree), false)
@@ -697,4 +706,87 @@ test('IS25 a downgraded repo keeps it', (t) => {
   assert.deepEqual(phase(w, 'plan').actions, [])
   phase(w, 'apply')
   assert.deepEqual(branches(w, w.origin), ['backlog/901', 'main'])
+})
+
+// R85: GitHub lets the author of an issue close it without any access to the repo, so a closing counts only when its actor may write.
+test('IS26 mixed closers: only a person who may write gives byWriter true, and whoever is known not to count gives false', (t) => {
+  const w = world(t)
+  const user = (login) => ({ closer: { __typename: 'User', login } })
+  const noEvent = { ...issueNode(), timelineItems: { nodes: [] } }
+  w.ghKnows({}, {
+    issues: {
+      901: issueNode(user('boss')), 902: issueNode(user('dev_co')), 903: issueNode(user('triager')), 904: issueNode(user('nobody')),
+      905: issueNode({ closer: { __typename: 'Bot', login: 'boss' } }), 906: issueNode({ closer: null }), 907: noEvent,
+      908: issueNode({ ...user('boss'), closedAs: 'NOT_PLANNED' }), 909: { ...issueNode(), timelineItems: null },
+    },
+    permissions: { boss: 'admin', dev_co: 'write', triager: 'read', nobody: 'none' },
+  })
+
+  const answers = issueLookup(repo(w.a, { env: w.env }), range(901, 9))
+  assert.deepEqual([...answers].map(([n, { byWriter }]) => [n, byWriter]), [
+    [901, true], [902, true], [903, false], [904, false], [905, false], [906, false], [907, false], [908, false],
+  ], 'and a closing GitHub left out of its answer has no key')
+  assert.deepEqual(askedLogins(w.calls()), ['boss', 'dev_co', 'triager', 'nobody'])
+})
+
+test('IS27 a permission that cannot be read is no answer: that number has no key, the others keep theirs, and survey warns', (t) => {
+  const w = world(t)
+  plant(w, { 'fix/901': 10, 'fix/902': 10, 'fix/903': 10 })
+  const open = { ...issueNode(), state: 'OPEN', stateReason: null, closedAt: null }
+  w.ghKnows({}, { issues: { 901: issueNode(), 902: issueNode({ closer: null }), 903: open }, permissionCall: 'exit' })
+
+  const answers = issueLookup(repo(w.a, { env: w.env }), [901, 902, 903])
+  assert.deepEqual([...answers].map(([n, answer]) => [n, answer && answer.byWriter]), [[902, false], [903, null]])
+
+  const s = survey(w, '--source', 'github')
+  assert.deepEqual([s.issueDoneSet, s.issueWarnings], [[], ['issue check gave no answer for 1 issue(s)']])
+  assert.deepEqual(s.branches.find((b) => b.name === 'fix/901').issue, { number: 901, done: false, why: null })
+})
+
+test('IS28 one permission call per login, a failed one included, and none for a login that is no GitHub name', (t) => {
+  for (const permissionCall of ['ok', 'exit']) {
+    const w = world(t)
+    const closer = { __typename: 'User', login: 'a/../b' }
+    w.ghKnows({}, { issues: { 901: issueNode(), 902: issueNode(), 903: issueNode(), 904: issueNode({ closer }) }, permissionCall })
+    const r = repo(w.a, { env: w.env })
+
+    const known = permissionCall === 'ok' ? [901, 902, 903] : []
+    assert.deepEqual([...issueLookup(r, range(901, 4)).keys()], known, permissionCall)
+    assert.deepEqual([...issueLookup(r, [901]).keys()], known.slice(0, 1), permissionCall)
+    assert.deepEqual(askedLogins(w.calls()), ['maintainer'], permissionCall)
+  }
+})
+
+test('IS29 survey --source github: a branch whose issue an outsider closed is kept, and its reason says so', (t) => {
+  const w = world(t)
+  plant(w, { 'fix/123-foo': 10, 'fix/124-bar': 10 })
+  w.git(w.a, 'push', 'origin', 'fix/123-foo')
+  w.ghKnows({}, { issues: { 123: issueNode({ closer: OUTSIDER }), 124: issueNode() } })
+
+  const s = survey(w, '--source', 'github')
+  assert.deepEqual([s.issueDoneSet, s.issueWarnings], [['fix/124-bar'], []])
+  const rec = s.branches.find((b) => b.name === 'fix/123-foo')
+  assert.deepEqual(rec.issue, { number: 123, done: false, why: STRANGER(123) })
+  assert.ok(rec.reason.endsWith(`; ${STRANGER(123)}`), rec.reason)
+  assert.deepEqual(phase(w, 'plan').actions.map((x) => x.target), ['fix/124-bar'])
+})
+
+test('IS30 an outsider closes the issue again between plan and apply: the worktree, the copy on origin and the local branch all stay', (t) => {
+  const w = world(t)
+  const { git, a } = w
+  plant(w, { 'd/861': 10, 'd/862': 10 })
+  git(a, 'push', 'origin', 'd/862')
+  git(a, 'worktree', 'add', at(w, '861'), 'd/861')
+  w.ghKnows({}, { issues: { 861: issueNode(), 862: issueNode() } })
+  assert.deepEqual(survey(w, '--source', 'github').issueDoneSet, ['d/861', 'd/862'])
+  phase(w, 'plan')
+  w.ghKnows({}, { issues: { 861: issueNode({ closer: OUTSIDER }), 862: issueNode({ closer: OUTSIDER }) } })
+
+  const tree = fs.realpathSync(at(w, '861'))
+  assert.deepEqual(outcomes(phase(w, 'apply')), [
+    ['remove-worktree', tree, 'skipped', 'issue-not-confirmed'], ['delete-remote', 'd/862', 'skipped', 'issue-not-confirmed'],
+    ['delete-local', 'd/861', 'skipped', 'checked-out-in-worktree'], ['delete-local', 'd/862', 'skipped', 'issue-not-confirmed'],
+  ])
+  assert.ok(fs.existsSync(tree))
+  assert.deepEqual([branches(w, a), branches(w, w.origin)], [['d/861', 'd/862', 'main'], ['d/862', 'main']])
 })
